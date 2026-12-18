@@ -76,7 +76,8 @@ output tiles are slots and all distinct.
 
 ## Schedule (`lattice-schedule`, version 1)
 
-Written by `lattice rollout` (M2) and checked by `lattice audit`. The board
+Written by `lattice rollout` (M2; since M4 the run is finished by the
+fallback) and checked by `lattice audit`. The board
 and the diagram are embedded, so a schedule file can be checked alone.
 
 ```json
@@ -132,6 +133,35 @@ and the diagram are embedded, so a schedule file can be checked alone.
   `create`s it. `t_port` and `s_source` index the board's lists. `realises`
   lists the leg items a piece completes: `{"wire": w}`, `{"input": q}` or
   `{"output": q}`.
+
+## Frame report (`lattice frame --json`)
+
+The result of Pauli frame tracking (M4, spec "Pauli frame and corrections")
+over a complete schedule, for one draw of the measurement outcomes:
+
+```json
+{
+  "x": [false, true, ...], "z": [true, false, ...],
+  "fixes": [{"spider": 2, "step": 4, "r": 6, "applied": true}],
+  "outputs": [{"qubit": 0, "spider": 4, "edge": "rough", "x": true, "z": true}],
+  "measured": 69
+}
+```
+
+* `x`, `z`: each spider's final frame bits.
+* `fixes`: one per T piece, in step order. `r` is the phase still needed
+  after the T state, in units of π/4; the fix (an S state in the next step)
+  is applied when `r` is 2 or 6.
+* `outputs`: the Pauli `X^x Z^z` to apply to each output qubit, already
+  swapped for outputs created on a rough edge.
+* `measured`: outcomes drawn. One per merge (an unapplied fix has none), one
+  per patch a merge consumed, and one per holder measured out by Close.
+  With `"fixes": "external"`, each applied fix also counts as one outcome.
+
+Choices the spec leaves open: a T piece's merge outcome is the bit `m` of the
+T rule and does not also flip `z` the generic way; spiders with `k` = 4 or 6
+start with `z = 1` (the phase table's "Pauli frame update"); in each step the
+merges come first, then the patches they consumed, then the step's closes.
 
 ## Viewer page data (`lattice-viz`, version 1)
 

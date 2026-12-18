@@ -7,10 +7,12 @@ pub mod audit;
 pub mod board;
 pub mod diagram;
 pub mod env;
+pub mod frame;
 pub mod generate;
 pub mod rng;
 pub mod rollout;
 pub mod router;
+pub mod safety;
 pub mod schedule;
 
 pub use board::{Board, Pos, SSource, TPort, Tile, Violation};

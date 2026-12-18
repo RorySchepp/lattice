@@ -16,7 +16,8 @@ correct.
 | M1 board format, checks B1–B4, generators | done |
 | M2 environment core (state, actions, R1–R11 and R13, undo, router, audit) | done |
 | M3 visualizer (single offline page: board, diagram, input circuit, spacetime, T timeline, measures) | done |
-| M4 fallback, feasibility check (R12), frame tracking | next |
+| M4 fallback, feasibility check (R12), frame tracking | done |
+| M5 checker (stabilizer sampling of the frame rules) | next |
 
 ## Layout
 
@@ -31,7 +32,9 @@ crates/lattice-core/         Rust core
   src/env.rs                 M2: environment state, actions, rules, undo
   src/schedule.rs            M2: schedule file
   src/audit.rs               M2: independent check of a schedule
-  src/rollout.rs             M2: random legal rollouts
+  src/rollout.rs             M2: random legal rollouts; M4: hand-over to the fallback
+  src/safety.rs              M4: the fallback, its slot-count replay, R12
+  src/frame.rs               M4: Pauli frame tracking
   src/bin/lattice.rs         command-line tool
   viz/viz.html               M3: the viewer page (`lattice viz` fills it in)
   viz/check-all.sh           M3: headless replay check of viewer pages
@@ -56,7 +59,10 @@ cargo run --release --bin lattice -- board family --cols single --rows paired -c
 cargo run --release --bin lattice -- board check board.json
 ```
 
-A random legal rollout, written as a schedule and audited:
+A random legal rollout, handed over to the fallback after `--max-steps`
+steps (`--no-fallback` stops there instead), written as a schedule and
+audited. If the diagram does not fit the board (the fallback cannot finish
+from the start), it says so and exits 1:
 
 ```bash
 cargo run --release --bin lattice -- rollout diagram.json --board board.json -o schedule.json
@@ -74,11 +80,19 @@ open at the first fault:
 cargo run --release --bin lattice -- viz schedule.json [other.json] -o view.html
 ```
 
+Fix decisions and output corrections for a complete schedule, with random
+measurement outcomes (`--json` for machine use):
+
+```bash
+cargo run --release --bin lattice -- frame schedule.json --seed 1
+```
+
 `lattice rollout … --viz view.html` writes one straight from a rollout. The
 page can also open schedule files itself (button or drag and drop).
 
-The M2 acceptance run (10,000 audited rollouts on random boards) and the
-benchmark:
+The M2/M4 acceptance run (10,000 audited rollouts on random boards, each
+handed over to the fallback after a random number of steps; it also reports
+the R12 check's average time) and the benchmark:
 
 ```bash
 cargo run --release --bin lattice -- stress crates/lattice-core/tests/fixtures/diagrams/*.json --rollouts 10000

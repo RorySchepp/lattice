@@ -113,7 +113,12 @@ impl Schedule {
                 _ => {}
             }
         }
-        let steps = env.steps_done();
+        // A run cut off right after an End step may hold that step's fixes.
+        let steps = if env.merges.last().is_some_and(|m| m.step == env.step) {
+            env.step
+        } else {
+            env.steps_done()
+        };
         Ok(Schedule {
             format: FORMAT.into(),
             version: VERSION,

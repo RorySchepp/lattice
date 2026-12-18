@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M3 acceptance: viewer pages for many M2 rollouts (finished, cut short,
+# M3 acceptance: viewer pages for many rollouts (random, handed over to the fallback,
 # external fixes, a 60x59 board, a comparison, a tampered schedule) replay
 # in every view without errors. Needs node with playwright.
 #
@@ -18,11 +18,16 @@ for d in "$F"/*.json; do
   name=$(basename "$d" .json)
   case "$name" in bench*) continue ;; esac
   i=$((i + 1))
-  # A roomy board (finishes) and a random board (may stop early).
+  # A roomy board, and every third diagram a random board handed over to
+  # the fallback after 20 random steps.
   $L rollout "$d" --seed "$i" -o "$out/$name.json" --viz "$out/$name.html" >/dev/null 2>&1 || true
   pages+=("$out/$name.html")
   if (( i % 3 == 0 )); then
-    $L rollout "$d" --random-board "$i" --seed "$i" --external-fixes --viz "$out/$name-random.html" >/dev/null 2>&1 || true
+    # A random board; some are too small for the diagram (no page): try others.
+    for b in "$i" $((i + 100)) $((i + 200)) $((i + 300)) $((i + 400)); do
+      $L rollout "$d" --random-board "$b" --seed "$i" --external-fixes --max-steps 20 --viz "$out/$name-random.html" >/dev/null 2>&1 || true
+      [[ -f "$out/$name-random.html" ]] && break
+    done
     pages+=("$out/$name-random.html")
   fi
 done

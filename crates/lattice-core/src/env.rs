@@ -172,6 +172,8 @@ pub enum Refusal {
     Illegal(String),
     /// Legal by the cheap conditions, but no region can be routed this step.
     Unroutable,
+    /// R12: after this action the fallback could not finish (not enough slots).
+    Unsafe,
 }
 
 impl fmt::Display for Refusal {
@@ -179,6 +181,10 @@ impl fmt::Display for Refusal {
         match self {
             Refusal::Illegal(m) => write!(f, "illegal: {m}"),
             Refusal::Unroutable => write!(f, "no region can be routed this step"),
+            Refusal::Unsafe => write!(
+                f,
+                "R12: the fallback could not finish from the resulting state"
+            ),
         }
     }
 }
@@ -255,14 +261,38 @@ pub enum FixHandling {
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
     pub fix: FixHandling,
+    /// Enforce R12 (every action keeps the state fallback-feasible).
+    pub safety: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             fix: FixHandling::Reserved,
+            safety: true,
         }
     }
+}
+
+impl Settings {
+    pub fn with_fix(fix: FixHandling) -> Settings {
+        Settings {
+            fix,
+            ..Settings::default()
+        }
+    }
+}
+
+/// How often R12 was checked and what it cost.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SafetyStats {
+    pub checks: u64,
+    /// Settled by the constant-time test.
+    pub quick: u64,
+    /// Needed the exact replay.
+    pub exact: u64,
+    pub refused: u64,
+    pub nanos: u64,
 }
 
 // ------------------------------------------------------------------ undo log
@@ -285,6 +315,7 @@ enum U {
     EventPush,
     Step(u32),
     ClosingPush,
+    SlotPatches(u32),
     ClosingSet(Vec<u32>),
     TNowPush,
     TNowSet(Vec<u32>),
@@ -328,9 +359,16 @@ pub struct Env {
     pub merges: Vec<Merge>,
     pub events: Vec<Event>,
     /// Spiders closed during the current step (counters update at End step).
-    closing: Vec<u32>,
+    pub(crate) closing: Vec<u32>,
     /// Spiders whose T piece ran in the current step (fixes go in the next).
-    t_now: Vec<u32>,
+    pub(crate) t_now: Vec<u32>,
+    /// Patches alive on non-output slots: holders, copies, unconsumed inputs.
+    pub(crate) slot_patches: u32,
+    /// Slots that are not reserved output tiles (S in R12).
+    slot_cap: u32,
+    /// The fallback names the T port its piece uses (so its replay can track stock).
+    pub(crate) pin_t_port: Option<u32>,
+    pub safety_stats: SafetyStats,
     log: Vec<U>,
 }
 
@@ -441,6 +479,10 @@ impl Env {
             events: vec![],
             closing: vec![],
             t_now: vec![],
+            slot_patches: 0,
+            slot_cap: board.free_slot_capacity() as u32,
+            pin_t_port: None,
+            safety_stats: SafetyStats::default(),
             log: vec![],
             board,
             diagram,
@@ -462,6 +504,7 @@ impl Env {
                 closing: false,
             });
             env.occ[tile as usize] = p + 1;
+            env.slot_patches += 1;
             env.input_patch[q] = p;
         }
         Ok(env)
@@ -559,6 +602,10 @@ impl Env {
             closing: false,
         });
         self.set_occ(tile, p + 1);
+        if kind != PatchKind::Output {
+            self.log.push(U::SlotPatches(self.slot_patches));
+            self.slot_patches += 1;
+        }
         p
     }
     fn remove_patch(&mut self, p: u32) {
@@ -567,6 +614,10 @@ impl Env {
         let pm = self.patch_mut(p);
         pm.alive = false;
         pm.removed = step;
+        if pm.kind != PatchKind::Output {
+            self.log.push(U::SlotPatches(self.slot_patches));
+            self.slot_patches -= 1;
+        }
         self.set_occ(tile, 0);
         self.set_freed(tile);
     }
@@ -613,6 +664,7 @@ impl Env {
                     self.t_now.pop();
                 }
                 U::TNowSet(v) => self.t_now = v,
+                U::SlotPatches(v) => self.slot_patches = v,
             }
         }
         true
@@ -659,7 +711,7 @@ impl Env {
         self.diagram.is_output[s as usize] || self.spiders[s as usize].r13_wait == 0
     }
 
-    fn can_close(&self, s: u32) -> bool {
+    pub fn can_close(&self, s: u32) -> bool {
         let sp = &self.spiders[s as usize];
         sp.holder != NONE
             && !sp.closed
@@ -900,12 +952,52 @@ impl Env {
             Action::Close { s } => self.do_close(*s),
             Action::EndStep => self.do_end_step(),
         };
+        // R12: the state after this action must stay fallback-feasible.
+        // Closing only frees slots. Ending the step is checked too: ending it
+        // with spiders left unclosed can leave too few slots.
+        let r = match r {
+            Ok(())
+                if self.settings.safety
+                    && !matches!(a, Action::Close { .. })
+                    && !self.check_safety(*a == Action::EndStep) =>
+            {
+                Err(Refusal::Unsafe)
+            }
+            r => r,
+        };
         if r.is_err() {
             // Roll back anything partially done, back to this action's mark.
             self.undo();
             debug_assert_eq!(self.log.len(), mark);
         }
         r
+    }
+
+    fn check_safety(&mut self, boundary: bool) -> bool {
+        let t0 = std::time::Instant::now();
+        let (ok, exact) = crate::safety::feasible(self, boundary);
+        let st = &mut self.safety_stats;
+        st.checks += 1;
+        st.nanos += t0.elapsed().as_nanos() as u64;
+        if exact {
+            st.exact += 1;
+        } else {
+            st.quick += 1;
+        }
+        if !ok {
+            st.refused += 1;
+        }
+        ok
+    }
+
+    /// Slots that are not reserved output tiles.
+    pub fn board_slot_capacity(&self) -> u32 {
+        self.slot_cap
+    }
+
+    /// Does the diagram fit the board: is the start state fallback-feasible?
+    pub fn fits(&self) -> bool {
+        crate::safety::Abs::now(self).replay().is_some()
     }
 
     fn check_spider(&self, s: u32) -> Result<(), Refusal> {
@@ -1361,8 +1453,9 @@ impl Env {
             if sp.r10_wait != 0 {
                 bail!("R10: spider {t} has a T piece before every spider s with t in corr(s) is closed");
             }
+            let pin = self.pin_t_port;
             let ports: Vec<u32> = (0..self.factories.len())
-                .filter(|&i| self.t_port_ready(i))
+                .filter(|&i| self.t_port_ready(i) && pin.is_none_or(|p| p as usize == i))
                 .map(|i| self.geo.t_port_tile[i])
                 .collect();
             if ports.is_empty() {

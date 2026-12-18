@@ -39,7 +39,7 @@ fn run_and_audit(text: &str, board_seed: u64, fix: FixHandling) -> (bool, u64) {
     let d = Diagram::from_json(text).unwrap();
     let mut rng = Rng::new(board_seed);
     let board = random_board(&mut rng, d.inputs.len(), d.outputs.len());
-    let mut env = Env::new(board, d, Settings { fix }).unwrap();
+    let mut env = Env::new(board, d, Settings::with_fix(fix)).unwrap();
     let max = default_max_steps(&env.diagram);
     let out = random_rollout(&mut env, &mut rng, &Weights::default(), max);
     assert!(

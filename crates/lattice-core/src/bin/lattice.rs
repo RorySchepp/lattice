@@ -21,9 +21,10 @@ use clap::{Args, Parser, Subcommand};
 use lattice_core::audit::{audit, audit_file, Finding};
 use lattice_core::diagram::Diagram;
 use lattice_core::env::{Env, FixHandling, Settings};
+use lattice_core::frame;
 use lattice_core::generate::{self, Factory, FamilySpec, Pattern, Placement};
 use lattice_core::rng::Rng;
-use lattice_core::rollout::{default_max_steps, random_rollout, Weights};
+use lattice_core::rollout::{default_max_steps, random_rollout, rollout_then_fallback, Weights};
 use lattice_core::schedule::Schedule;
 use lattice_core::Board;
 
@@ -39,11 +40,15 @@ enum Cmd {
     /// Board files: check, show and generate.
     #[command(subcommand)]
     Board(BoardCmd),
-    /// One random legal rollout; writes the schedule and audits it.
+    /// One random legal rollout, handed over to the fallback after
+    /// --max-steps steps; writes the schedule and audits it.
     Rollout {
         diagram: String,
         #[command(flatten)]
         run: RunArgs,
+        /// Stop at the step cap instead of handing over to the fallback.
+        #[arg(long)]
+        no_fallback: bool,
         /// Write the schedule here.
         #[arg(short, long)]
         output: Option<String>,
@@ -58,9 +63,20 @@ enum Cmd {
         #[arg(short, long, default_value = "view.html")]
         output: String,
     },
+    /// Track the Pauli frame through a complete schedule with random
+    /// outcomes: the fix decisions and the output corrections.
+    Frame {
+        file: String,
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Audit schedule files (R1--R11, R13, legs). Exits 1 on any finding.
     Audit { files: Vec<String> },
-    /// Many audited random rollouts on random boards (the M2 acceptance run).
+    /// Many audited random rollouts on random boards, each handed over to the
+    /// fallback after a random number of steps (the M2 and M4 acceptance run).
     Stress {
         diagrams: Vec<String>,
         #[arg(long, default_value_t = 10000)]
@@ -98,13 +114,11 @@ struct RunArgs {
 
 impl RunArgs {
     fn settings(&self) -> Settings {
-        Settings {
-            fix: if self.external_fixes {
-                FixHandling::External
-            } else {
-                FixHandling::Reserved
-            },
-        }
+        Settings::with_fix(if self.external_fixes {
+            FixHandling::External
+        } else {
+            FixHandling::Reserved
+        })
     }
 
     fn board(&self, d: &Diagram) -> Result<Board, String> {
@@ -160,6 +174,7 @@ fn run(cmd: Cmd) -> Result<bool, String> {
         Cmd::Rollout {
             diagram,
             run,
+            no_fallback,
             output,
             viz,
         } => {
@@ -167,15 +182,51 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             let board = run.board(&d)?;
             let max = run.max_steps(&d);
             let mut env = Env::new(board, d, run.settings())?;
+            if !env.fits() {
+                println!(
+                    "{diagram}: does not fit the {}x{} board (the fallback cannot finish from the start)",
+                    env.board.width, env.board.height
+                );
+                return Ok(false);
+            }
             let mut rng = Rng::new(run.seed);
-            let out = random_rollout(&mut env, &mut rng, &Weights::default(), max);
+            let (out, hand) = if no_fallback {
+                (
+                    random_rollout(&mut env, &mut rng, &Weights::default(), max),
+                    None,
+                )
+            } else {
+                let h = rollout_then_fallback(&mut env, &mut rng, &Weights::default(), max);
+                (h.random.clone(), Some(h))
+            };
             let s = Schedule::from_env(&env, &text)?;
             let findings = audit(&env.board, &env.diagram, &s);
+            if let Some(h) = &hand {
+                if let Some(e) = &h.error {
+                    println!("  fallback failed: {e}");
+                } else if h.fallback_steps > 0 {
+                    println!(
+                        "  handed over after {} random steps; the fallback took {} more (replay predicted {})",
+                        out.steps,
+                        h.fallback_steps,
+                        h.predicted.map_or("none".into(), |p| p.to_string())
+                    );
+                }
+            }
+            let st = &env.safety_stats;
+            println!(
+                "  R12: {} checks ({} quick, {} exact), {} refused, {:.0} ns on average",
+                st.checks,
+                st.quick,
+                st.exact,
+                st.refused,
+                st.nanos as f64 / st.checks.max(1) as f64
+            );
             println!(
                 "{}: {} in {} steps, {} actions, volume {} ({}x{}x{}), {} audit findings",
                 diagram,
-                if out.done { "done" } else { "not done" },
-                out.steps,
+                if env.is_done() { "done" } else { "not done" },
+                env.steps_done(),
                 out.actions,
                 s.volume,
                 env.board.width,
@@ -195,7 +246,8 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             if let Some(path) = viz {
                 write_viz(&[(diagram.clone(), s, findings.clone())], &path)?;
             }
-            Ok(findings.is_empty() && out.illegal.is_empty())
+            let fb_ok = hand.is_none_or(|h| h.error.is_none());
+            Ok(findings.is_empty() && out.illegal.is_empty() && fb_ok)
         }
         Cmd::Viz { files, output } => {
             if files.is_empty() || files.len() > 2 {
@@ -210,6 +262,44 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                 runs.push((f.clone(), s, findings));
             }
             write_viz(&runs, &output)?;
+            Ok(true)
+        }
+        Cmd::Frame { file, seed, json } => {
+            let text = fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+            let s = Schedule::from_json(&text).map_err(|e| format!("{file}: {e}"))?;
+            let d =
+                Diagram::from_json(&s.diagram.to_string()).map_err(|e| format!("{file}: {e}"))?;
+            let mut rng = Rng::new(seed);
+            let f = frame::track(&d, &s, &mut |_| rng.unit() < 0.5)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&f).map_err(|e| e.to_string())?
+                );
+                return Ok(true);
+            }
+            println!("{file}: {} outcomes drawn (seed {seed})", f.measured);
+            for x in &f.fixes {
+                println!(
+                    "  T piece of spider {} at step {}: r = {} -> {}",
+                    x.spider,
+                    x.step,
+                    x.r,
+                    if x.applied { "fix applied" } else { "no fix" }
+                );
+            }
+            for o in &f.outputs {
+                let p = match (o.x, o.z) {
+                    (false, false) => "I",
+                    (true, false) => "X",
+                    (false, true) => "Z",
+                    (true, true) => "XZ",
+                };
+                println!(
+                    "  output q{} (spider {}, {:?} edge): apply {p}",
+                    o.qubit, o.spider, o.edge
+                );
+            }
             Ok(true)
         }
         Cmd::Audit { files } => {
@@ -247,7 +337,9 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                 return Err("no diagrams".into());
             }
             let t0 = Instant::now();
-            let (mut done, mut actions, mut bad) = (0u64, 0u64, 0u64);
+            let (mut done, mut actions, mut bad, mut unfit, mut handed) =
+                (0u64, 0u64, 0u64, 0u64, 0u64);
+            let (mut checks, mut nanos, mut exact) = (0u64, 0u64, 0u64);
             for i in 0..rollouts {
                 let (d, text) = &ds[(i % ds.len() as u64) as usize];
                 let mut rng = Rng::new(seed.wrapping_mul(1_000_003).wrapping_add(i));
@@ -258,12 +350,37 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                     FixHandling::Reserved
                 };
                 let max = default_max_steps(d);
-                let mut env = Env::new(board, d.clone(), Settings { fix })?;
-                let out = random_rollout(&mut env, &mut rng, &Weights::default(), max);
+                let mut env = Env::new(board, d.clone(), Settings::with_fix(fix))?;
+                if !env.fits() {
+                    unfit += 1;
+                    continue;
+                }
+                let random_steps = rng.range(0, max as usize) as u32;
+                let h =
+                    rollout_then_fallback(&mut env, &mut rng, &Weights::default(), random_steps);
+                let out = &h.random;
                 let s = Schedule::from_env(&env, text)?;
-                let findings = audit(&env.board, &env.diagram, &s);
-                done += out.done as u64;
+                let mut findings: Vec<String> = audit(&env.board, &env.diagram, &s)
+                    .iter()
+                    .map(|f| f.to_string())
+                    .collect();
+                if let Some(e) = &h.error {
+                    findings.push(format!("fallback: {e}"));
+                } else if !env.is_done() {
+                    findings.push("not done".into());
+                }
+                if h.fallback_steps > 0 && h.predicted != Some(h.fallback_steps) {
+                    findings.push(format!(
+                        "replay predicted {:?}, the fallback took {}",
+                        h.predicted, h.fallback_steps
+                    ));
+                }
+                done += env.is_done() as u64;
+                handed += (h.fallback_steps > 0) as u64;
                 actions += out.actions;
+                checks += env.safety_stats.checks;
+                nanos += env.safety_stats.nanos;
+                exact += env.safety_stats.exact;
                 if !findings.is_empty() || !out.illegal.is_empty() {
                     bad += 1;
                     if bad <= 5 {
@@ -280,11 +397,16 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                     }
                 }
             }
+            let fit = rollouts - unfit;
             println!(
-                "{rollouts} rollouts, {done} finished, {actions} actions, {bad} with rule breaks, {:.1} s",
+                "{rollouts} rollouts ({unfit} boards too small), {done}/{fit} finished, {handed} via the fallback, {actions} actions, {bad} with rule breaks, {:.1} s",
                 t0.elapsed().as_secs_f64()
             );
-            Ok(bad == 0)
+            println!(
+                "R12: {checks} checks, {exact} exact, {:.0} ns on average",
+                nanos as f64 / checks.max(1) as f64
+            );
+            Ok(bad == 0 && done == fit)
         }
         Cmd::Bench {
             diagram,
@@ -297,6 +419,7 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             let (w, h) = (board.width, board.height);
             let t0 = Instant::now();
             let (mut n, mut actions, mut done, mut steps) = (0u64, 0u64, 0u64, 0u64);
+            let (mut checks, mut nanos) = (0u64, 0u64);
             let mut rng = Rng::new(run.seed);
             while t0.elapsed().as_secs_f64() < seconds {
                 let mut env = Env::new(board.clone(), d.clone(), run.settings())?;
@@ -305,12 +428,18 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                 actions += out.actions;
                 done += out.done as u64;
                 steps += out.steps as u64;
+                checks += env.safety_stats.checks;
+                nanos += env.safety_stats.nanos;
             }
             let dt = t0.elapsed().as_secs_f64();
             println!(
                 "{diagram} on {w}x{h}: {n} rollouts ({done} finished, {:.1} steps on average), {actions} actions in {dt:.2} s: {:.0} actions/s",
                 steps as f64 / n as f64,
                 actions as f64 / dt
+            );
+            println!(
+                "R12: {checks} checks, {:.0} ns on average",
+                nanos as f64 / checks.max(1) as f64
             );
             Ok(true)
         }
