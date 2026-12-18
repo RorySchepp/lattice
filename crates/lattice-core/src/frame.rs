@@ -158,7 +158,9 @@ pub fn track(
         while ci < s.closes.len() && s.closes[ci].step == step {
             let c = &s.closes[ci];
             let v = c.spider as usize;
-            if d.needs_s(c.spider) && f.x[v] {
+            // S spiders: at close for non-outputs; an output's X frame can
+            // still change after it closes, so outputs wait for the end.
+            if d.needs_s(c.spider) && f.x[v] && !d.is_output[v] {
                 f.z[v] ^= true;
             }
             if let Some(p) = c.patch {

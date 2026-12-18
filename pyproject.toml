@@ -14,6 +14,7 @@ dev = ["pytest"]
 
 [project.scripts]
 lattice-frontend = "lattice.frontend:main"
+lattice-check = "lattice.checker:main"
 
 [tool.setuptools.packages.find]
 where = ["python"]

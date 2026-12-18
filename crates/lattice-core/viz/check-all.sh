@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # M3 acceptance: viewer pages for many rollouts (random, handed over to the fallback,
 # external fixes, a 60x59 board, a comparison, a tampered schedule) replay
-# in every view without errors. Needs node with playwright.
+# in every view without errors, and broken schedules (M5) open at their
+# fault. Needs node with playwright, and the Python package for M5.
 #
 #   crates/lattice-core/viz/check-all.sh [OUT_DIR]
 set -euo pipefail
@@ -60,4 +61,14 @@ json.dump(s, open(sys.argv[2], "w"))
 PY
 $L viz "$out/tampered.json" -o "$out/tampered.html" >/dev/null 2>&1
 pages+=("$out/tampered.html")
+# M5: one page per kind of broken schedule, with the Python checker's
+# findings; each must open at its fault. Needs the Python package (PyZX).
+PY="${PYTHON:-python3}"
+if "$PY" -c "import lattice.checker" 2>/dev/null; then
+  $L rollout "$F/fusion-q4-s1.json" --seed 25 -o "$out/mutation-source.json" >/dev/null 2>&1
+  "$PY" -m lattice.mutate "$out/mutation-source.json" "$out/mutations" >/dev/null
+  pages+=("$out"/mutations/*.html)
+else
+  echo "skipping mutation pages: the lattice Python package is not importable" >&2
+fi
 node "$root/crates/lattice-core/viz/check.js" "${pages[@]}"

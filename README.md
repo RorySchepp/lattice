@@ -17,12 +17,15 @@ correct.
 | M2 environment core (state, actions, R1–R11 and R13, undo, router, audit) | done |
 | M3 visualizer (single offline page: board, diagram, input circuit, spacetime, T timeline, measures) | done |
 | M4 fallback, feasibility check (R12), frame tracking | done |
-| M5 checker (stabilizer sampling of the frame rules) | next |
+| M5 checker: replay, rebuild, matrix, outcome sampling, mutation tests | done |
+| M6 baseline heuristic and board search | next |
 
 ## Layout
 
 ```
 python/lattice/frontend.py   M0: circuit -> diagram JSON (PyZX)
+python/lattice/checker.py    M5: the checker (no code shared with the Rust core)
+python/lattice/mutate.py     M5: broken schedules for testing the checker
 python/tests/                Python tests
 crates/lattice-core/         Rust core
   src/board.rs               M1: board format and checks B1-B4
@@ -72,6 +75,23 @@ cargo run --release --bin lattice -- rollout diagram.json --board board.json -o 
 cargo run --release --bin lattice -- audit schedule.json
 ```
 
+The checker (M5) is separate from the Rust core and shares no code with it.
+It replays the board rules, rebuilds the ZX diagram from the merges and
+compares it with the diagram and (up to 8 qubits) with the circuit's matrix.
+It also samples random measurement outcomes, applies the frame rules and
+checks that the corrected output is the circuit:
+
+```bash
+lattice-check schedule.json --samples 8 --viz checked.html
+```
+
+One viewer page per kind of broken schedule (23 kinds), each with the
+checker's findings:
+
+```bash
+python -m lattice.mutate schedule.json mutations/
+```
+
 A viewer page for one schedule, or two side by side, with the audit's
 findings (open the HTML file in a browser; no server). Pages with findings
 open at the first fault:
@@ -109,8 +129,10 @@ cargo test
 ```
 
 ```bash
-python -m pytest
+cargo build --release --bin lattice && python -m pytest
 ```
+
+(The checker's tests check schedules made by the Rust tool.)
 
 Viewer pages replay in headless Chromium (needs Node with Playwright):
 

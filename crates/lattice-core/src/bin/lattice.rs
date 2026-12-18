@@ -69,6 +69,11 @@ enum Cmd {
         file: String,
         #[arg(long, default_value_t = 0)]
         seed: u64,
+        /// Take the outcomes from this file instead: a JSON object listing the
+        /// -1 outcomes, `{"merge": [..], "patch": [..], "holder": [..],
+        /// "external_fix": [..]}` (merge indices, patch ids, spider ids).
+        #[arg(long)]
+        outcomes: Option<String>,
         /// Print JSON.
         #[arg(long)]
         json: bool,
@@ -264,13 +269,42 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             write_viz(&runs, &output)?;
             Ok(true)
         }
-        Cmd::Frame { file, seed, json } => {
+        Cmd::Frame {
+            file,
+            seed,
+            outcomes,
+            json,
+        } => {
             let text = fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
             let s = Schedule::from_json(&text).map_err(|e| format!("{file}: {e}"))?;
             let d =
                 Diagram::from_json(&s.diagram.to_string()).map_err(|e| format!("{file}: {e}"))?;
-            let mut rng = Rng::new(seed);
-            let f = frame::track(&d, &s, &mut |_| rng.unit() < 0.5)?;
+            let f = if let Some(path) = outcomes {
+                let text = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+                let v: serde_json::Value =
+                    serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+                let set = |k: &str| -> std::collections::HashSet<u64> {
+                    v.get(k)
+                        .and_then(|a| a.as_array())
+                        .map(|a| a.iter().filter_map(|x| x.as_u64()).collect())
+                        .unwrap_or_default()
+                };
+                let (m, p, h, e) = (
+                    set("merge"),
+                    set("patch"),
+                    set("holder"),
+                    set("external_fix"),
+                );
+                frame::track(&d, &s, &mut |x| match x {
+                    frame::Measured::Merge(i) => m.contains(&(i as u64)),
+                    frame::Measured::Patch(i) => p.contains(&(i as u64)),
+                    frame::Measured::Holder(i) => h.contains(&(i as u64)),
+                    frame::Measured::ExternalFix(i) => e.contains(&(i as u64)),
+                })?
+            } else {
+                let mut rng = Rng::new(seed);
+                frame::track(&d, &s, &mut |_| rng.unit() < 0.5)?
+            };
             if json {
                 println!(
                     "{}",

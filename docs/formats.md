@@ -162,6 +162,21 @@ Choices the spec leaves open: a T piece's merge outcome is the bit `m` of the
 T rule and does not also flip `z` the generic way; spiders with `k` = 4 or 6
 start with `z = 1` (the phase table's "Pauli frame update"); in each step the
 merges come first, then the patches they consumed, then the step's closes.
+The S rule ("if the final `x_v = 1`, `z_v ^= 1`") is applied when a
+non-output spider closes, and for an output spider only at the end of the
+run: R13 does not order output spiders, so corrections can still reach one
+after it closes. The checker's sampling (M5) confirms these rules.
+
+## Checker findings (`lattice-check --json`)
+
+The checker (M5, `python/lattice/checker.py`) prints one JSON object per
+schedule, `{"file": ..., "findings": [...]}`; each finding has the same shape
+as in the viewer data below: `rule`, `message` and `at`. Rules: `Format`,
+`Board` (B1–B4), `R1`–`R11`, `R13`, `Complete` (something never done or done
+twice), `Rebuild` (the merges do not fuse back into the diagram), `Matrix`
+(the rebuilt diagram is not the circuit) and `Sampling` (with some outcomes,
+the corrected output is wrong). `lattice-check --viz page.html` writes a
+viewer page with these findings.
 
 ## Viewer page data (`lattice-viz`, version 1)
 
@@ -185,6 +200,6 @@ in its `<script id="lattice-data">` element (`<` escaped as `\u003c`):
 ```
 
 One run, or two shown side by side on one step control. `findings` are the
-audit's; `at` may give any of `step`, `merge` (index into `merges`),
+audit's (or the checker's, for pages it writes); `at` may give any of `step`, `merge` (index into `merges`),
 `patch`, `spider` and `tile` (row-major index). A file of this format can also
 be opened from the page.
