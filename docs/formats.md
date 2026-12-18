@@ -72,3 +72,62 @@ Written and checked by `lattice board …` (M1).
 Validity (B1–B4): lanes connected; every slot has a lane above or below and a
 lane left or right; ports are lanes and T ports lie on the edge; input and
 output tiles are slots and all distinct.
+
+## Schedule (`lattice-schedule`, version 1)
+
+Written by `lattice rollout` (M2) and checked by `lattice audit`. The board
+and the diagram are embedded, so a schedule file can be checked alone.
+
+```json
+{
+  "format": "lattice-schedule", "version": 1,
+  "fixes": "reserved",
+  "complete": true,
+  "steps": 50, "volume": 8850,
+  "board": { "format": "lattice-board", ... },
+  "diagram": { "format": "lattice-diagram", ... },
+  "patches": [
+    {"id": 0, "kind": "input", "spider": 0, "qubit": 0, "tile": [0, 0], "created": 0, "removed": 3},
+    {"id": 4, "kind": "holder", "spider": 2, "tile": [2, 0], "created": 1, "removed": 6},
+    {"id": 5, "kind": "copy", "spider": 2, "wire": 3, "tile": [4, 2], "created": 2, "removed": 4},
+    {"id": 9, "kind": "output", "spider": 7, "qubit": 0, "tile": [58, 0], "created": 9}
+  ],
+  "opens": [{"step": 1, "spider": 2, "patch": 4}],
+  "closes": [{"step": 6, "spider": 2, "patch": 4}, {"step": 7, "spider": 3}],
+  "merges": [
+    {
+      "step": 2, "kind": "split", "owner": 2,
+      "region": [61, 62],
+      "contacts": [
+        {"patch": 4, "edge": "smooth", "effect": "touch"},
+        {"patch": 5, "edge": "smooth", "effect": "create"}
+      ],
+      "t_port": null, "s_source": null, "realises": []
+    }
+  ]
+}
+```
+
+* `fixes`: `reserved` (each T piece in step `n` is followed by a forced fix
+  merge of kind `fix` in step `n + 1`) or `external` (fixes assumed done off
+  the board; for comparison only).
+* `steps` is `N`; `volume` is `W · H · N`. `complete` is false for a run cut
+  short.
+* `patches`: every patch ever on the board. Patches never move: a Move
+  consumes one patch and creates another. `kind` is `input`, `holder`,
+  `copy` or `output`; copies carry the `wire` they are tagged with, inputs and
+  outputs their `qubit`. `created` is the step of the event that made it
+  (0 for inputs); `removed`, if present, the step it was consumed in or
+  measured out at the end of.
+* `opens`: holders initialised in `|+⟩` by Open.
+* `closes`: the step each spider's holder left the board: measured out at the
+  end of the step by Close, or given on its last use (`patch` is the holder
+  in both cases), or no patch for a spider done by one piece without a
+  holder. R10 and R13 count a spider as closed from the next step.
+* `merges`, in step order. `kind`: `piece`, `split`, `move` or `fix`.
+  `region` lists lane tiles as row-major indices (`y · W + x`). Each contact
+  names a patch, the edge the region touches (`smooth`: above or below;
+  `rough`: left or right) and whether the merge `touch`es, `consume`s or
+  `create`s it. `t_port` and `s_source` index the board's lists. `realises`
+  lists the leg items a piece completes: `{"wire": w}`, `{"input": q}` or
+  `{"output": q}`.

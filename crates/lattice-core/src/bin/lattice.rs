@@ -6,14 +6,24 @@
 //! lattice board family --cols single --rows paired -c 6 -r 4 --inputs 3 --outputs 3 [-o FILE]
 //! lattice board column --columns 6 --inputs 3 --outputs 3 [-o FILE]
 //! lattice board random --seed 7 --inputs 3 --outputs 3 [-o FILE]
+//! lattice rollout DIAGRAM [--board FILE | --random-board SEED] [--seed N] [-o SCHEDULE]
+//! lattice audit SCHEDULE...
+//! lattice stress DIAGRAM... --rollouts 10000
+//! lattice bench DIAGRAM [--board FILE] [--seconds 5]
 //! ```
 
 use std::fs;
 use std::process::ExitCode;
+use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
+use lattice_core::audit::{audit, audit_file};
+use lattice_core::diagram::Diagram;
+use lattice_core::env::{Env, FixHandling, Settings};
 use lattice_core::generate::{self, Factory, FamilySpec, Pattern, Placement};
 use lattice_core::rng::Rng;
+use lattice_core::rollout::{default_max_steps, random_rollout, Weights};
+use lattice_core::schedule::Schedule;
 use lattice_core::Board;
 
 #[derive(Parser)]
@@ -28,6 +38,226 @@ enum Cmd {
     /// Board files: check, show and generate.
     #[command(subcommand)]
     Board(BoardCmd),
+    /// One random legal rollout; writes the schedule and audits it.
+    Rollout {
+        diagram: String,
+        #[command(flatten)]
+        run: RunArgs,
+        /// Write the schedule here.
+        #[arg(short, long)]
+        output: Option<String>,
+    },
+    /// Audit schedule files (R1--R11, R13, legs). Exits 1 on any finding.
+    Audit { files: Vec<String> },
+    /// Many audited random rollouts on random boards (the M2 acceptance run).
+    Stress {
+        diagrams: Vec<String>,
+        #[arg(long, default_value_t = 10000)]
+        rollouts: u64,
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+    },
+    /// Actions per second of random rollouts.
+    Bench {
+        diagram: String,
+        #[command(flatten)]
+        run: RunArgs,
+        #[arg(long, default_value_t = 5.0)]
+        seconds: f64,
+    },
+}
+
+#[derive(Args)]
+struct RunArgs {
+    /// Board file; default: a column layout with a column per spider plus 8.
+    #[arg(long)]
+    board: Option<String>,
+    /// Use a random board with this seed instead.
+    #[arg(long, conflicts_with = "board")]
+    random_board: Option<u64>,
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// Assume fixes are done off the board (comparison only).
+    #[arg(long)]
+    external_fixes: bool,
+    /// Stop after this many steps (default 40 + 4 per spider + 2 per wire).
+    #[arg(long)]
+    max_steps: Option<u32>,
+}
+
+impl RunArgs {
+    fn settings(&self) -> Settings {
+        Settings {
+            fix: if self.external_fixes {
+                FixHandling::External
+            } else {
+                FixHandling::Reserved
+            },
+        }
+    }
+
+    fn board(&self, d: &Diagram) -> Result<Board, String> {
+        let (i, o) = (d.inputs.len(), d.outputs.len());
+        match (&self.board, self.random_board) {
+            (Some(path), _) => load(path),
+            (None, Some(seed)) => Ok(generate::random_board(&mut Rng::new(seed), i, o)),
+            (None, None) => generate::column_layout(d.n() + 8, i, o, Factory::FREE_MAGIC),
+        }
+    }
+
+    fn max_steps(&self, d: &Diagram) -> u32 {
+        self.max_steps.unwrap_or(default_max_steps(d))
+    }
+}
+
+fn load_diagram(path: &str) -> Result<(Diagram, String), String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let d = Diagram::from_json(&text).map_err(|e| format!("{path}: {e}"))?;
+    Ok((d, text))
+}
+
+fn run(cmd: Cmd) -> Result<bool, String> {
+    match cmd {
+        Cmd::Board(_) => unreachable!(),
+        Cmd::Rollout {
+            diagram,
+            run,
+            output,
+        } => {
+            let (d, text) = load_diagram(&diagram)?;
+            let board = run.board(&d)?;
+            let max = run.max_steps(&d);
+            let mut env = Env::new(board, d, run.settings())?;
+            let mut rng = Rng::new(run.seed);
+            let out = random_rollout(&mut env, &mut rng, &Weights::default(), max);
+            let s = Schedule::from_env(&env, &text)?;
+            let findings = audit(&env.board, &env.diagram, &s);
+            println!(
+                "{}: {} in {} steps, {} actions, volume {} ({}x{}x{}), {} audit findings",
+                diagram,
+                if out.done { "done" } else { "not done" },
+                out.steps,
+                out.actions,
+                s.volume,
+                env.board.width,
+                env.board.height,
+                s.steps,
+                findings.len()
+            );
+            for f in &findings {
+                println!("  {f}");
+            }
+            for m in &out.illegal {
+                println!("  offered but refused: {m}");
+            }
+            if let Some(path) = output {
+                fs::write(&path, s.to_json() + "\n").map_err(|e| format!("{path}: {e}"))?;
+            }
+            Ok(findings.is_empty() && out.illegal.is_empty())
+        }
+        Cmd::Audit { files } => {
+            let mut ok = true;
+            for f in &files {
+                let text = fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+                let s = Schedule::from_json(&text).map_err(|e| format!("{f}: {e}"))?;
+                let findings = audit_file(&s).map_err(|e| format!("{f}: {e}"))?;
+                if findings.is_empty() {
+                    println!(
+                        "{f}: ok ({}, {} steps, volume {})",
+                        if s.complete { "complete" } else { "partial" },
+                        s.steps,
+                        s.volume
+                    );
+                } else {
+                    ok = false;
+                    for x in findings {
+                        println!("{f}: {x}");
+                    }
+                }
+            }
+            Ok(ok)
+        }
+        Cmd::Stress {
+            diagrams,
+            rollouts,
+            seed,
+        } => {
+            let ds: Vec<(Diagram, String)> = diagrams
+                .iter()
+                .map(|p| load_diagram(p))
+                .collect::<Result<_, _>>()?;
+            if ds.is_empty() {
+                return Err("no diagrams".into());
+            }
+            let t0 = Instant::now();
+            let (mut done, mut actions, mut bad) = (0u64, 0u64, 0u64);
+            for i in 0..rollouts {
+                let (d, text) = &ds[(i % ds.len() as u64) as usize];
+                let mut rng = Rng::new(seed.wrapping_mul(1_000_003).wrapping_add(i));
+                let board = generate::random_board(&mut rng, d.inputs.len(), d.outputs.len());
+                let fix = if i % 4 == 3 {
+                    FixHandling::External
+                } else {
+                    FixHandling::Reserved
+                };
+                let max = default_max_steps(d);
+                let mut env = Env::new(board, d.clone(), Settings { fix })?;
+                let out = random_rollout(&mut env, &mut rng, &Weights::default(), max);
+                let s = Schedule::from_env(&env, text)?;
+                let findings = audit(&env.board, &env.diagram, &s);
+                done += out.done as u64;
+                actions += out.actions;
+                if !findings.is_empty() || !out.illegal.is_empty() {
+                    bad += 1;
+                    if bad <= 5 {
+                        println!(
+                            "rollout {i} ({}):",
+                            diagrams[(i % ds.len() as u64) as usize]
+                        );
+                        for f in findings.iter().take(5) {
+                            println!("  {f}");
+                        }
+                        for m in out.illegal.iter().take(5) {
+                            println!("  offered but refused: {m}");
+                        }
+                    }
+                }
+            }
+            println!(
+                "{rollouts} rollouts, {done} finished, {actions} actions, {bad} with rule breaks, {:.1} s",
+                t0.elapsed().as_secs_f64()
+            );
+            Ok(bad == 0)
+        }
+        Cmd::Bench {
+            diagram,
+            run,
+            seconds,
+        } => {
+            let (d, _) = load_diagram(&diagram)?;
+            let board = run.board(&d)?;
+            let max = run.max_steps(&d);
+            let (w, h) = (board.width, board.height);
+            let t0 = Instant::now();
+            let (mut n, mut actions, mut done, mut steps) = (0u64, 0u64, 0u64, 0u64);
+            let mut rng = Rng::new(run.seed);
+            while t0.elapsed().as_secs_f64() < seconds {
+                let mut env = Env::new(board.clone(), d.clone(), run.settings())?;
+                let out = random_rollout(&mut env, &mut rng, &Weights::default(), max);
+                n += 1;
+                actions += out.actions;
+                done += out.done as u64;
+                steps += out.steps as u64;
+            }
+            let dt = t0.elapsed().as_secs_f64();
+            println!(
+                "{diagram} on {w}x{h}: {n} rollouts ({done} finished, {:.1} steps on average), {actions} actions in {dt:.2} s: {:.0} actions/s",
+                steps as f64 / n as f64,
+                actions as f64 / dt
+            );
+            Ok(true)
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -139,7 +369,19 @@ fn load(path: &str) -> Result<Board, String> {
 }
 
 fn main() -> ExitCode {
-    let Cmd::Board(cmd) = Cli::parse().cmd;
+    let cmd = match Cli::parse().cmd {
+        Cmd::Board(cmd) => cmd,
+        other => {
+            return match run(other) {
+                Ok(true) => ExitCode::SUCCESS,
+                Ok(false) => ExitCode::FAILURE,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+    };
     match cmd {
         BoardCmd::Check { files } => {
             let mut ok = true;
