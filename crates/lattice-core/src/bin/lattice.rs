@@ -91,6 +91,10 @@ enum Cmd {
         /// Screening threads (0: one per core).
         #[arg(long, default_value_t = 0)]
         threads: usize,
+        /// Screen every candidate board (slower; the default is the quick
+        /// search: seed boards and their better neighbours).
+        #[arg(long)]
+        full: bool,
         /// Write the chosen schedule here.
         #[arg(short, long)]
         output: Option<String>,
@@ -177,6 +181,10 @@ struct RunArgs {
     /// Use the roomy column layout (a slot column per spider plus 8) instead.
     #[arg(long, conflicts_with_all = ["board", "random_board"])]
     column_layout: bool,
+    /// Choose the board with the full search (every candidate) instead of
+    /// the quick search.
+    #[arg(long, conflicts_with_all = ["board", "random_board", "column_layout"])]
+    full_search: bool,
     #[arg(long, default_value_t = 1)]
     seed: u64,
     /// Assume fixes are done off the board (comparison only).
@@ -207,6 +215,7 @@ impl RunArgs {
             (None, None) => {
                 let opts = SearchOptions {
                     fix: self.settings().fix,
+                    full: self.full_search,
                     ..SearchOptions::default()
                 };
                 let r = search::search(text, &opts)?;
@@ -381,6 +390,7 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             max_height,
             finalists,
             threads,
+            full,
             output,
             board_out,
             viz,
@@ -406,6 +416,8 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                 max_height,
                 finalists,
                 threads,
+                full,
+                quick_all: search::QUICK_ALL,
             };
             let t0 = Instant::now();
             let r = search::search(&text, &opts)?;

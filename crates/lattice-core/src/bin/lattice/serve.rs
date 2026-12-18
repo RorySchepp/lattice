@@ -412,6 +412,8 @@ fn search_options(o: &Value, fix: FixHandling) -> SearchOptions {
         max_height: o["max_height"].as_u64().map(|x| x as usize),
         finalists: uo(o, "finalists", 3) as usize,
         threads: 0,
+        full: o["full"].as_bool().unwrap_or(false),
+        quick_all: search::QUICK_ALL,
     }
 }
 

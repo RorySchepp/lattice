@@ -8,8 +8,14 @@
 //!    `sigma M <= C R < sigma M + max(C, R)`, aspect ratio of the board between
 //!    1:4 and 4:1 and within the size limit, with each of the three port
 //!    placements; boards failing B1--B4 or the feasibility test are dropped.
-//! 3. **Screening.** Every candidate is compiled with the heuristic, in
-//!    parallel.
+//! 3. **Screening.** Each candidate screened is compiled with the heuristic,
+//!    in parallel. The full search screens every candidate. The quick search
+//!    (the default) screens every candidate only when there are at most
+//!    [`QUICK_ALL`] (an option); otherwise it screens seed boards (the squarest board for
+//!    each pattern pair and slack), then every shape of the best seed's
+//!    pattern pair and slack, then walks to better neighbouring boards (two
+//!    slots either way, any placement) until none improves. A run that can
+//!    no longer beat the best volume so far is abandoned.
 //! 4. **Final.** The three candidates with the smallest heuristic volume are
 //!    compiled with the fallback as well (and the model, once there is one).
 //!    Every schedule is audited; the clean one with the smallest volume wins,
@@ -32,6 +38,10 @@ use crate::schedule::Schedule;
 
 pub const SLACK: [f64; 4] = [1.0, 1.25, 1.5, 2.0];
 
+/// By default the quick search screens every candidate when there are at
+/// most this many (a fraction of a second on such small diagrams).
+pub const QUICK_ALL: usize = 300;
+
 #[derive(Clone, Debug)]
 pub struct SearchOptions {
     pub n_t: usize,
@@ -44,6 +54,12 @@ pub struct SearchOptions {
     pub finalists: usize,
     /// Worker threads for screening (0: one per core).
     pub threads: usize,
+    /// Full search: screen every candidate. Otherwise (the default) the
+    /// quick search: seed boards and better neighbours.
+    pub full: bool,
+    /// The quick search screens every candidate when there are at most this
+    /// many ([`QUICK_ALL`] by default).
+    pub quick_all: usize,
 }
 
 impl Default for SearchOptions {
@@ -57,6 +73,8 @@ impl Default for SearchOptions {
             max_height: None,
             finalists: 3,
             threads: 0,
+            full: false,
+            quick_all: QUICK_ALL,
         }
     }
 }
@@ -258,6 +276,142 @@ fn smallest(
     None
 }
 
+fn area(p: &Pending) -> u64 {
+    (p.board.width * p.board.height) as u64
+}
+
+/// Compile the boards `idx` with the heuristic on `threads` threads. With a
+/// volume `beat`, a run is abandoned (`None`) once its volume must exceed it.
+fn screen(
+    pending: &[Pending],
+    idx: &[usize],
+    beat: Option<u64>,
+    d: &Diagram,
+    settings: Settings,
+    threads: usize,
+) -> Result<Vec<(usize, Option<u32>)>, String> {
+    let threads = threads.clamp(1, idx.len().max(1));
+    let next = AtomicUsize::new(0);
+    let mut out = Vec::new();
+    std::thread::scope(|sc| {
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                sc.spawn(|| {
+                    let mut got = Vec::new();
+                    loop {
+                        let k = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&i) = idx.get(k) else { break };
+                        let limit = beat.map_or(u32::MAX, |v| {
+                            u32::try_from(v / area(&pending[i])).unwrap_or(u32::MAX)
+                        });
+                        let r = Env::new(pending[i].board.clone(), d.clone(), settings)
+                            .and_then(|mut env| heuristic::run_limited(&mut env, limit))
+                            .map(|h| h.map(|h| h.steps));
+                        got.push((i, r));
+                    }
+                    got
+                })
+            })
+            .collect();
+        for h in handles {
+            out.extend(h.join().expect("screening thread"));
+        }
+    });
+    out.sort_by_key(|x| x.0);
+    out.into_iter().map(|(i, r)| r.map(|r| (i, r))).collect()
+}
+
+/// Quick screening. Seeds: for each pattern pair and slack, the
+/// squarest board with the spread placement. Then every shape of the best
+/// seed's pattern pair and slack. Then, while it improves, every
+/// board within two slots per side of the best (same pattern pair, any
+/// placement), abandoning runs that cannot beat the best.
+fn quick_screen(
+    pending: &[Pending],
+    d: &Diagram,
+    settings: Settings,
+    threads: usize,
+    screened: &mut [Option<u32>],
+) -> Result<(), String> {
+    let mut tried = vec![false; pending.len()];
+    let squareness = |p: &Pending| {
+        let (w, h) = (p.board.width as f64, p.board.height as f64);
+        (w / h).ln().abs()
+    };
+    let mut seeds: Vec<usize> = Vec::new();
+    for (i, p) in pending.iter().enumerate() {
+        if p.placement != Placement::Spread {
+            continue;
+        }
+        let same = seeds.iter().position(|&j| {
+            let q = &pending[j];
+            (q.cols, q.rows, q.sigma) == (p.cols, p.rows, p.sigma)
+        });
+        match same {
+            None => seeds.push(i),
+            Some(k) if squareness(p) < squareness(&pending[seeds[k]]) => seeds[k] = i,
+            _ => {}
+        }
+    }
+    if seeds.is_empty() {
+        seeds.push(0);
+    }
+    let key = |i: usize, s: u32| (area(&pending[i]) * s as u64, s, i);
+    let mut best: Option<(u64, u32, usize)> = None;
+    // Seeds in waves of one board per thread, smallest first, so later
+    // waves are cut short by the best so far.
+    seeds.sort_by_key(|&i| (area(&pending[i]), i));
+    let mut waves: Vec<Vec<usize>> = seeds.chunks(threads.max(1)).map(|c| c.to_vec()).collect();
+    waves.reverse();
+    let mut batch = waves.pop().unwrap_or_default();
+    let mut aspects_done = false;
+    while !batch.is_empty() {
+        for &i in &batch {
+            tried[i] = true;
+        }
+        let beat = best.map(|b| b.0);
+        for (i, r) in screen(pending, &batch, beat, d, settings, threads)? {
+            screened[i] = r;
+            if let Some(s) = r {
+                if best.is_none_or(|b| key(i, s) < b) {
+                    best = Some(key(i, s));
+                }
+            }
+        }
+        if let Some(w) = waves.pop() {
+            batch = w;
+            continue;
+        }
+        let Some((_, _, b)) = best else { break };
+        let pb = &pending[b];
+        if !aspects_done {
+            // Every board shape of the best seed's pattern pair and slack.
+            aspects_done = true;
+            batch = (0..pending.len())
+                .filter(|&j| {
+                    let q = &pending[j];
+                    !tried[j]
+                        && q.placement == Placement::Spread
+                        && (q.cols, q.rows, q.sigma) == (pb.cols, pb.rows, pb.sigma)
+                })
+                .collect();
+            if !batch.is_empty() {
+                continue;
+            }
+        }
+        batch = (0..pending.len())
+            .filter(|&j| {
+                let q = &pending[j];
+                !tried[j]
+                    && (q.cols, q.rows) == (pb.cols, pb.rows)
+                    && q.c.abs_diff(pb.c) <= 2
+                    && q.r.abs_diff(pb.r) <= 2
+            })
+            .collect();
+    }
+    Ok(())
+}
+
 struct Pending {
     cols: Pattern,
     rows: Pattern,
@@ -335,42 +489,25 @@ pub fn search(diagram_json: &str, o: &SearchOptions) -> Result<SearchResult, Str
         return Err("no candidate board passed the checks".into());
     }
 
-    // 3. Screening with the heuristic, in parallel.
+    // 3. Screening with the heuristic, in parallel: every candidate, or (quick)
+    // seeds and then neighbours of the best, abandoning runs that cannot win.
     let threads = if o.threads == 0 {
         std::thread::available_parallelism().map_or(1, |n| n.get())
     } else {
         o.threads
-    }
-    .min(pending.len());
-    let next = AtomicUsize::new(0);
-    let mut screened: Vec<Option<Result<u32, String>>> = vec![None; pending.len()];
-    std::thread::scope(|sc| {
-        let handles: Vec<_> = (0..threads)
-            .map(|_| {
-                sc.spawn(|| {
-                    let mut got = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= pending.len() {
-                            break;
-                        }
-                        let r = Env::new(pending[i].board.clone(), d.clone(), settings)
-                            .and_then(|mut env| heuristic::run(&mut env).map(|h| h.steps));
-                        got.push((i, r));
-                    }
-                    got
-                })
-            })
-            .collect();
-        for h in handles {
-            for (i, r) in h.join().expect("screening thread") {
-                screened[i] = Some(r);
-            }
+    };
+    let mut screened: Vec<Option<u32>> = vec![None; pending.len()];
+    if !o.full && pending.len() > o.quick_all {
+        quick_screen(&pending, &d, settings, threads, &mut screened)?;
+    } else {
+        let all: Vec<usize> = (0..pending.len()).collect();
+        for (i, r) in screen(&pending, &all, None, &d, settings, threads)? {
+            screened[i] = r;
         }
-    });
+    }
     let mut candidates = Vec::new();
     for (p, r) in pending.into_iter().zip(screened) {
-        let steps = r.expect("screened")?;
+        let Some(steps) = r else { continue };
         let v = (p.board.width * p.board.height) as u64 * steps as u64;
         candidates.push(Candidate {
             cols: p.cols,

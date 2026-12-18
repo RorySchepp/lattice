@@ -6,6 +6,9 @@
 //! * The heuristic is deterministic.
 //! * The board search returns a checked, complete schedule on the smallest
 //!   volume board among the candidates it compiled, deterministically.
+//! * The quick search screens fewer boards than the full search, returns a
+//!   checked schedule no smaller than the full search's, deterministically;
+//!   an abandoned heuristic run is one that would have passed its limit.
 
 use std::path::PathBuf;
 
@@ -238,6 +241,70 @@ fn search_returns_smallest_checked_board() {
             best.volume,
             best.steps,
             best.policy
+        );
+    }
+}
+
+#[test]
+fn quick_search_is_checked_and_no_better_than_full() {
+    for name in ["clifford-q5-s1", "fusion-q5-s1", "fusion-q6-s0"] {
+        let text = fixtures().into_iter().find(|(n, _)| n == name).unwrap().1;
+        let d = Diagram::from_json(&text).unwrap();
+        let full = search::search(
+            &text,
+            &SearchOptions {
+                full: true,
+                ..SearchOptions::default()
+            },
+        )
+        .unwrap();
+        let opts = SearchOptions {
+            quick_all: 0,
+            ..SearchOptions::default()
+        };
+        let q = search::search(&text, &opts).unwrap();
+        assert!(q.candidates.len() < full.candidates.len(), "{name}");
+        let s = &q.schedule;
+        assert!(s.complete, "{name}");
+        assert!(
+            audit(&q.candidates[q.best].board, &d, s).is_empty(),
+            "{name}"
+        );
+        assert!(s.volume >= full.schedule.volume, "{name}");
+        let again = search::search(&text, &opts).unwrap();
+        assert_eq!(again.schedule.to_json(), s.to_json(), "{name}");
+        eprintln!(
+            "{name}: quick V={} from {} boards, full V={} from {}",
+            s.volume,
+            q.candidates.len(),
+            full.schedule.volume,
+            full.candidates.len()
+        );
+    }
+}
+
+#[test]
+fn limited_heuristic_matches_unlimited() {
+    for (name, text) in fixtures().into_iter().take(12) {
+        let d = Diagram::from_json(&text).unwrap();
+        let b = column_layout(
+            d.n() + 8,
+            d.inputs.len(),
+            d.outputs.len(),
+            Factory::FREE_MAGIC,
+        )
+        .unwrap();
+        let mut env = Env::new(b.clone(), d.clone(), Settings::default()).unwrap();
+        let steps = heuristic::run(&mut env).unwrap().steps;
+        let mut at = Env::new(b.clone(), d.clone(), Settings::default()).unwrap();
+        let got = heuristic::run_limited(&mut at, steps).unwrap();
+        assert_eq!(got.map(|o| o.steps), Some(steps), "{name}");
+        let mut below = Env::new(b, d, Settings::default()).unwrap();
+        assert!(
+            heuristic::run_limited(&mut below, steps - 1)
+                .unwrap()
+                .is_none(),
+            "{name}"
         );
     }
 }

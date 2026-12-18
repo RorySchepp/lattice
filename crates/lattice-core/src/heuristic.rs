@@ -59,7 +59,21 @@ pub fn run(env: &mut Env) -> Result<Outcome, String> {
 /// replaced by a fallback step. `step` plays one step and returns how many
 /// actions it applied (End step included) and whether End step was accepted.
 /// Any step function gives a schedule no longer than the fallback's.
-pub fn run_guarded<F>(env: &mut Env, mut step: F) -> Result<Outcome, String>
+pub fn run_guarded<F>(env: &mut Env, step: F) -> Result<Outcome, String>
+where
+    F: FnMut(&mut Env, &mut Outcome) -> (u32, bool),
+{
+    run_limited_with(env, step, u32::MAX)?.ok_or_else(|| "no limit was set (a bug)".into())
+}
+
+/// The heuristic, abandoned (`Ok(None)`) once it has taken more than `limit`
+/// steps: a board search that already holds a better board need not finish
+/// a run that cannot beat it.
+pub fn run_limited(env: &mut Env, limit: u32) -> Result<Option<Outcome>, String> {
+    run_limited_with(env, greedy_step, limit)
+}
+
+fn run_limited_with<F>(env: &mut Env, mut step: F, limit: u32) -> Result<Option<Outcome>, String>
 where
     F: FnMut(&mut Env, &mut Outcome) -> (u32, bool),
 {
@@ -73,6 +87,9 @@ where
     while !env.is_done() {
         if env.steps_done() >= cap {
             return Err(format!("heuristic passed its bound of {cap} steps (a bug)"));
+        }
+        if env.steps_done() > limit {
+            return Ok(None);
         }
         let (applied, ended) = step(env, &mut out);
         let ok =
@@ -90,7 +107,7 @@ where
     }
     out.done = true;
     out.steps = env.steps_done();
-    Ok(out)
+    Ok((out.steps <= limit).then_some(out))
 }
 
 /// Longest chain of T pieces still to do that starts at each spider, through

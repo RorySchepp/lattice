@@ -127,7 +127,7 @@ h q[2];
       <option value="random">Random board</option>
     </select>
     <div class="pane" id="b-search">
-      <div class="info" style="margin-top:2px">Screens the family's boards with the heuristic, compiles the best three with the heuristic and the fallback, keeps the smallest volume. Preview and Run use the board it chooses.</div>
+      <div class="info" style="margin-top:2px">Screens the family's boards with the heuristic (quick: seed boards and their better neighbours; full: every board), compiles the best three with the heuristic and the fallback, keeps the smallest volume. Preview and Run use the board it chooses.</div>
       <div class="row">
         <div><label>T ports</label><input type="number" id="s-t" value="2" min="0"></div>
         <div><label>S sources</label><input type="number" id="s-s" value="1" min="0"></div>
@@ -136,6 +136,7 @@ h q[2];
         <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
         <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
       </div>
+      <label><input type="checkbox" id="s-full"> Full search (every board; much slower)</label>
     </div>
     <div class="pane" id="b-column"><label>Slot columns</label><input type="number" id="b-columns" value="20" min="2"></div>
     <div class="pane" id="b-family">
@@ -299,6 +300,7 @@ function searchOptions() {
   const o = { t_ports: +$("s-t").value, s_sources: +$("s-s").value, rate: +$("b-rate").value, storage: +$("b-storage").value };
   if ($("s-w").value !== "") o.max_width = +$("s-w").value;
   if ($("s-h").value !== "") o.max_height = +$("s-h").value;
+  if ($("s-full").checked) o.full = true;
   return o;
 }
 function showKind() {

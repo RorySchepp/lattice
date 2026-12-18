@@ -117,8 +117,8 @@ python -m lattice.mutate schedule.json mutations/
 ```
 
 Without `--board`, `--random-board` or `--column-layout`, `rollout` and
-`bench` run on the board the board search chooses (below); the GUI's
-default layout is the board search too.
+`bench` run on the board the board search chooses (below; `--full-search`
+for the full search); the GUI's default layout is the board search too.
 
 The baseline heuristic (M6) on one board. It never takes more steps than
 the fallback on that board: a step that would leave the fallback unable to
@@ -131,8 +131,15 @@ cargo run --release --bin lattice -- rollout diagram.json --board board.json --p
 
 The board search (M6) screens the board family with the heuristic, compiles
 the three smallest heuristic volumes with the heuristic and the fallback,
-audits them and keeps the smallest volume. `--viz` shows the chosen schedule
-beside the fallback's on the same board; `--json` prints every candidate:
+audits them and keeps the smallest volume. By default it is the quick
+search: with more than 300 candidate boards it screens a seed board per
+pattern pair and slack, then every shape of the best seed's pattern pair and
+slack, then better neighbouring boards until none improves, abandoning any
+run that can no longer win. On circuits of 8 to 40 qubits that is 8 to 20
+times faster than screening every board, for boards about 1% larger in
+volume on average. `--full` screens every board. `--viz` shows the chosen
+schedule beside the fallback's on the same board; `--json` prints every
+board screened:
 
 ```bash
 cargo run --release --bin lattice -- search diagram.json --t-ports 2 --s-sources 1 -o schedule.json --board-out board.json --viz search.html
