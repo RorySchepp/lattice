@@ -15,7 +15,7 @@ correct.
 | M0 front end (circuit → graph-like diagram + XY gflow) | done |
 | M1 board format, checks B1–B4, generators | done |
 | M2 environment core (state, actions, R1–R11 and R13, undo, router, audit) | done |
-| M3 visualizer (single offline page: board, diagram, spacetime, T timeline, measures) | done |
+| M3 visualizer (single offline page: board, diagram, input circuit, spacetime, T timeline, measures) | done |
 | M4 fallback, feasibility check (R12), frame tracking | next |
 
 ## Layout

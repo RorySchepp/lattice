@@ -30,6 +30,10 @@ done
 $L board family --cols single --rows single -c 30 -r 30 --inputs 20 --outputs 20 --t-ports 4 --s-sources 4 -o "$out/big-board.json" >/dev/null 2>&1
 $L rollout "$F/bench20-clifford.json" --board "$out/big-board.json" -o "$out/big.json" --viz "$out/big.html" >/dev/null 2>&1
 pages+=("$out/big.html")
+# Square: a 16x15 board.
+$L board family --cols single --rows single -c 8 -r 8 --inputs 5 --outputs 5 --t-ports 2 --s-sources 2 -o "$out/square-board.json" >/dev/null 2>&1
+$L rollout "$F/fusion-q5-s0.json" --board "$out/square-board.json" --seed 3 --viz "$out/square.html" >/dev/null 2>&1
+pages+=("$out/square.html")
 # Long: a narrow board, hundreds of steps.
 $L rollout "$F/bench20-clifford.json" -o "$out/long.json" --viz "$out/long.html" >/dev/null 2>&1
 pages+=("$out/long.html")

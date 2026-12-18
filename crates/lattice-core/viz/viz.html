@@ -223,7 +223,38 @@ function buildRun(name, sch, findings) {
     },
   };
   run.layout = layoutDiagram(run, d);
+  run.circuit = d.source && d.source.qasm ? parseQasm(d.source.qasm) : null;
   return run;
+}
+
+// OpenQASM 2, the subset the front end writes: one register, standard gates.
+function parseQasm(text) {
+  let nq = 0;
+  const gates = [];
+  for (let line of text.split(/;|\n/)) {
+    line = line.replace(/\/\/.*$/, "").trim();
+    if (!line || /^(OPENQASM|include|creg|barrier|measure)/.test(line)) continue;
+    const reg = line.match(/^qreg\s+\w+\[(\d+)\]/);
+    if (reg) { nq += +reg[1]; continue; }
+    const m = line.match(/^(\w+)\s*(?:\(([^)]*)\))?\s+(.+)$/);
+    if (!m) continue;
+    const qubits = [...m[3].matchAll(/\[(\d+)\]/g)].map((x) => +x[1]);
+    if (qubits.length) gates.push({ name: m[1].toLowerCase(), param: m[2] || "", qubits });
+  }
+  nq = Math.max(nq, 1 + Math.max(-1, ...gates.flatMap((g) => g.qubits)));
+  // As-soon-as-possible columns; a multi-qubit gate blocks the qubits it spans.
+  const level = new Array(nq).fill(0);
+  let cols = 0;
+  for (const g of gates) {
+    const lo = Math.min(...g.qubits), hi = Math.max(...g.qubits);
+    let c = 0;
+    for (let q = lo; q <= hi; q++) c = Math.max(c, level[q]);
+    g.col = c;
+    for (let q = lo; q <= hi; q++) level[q] = c + 1;
+    cols = Math.max(cols, c + 1);
+  }
+  const tCount = gates.filter((g) => g.name === "t" || g.name === "tdg").length;
+  return { nq, gates, cols, tCount };
 }
 
 function spiderStatus(r, v, step) {
@@ -309,7 +340,7 @@ function aliveAt(p, step) { return p.created <= step && (p.removed == null || p.
 function drawBoard(r, view) {
   const cv = view.board, wrap = cv.parentElement;
   const avail = wrap.clientWidth;
-  const ts = Math.max(5, Math.min(34, Math.floor(avail / r.W)));
+  const ts = Math.max(5, Math.min(44, Math.floor(avail / r.W), Math.floor(760 / r.H)));
   const w = ts * r.W, h = ts * r.H;
   const g = setupCanvas(cv, w, h);
   view.ts = ts;
@@ -495,6 +526,59 @@ function spiderTip(r, v) {
   if (r.closeStep[v] != null) lines.push(`closed in step ${r.closeStep[v]}`);
   lines.push(`${r.ownerMerges[v].length} merges as owner`);
   return lines.join("\n");
+}
+
+function drawCircuit(r, view) {
+  const C = r.circuit;
+  if (!C) {
+    view.circhead.textContent = "";
+    view.circuit.style.display = "none";
+    view.circlegend.innerHTML = `<span class="muted">This diagram file does not include its circuit (written before circuits were embedded). Rebuild it with lattice-frontend to see it here.</span>`;
+    return;
+  }
+  view.circhead.textContent = `${C.nq} qubits, ${C.gates.length} gates, T count ${C.tCount}, depth ${C.cols}`;
+  const avail = view.circuit.parentElement.clientWidth - 2;
+  const left = 34, right = 14, top = 14, rowH = 30;
+  const colW = Math.max(22, Math.min(40, (avail - left - right) / Math.max(1, C.cols)));
+  const w = Math.max(avail, left + right + C.cols * colW), h = top * 2 + (C.nq - 1) * rowH + 4;
+  const g = setupCanvas(view.circuit, w, h);
+  view.circGeo = { left, top, rowH, colW };
+  const X = (c) => left + (c + 0.5) * colW, Y = (q) => top + q * rowH;
+  const ink = css("--text-primary"), surf = css("--surface-1"), muted = css("--text-secondary");
+  g.strokeStyle = muted; g.lineWidth = 1;
+  g.font = "11px system-ui"; g.fillStyle = muted; g.textAlign = "right"; g.textBaseline = "middle";
+  for (let q = 0; q < C.nq; q++) { g.beginPath(); g.moveTo(left, Y(q) + 0.5); g.lineTo(w - right, Y(q) + 0.5); g.stroke(); g.fillText("q" + q, left - 6, Y(q)); }
+  const box = Math.min(colW - 6, 22);
+  const labels = { h: "H", s: "S", sdg: "S†", t: "T", tdg: "T†", x: "X", y: "Y", z: "Z", rz: "Rz", rx: "Rx", u1: "U1" };
+  g.textAlign = "center";
+  for (const gt of C.gates) {
+    const x = X(gt.col), qs = gt.qubits;
+    const lo = Math.min(...qs), hi = Math.max(...qs);
+    if (qs.length > 1) { g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, Y(lo)); g.lineTo(x, Y(hi)); g.stroke(); }
+    const dot = (q) => { g.fillStyle = ink; g.beginPath(); g.arc(x, Y(q), 4, 0, 2 * Math.PI); g.fill(); };
+    const plus = (q) => { const rr = 8; g.fillStyle = surf; g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath(); g.arc(x, Y(q), rr, 0, 2 * Math.PI); g.fill(); g.stroke(); g.beginPath(); g.moveTo(x - rr, Y(q)); g.lineTo(x + rr, Y(q)); g.moveTo(x, Y(q) - rr); g.lineTo(x, Y(q) + rr); g.stroke(); };
+    const n = gt.name;
+    if (n === "cx" || n === "cnot") { dot(qs[0]); plus(qs[1]); }
+    else if (n === "ccx" || n === "tof") { dot(qs[0]); dot(qs[1]); plus(qs[2]); }
+    else if (n === "cz" || n === "ccz") qs.forEach(dot);
+    else if (n === "swap") { g.strokeStyle = ink; g.lineWidth = 1.5; for (const q of qs) { g.beginPath(); g.moveTo(x - 5, Y(q) - 5); g.lineTo(x + 5, Y(q) + 5); g.moveTo(x + 5, Y(q) - 5); g.lineTo(x - 5, Y(q) + 5); g.stroke(); } }
+    else {
+      const isT = n === "t" || n === "tdg";
+      for (const q of qs) {
+        roundRect(g, x - box / 2, Y(q) - box / 2, box, box, 4);
+        g.fillStyle = isT ? css("--series-2") : surf; g.fill();
+        if (!isT) { g.strokeStyle = ink; g.lineWidth = 1.5; g.stroke(); }
+        g.fillStyle = isT ? "#ffffff" : ink; g.font = `600 ${box >= 20 ? 11 : 9}px system-ui`;
+        g.fillText(labels[n] || n.slice(0, 3).toUpperCase(), x, Y(q) + 0.5);
+      }
+    }
+  }
+}
+function circuitHit(r, view, e) {
+  const C = r.circuit, G = view.circGeo; if (!C || !G) return null;
+  const rect = view.circuit.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const c = Math.floor((x - G.left) / G.colW), q = Math.round((y - G.top) / G.rowH);
+  return C.gates.find((gt) => gt.col === c && Math.min(...gt.qubits) <= q && q <= Math.max(...gt.qubits)) || null;
 }
 
 function drawSpacetime(r, view) {
@@ -694,6 +778,8 @@ function buildViews() {
       <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
       <div class="card"><h2>Diagram <span class="muted">open · closed · not started</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
         <div class="legend"><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>not started</span><span><i class="sw" style="background:var(--open);border-radius:50%"></i>open</span><span><i class="sw" style="background:var(--closed);border-radius:50%"></i>closed</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire realised</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard</span><span>ring: owner of a merge this step</span></div></div>
+      <div class="card wide"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div style="overflow:auto"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
+        <div class="legend" data-k="circlegend"><span><i class="sw" style="background:var(--series-2)"></i>T / T† gate</span><span><i class="sw" style="border:1.5px solid var(--text-primary)"></i>other single-qubit gate</span><span>● control, ⊕ target</span><span class="muted">The circuit as given to the front end; the diagram above is its simplified form.</span></div></div>
       <div class="card wide"><h2>Spacetime <span class="muted" data-k="sthead">slots × steps</span></h2><div class="scroll"><canvas data-k="st" aria-label="Slot occupancy over time"></canvas></div>
         <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>input</span><span><i class="sw" style="background:var(--patch)"></i>holder</span><span><i class="sw" style="background:var(--series-3)"></i>copy</span><span><i class="sw" style="background:var(--series-7)"></i>output</span><span>ticks: merges touching the patch</span></div></div>
       <div class="card"><h2>T timeline <span class="muted">stock at the start of each step</span></h2><div><canvas data-k="tl" aria-label="T factory stock, T pieces and fixes"></canvas></div>
@@ -701,7 +787,7 @@ function buildViews() {
       <div class="card"><h2>Measures</h2><div data-k="measures"></div><div style="margin-top:6px"><span class="muted">Slots in use per step</span><canvas data-k="slots" aria-label="Slots in use per step"></canvas></div></div>`;
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
-    const view = { sthead: q("sthead"), ri, col, board: q("board"), diagram: q("diagram"), st: q("st"), tl: q("tl"), slots: q("slots"), measures: q("measures"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep") };
+    const view = { circuit: q("circuit"), circhead: q("circhead"), circlegend: q("circlegend"), sthead: q("sthead"), ri, col, board: q("board"), diagram: q("diagram"), st: q("st"), tl: q("tl"), slots: q("slots"), measures: q("measures"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep") };
     views.push(view);
     wireView(r, view);
   });
@@ -715,6 +801,8 @@ function wireView(r, view) {
   view.diagram.addEventListener("mousemove", (e) => { const v = diagramHit(r, view, e); showTip(e, v != null && spiderTip(r, v)); });
   view.diagram.addEventListener("mouseleave", hideTip);
   view.diagram.addEventListener("click", (e) => { const v = diagramHit(r, view, e); S.patch = null; S.spider = v; render(); });
+  view.circuit.addEventListener("mousemove", (e) => { const gt = circuitHit(r, view, e); showTip(e, gt && `${gt.name}${gt.param ? "(" + gt.param + ")" : ""} on ${gt.qubits.map((q) => "q" + q).join(", ")}`); });
+  view.circuit.addEventListener("mouseleave", hideTip);
   view.st.addEventListener("mousemove", (e) => { const h = spacetimeHit(r, view, e); showTip(e, h && h.patch ? `step ${h.step}\n` + patchLabel(r, h.patch) : h && `step ${h.step}`); });
   view.st.addEventListener("mouseleave", hideTip);
   view.st.addEventListener("click", (e) => { const h = spacetimeHit(r, view, e); if (!h) return; S.step = h.step; if (h.patch) pickPatch(h.patch); else render(); });
@@ -760,7 +848,7 @@ function renderNow() {
     const v = views[i];
     if (!v) return;
     v.bstep.textContent = S.step > r.N && r.N > 0 ? `${S.step} (after the end of this run)` : S.step;
-    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawSelection(r, v); drawDiagram(r, v); drawSpacetime(r, v); drawTimeline(r, v); drawMeasures(r, v);
+    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawSelection(r, v); drawDiagram(r, v); drawCircuit(r, v); drawSpacetime(r, v); drawTimeline(r, v); drawMeasures(r, v);
   });
 }
 

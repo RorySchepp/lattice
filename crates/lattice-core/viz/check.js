@@ -35,6 +35,12 @@ const path = require("path");
       const banner = await page.locator(".fault-banner").count();
       if (!banner) problems.push("no fault banner");
     }
+    // The input circuit is drawn when the diagram file carries it.
+    const circ = await page.evaluate(() => window.__lattice.S.runs.map((r) => {
+      const cv = document.querySelectorAll('canvas[data-k="circuit"]')[window.__lattice.S.runs.indexOf(r)];
+      return { has: !!r.circuit, gates: r.circuit ? r.circuit.gates.length : 0, shown: cv && cv.style.display !== "none" && cv.width > 0 };
+    }));
+    for (const c of circ) if (c.has && (!c.shown || !c.gates)) problems.push("circuit not drawn");
     // Replay every step, every view.
     const t0 = Date.now();
     await page.evaluate(() => {

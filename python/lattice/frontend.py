@@ -209,6 +209,7 @@ def circuit_to_diagram(circuit: zx.Circuit, level: str = "fusion", name: str | N
         "qubits": circuit.qubits,
         "gates": len(circuit.gates),
         "t_count": circuit.tcount(),
+        "qasm": circuit.to_qasm(),
     }
     d["stats"] = stats(d)
     errors = verify(d)
