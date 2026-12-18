@@ -39,12 +39,32 @@ crates/lattice-core/         Rust core
   src/safety.rs              M4: the fallback, its slot-count replay, R12
   src/frame.rs               M4: Pauli frame tracking
   src/bin/lattice.rs         command-line tool
+  src/bin/lattice/serve.rs   local GUI server (`lattice serve`)
   viz/viz.html               M3: the viewer page (`lattice viz` fills it in)
+  viz/app.html               the local GUI page (`lattice serve`)
   viz/check-all.sh           M3: headless replay check of viewer pages
   tests/fixtures/diagrams/   diagrams from the front end for tests and benchmarks
 ```
 
 ## Use
+
+### Local GUI
+
+Everything below is also available in a browser page served on this machine
+(127.0.0.1 only): pick an example, paste QASM or generate a random circuit,
+choose and preview a board (fits? fallback steps? volume?), run the random
+policy or the fallback, check each run with the M5 checker, and view one run
+or two side by side. Install the Python package first (the compile and check
+buttons use it), then:
+
+```bash
+cargo run --release --bin lattice -- serve --open
+```
+
+Options: `--port 8765`, `--examples DIR` (default: the test fixtures),
+`--python PATH` (default: `.venv/bin/python`, else `python3`).
+
+### Command line
 
 ```bash
 uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'

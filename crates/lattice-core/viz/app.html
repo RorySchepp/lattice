@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lattice</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --surface-0: #f6f6f4; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666;
+  --border: #d8d8d3; --accent: #257de0; --good: #008a17; --bad: #dc3c3d; --warn: #b87400;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --surface-0: #111111; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+          --border: #333331; --accent: #338ced; --good: #0aac23; --bad: #eb6263; --warn: #d28e05; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--surface-0); color: var(--text-primary);
+       display: grid; grid-template-columns: 340px 1fr; }
+aside { background: var(--surface-1); border-right: 1px solid var(--border); overflow-y: auto; height: 100vh; }
+aside > h1 { font-size: 15px; margin: 0; padding: 12px 14px 4px; }
+aside > p.sub { margin: 0; padding: 0 14px 8px; color: var(--text-secondary); }
+section { border-top: 1px solid var(--border); padding: 10px 14px 12px; }
+section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); margin: 0 0 8px; font-weight: 600; }
+section h2 .n { display: inline-block; width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 50%;
+                background: var(--accent); color: #fff; font-size: 11px; margin-right: 6px; }
+label { display: block; margin: 6px 0 2px; color: var(--text-secondary); font-size: 12px; }
+input, select, textarea, button { font: inherit; color: inherit; }
+input[type=number], input[type=text], select, textarea { width: 100%; background: var(--surface-0); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
+textarea { height: 90px; font-family: ui-monospace, monospace; font-size: 11px; resize: vertical; }
+.row { display: flex; gap: 8px; } .row > * { flex: 1; min-width: 0; }
+button { background: var(--surface-0); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer; margin-top: 8px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+.tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+.tabs button { margin: 0; flex: 1; padding: 3px 4px; font-size: 12px; }
+.tabs button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.pane { display: none; } .pane.on { display: block; }
+.info { margin-top: 8px; font-size: 12px; color: var(--text-secondary); }
+.info b { color: var(--text-primary); font-weight: 600; }
+.ok { color: var(--good); } .err { color: var(--bad); } .warn { color: var(--warn); }
+pre.board { font: 10px/1.05 ui-monospace, monospace; background: var(--surface-0); border: 1px solid var(--border); border-radius: 6px;
+            padding: 6px; max-height: 160px; overflow: auto; margin: 8px 0 0; }
+.runs { width: 100%; border-collapse: collapse; font-size: 12px; }
+.runs td { padding: 4px 3px; border-top: 1px solid var(--border); vertical-align: top; }
+.runs tr.sel td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.runs .name { cursor: pointer; }
+.runs .name small { color: var(--text-secondary); display: block; }
+.runs button { margin: 0 2px 0 0; padding: 1px 6px; font-size: 11px; }
+.badge { display: inline-block; border-radius: 9px; padding: 0 6px; font-size: 11px; border: 1px solid currentColor; }
+main { height: 100vh; display: flex; flex-direction: column; min-width: 0; }
+main .bar { background: var(--surface-1); border-bottom: 1px solid var(--border); padding: 6px 12px; display: flex; gap: 10px; align-items: center; min-height: 37px; }
+main .bar span { color: var(--text-secondary); }
+main .bar a { color: var(--accent); margin-left: auto; }
+iframe { flex: 1; border: 0; width: 100%; background: var(--surface-0); }
+#status { position: fixed; right: 14px; bottom: 14px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+          padding: 8px 12px; max-width: 460px; box-shadow: 0 2px 10px rgba(0,0,0,.15); display: none; white-space: pre-wrap; }
+#status.err { border-color: var(--bad); }
+</style>
+</head>
+<body>
+<aside>
+  <h1>lattice</h1>
+  <p class="sub">Circuit → board → schedule → check, on this machine.</p>
+
+  <section>
+    <h2><span class="n">1</span>Circuit</h2>
+    <div class="tabs" data-tabs="circ">
+      <button data-pane="c-example" class="on">Example</button>
+      <button data-pane="c-qasm">QASM</button>
+      <button data-pane="c-random">Random</button>
+      <button data-pane="c-file">Diagram file</button>
+    </div>
+    <div class="pane on" id="c-example">
+      <select id="fixture"></select>
+      <button id="load-fixture">Load</button>
+    </div>
+    <div class="pane" id="c-qasm">
+      <input type="text" id="qasm-name" placeholder="name" value="circuit">
+      <textarea id="qasm" spellcheck="false">OPENQASM 2.0;
+include "qelib1.inc";
+qreg q[3];
+h q[0];
+cx q[0],q[1];
+t q[1];
+cx q[1],q[2];
+s q[2];
+h q[2];
+</textarea>
+      <input type="file" id="qasm-file" accept=".qasm,.qc,.txt">
+    </div>
+    <div class="pane" id="c-random">
+      <div class="row">
+        <div><label>Qubits</label><input type="number" id="r-q" value="4" min="1" max="40"></div>
+        <div><label>Depth</label><input type="number" id="r-d" value="30" min="1"></div>
+        <div><label>Seed</label><input type="number" id="r-s" value="1" min="0"></div>
+      </div>
+    </div>
+    <div class="pane" id="c-file">
+      <input type="file" id="diagram-file" accept=".json">
+    </div>
+    <div id="compile-opts">
+      <div class="row">
+        <div><label>Simplification</label><select id="level"><option value="fusion">fusion</option><option value="clifford">clifford</option></select></div>
+        <div style="flex:0 0 auto"><button id="compile" class="primary">Compile</button></div>
+      </div>
+    </div>
+    <label>Diagram</label>
+    <select id="diagram"></select>
+    <div class="info" id="diagram-info">No diagram yet.</div>
+  </section>
+
+  <section>
+    <h2><span class="n">2</span>Board</h2>
+    <label>Layout</label>
+    <select id="b-kind">
+      <option value="column-min">Narrowest column layout that fits</option>
+      <option value="column">Column layout</option>
+      <option value="family">Board family</option>
+      <option value="random">Random board</option>
+    </select>
+    <div class="pane" id="b-column"><label>Slot columns</label><input type="number" id="b-columns" value="20" min="2"></div>
+    <div class="pane" id="b-family">
+      <div class="row">
+        <div><label>Columns</label><select id="b-cols"><option>single</option><option>paired</option></select></div>
+        <div><label>Rows</label><select id="b-rows"><option>single</option><option>paired</option></select></div>
+      </div>
+      <div class="row">
+        <div><label>Slot columns</label><input type="number" id="b-c" value="8" min="1"></div>
+        <div><label>Slot rows</label><input type="number" id="b-r" value="4" min="1"></div>
+      </div>
+      <div class="row">
+        <div><label>T ports</label><input type="number" id="b-t" value="2" min="0"></div>
+        <div><label>S sources</label><input type="number" id="b-s" value="1" min="0"></div>
+        <div><label>Placement</label><select id="b-place"><option>spread</option><option>top-bottom</option><option>near-inputs</option></select></div>
+      </div>
+    </div>
+    <div class="pane" id="b-random"><label>Seed</label><input type="number" id="b-seed" value="1" min="0"></div>
+    <div class="row" id="b-factory">
+      <div><label>Factory rate</label><input type="number" id="b-rate" value="1" min="1"></div>
+      <div><label>Storage</label><input type="number" id="b-storage" value="1" min="1"></div>
+    </div>
+    <label><input type="checkbox" id="external"> External fixes (for comparison only)</label>
+    <button id="preview">Preview board</button>
+    <div class="info" id="board-info"></div>
+    <pre class="board" id="board-text" hidden></pre>
+  </section>
+
+  <section>
+    <h2><span class="n">3</span>Run</h2>
+    <div class="row">
+      <div><label>Policy</label><select id="mode">
+        <option value="random">Random, then fallback</option>
+        <option value="fallback">Fallback only</option>
+      </select></div>
+      <div><label>Seed</label><input type="number" id="seed" value="1" min="0"></div>
+    </div>
+    <div id="max-row"><label>Random steps before the fallback (empty: default)</label><input type="number" id="max-steps" min="0" placeholder="default"></div>
+    <button id="run" class="primary">Run</button>
+    <label><input type="checkbox" id="auto-check" checked> Check each run (M5 checker)</label>
+  </section>
+
+  <section>
+    <h2><span class="n">4</span>Runs</h2>
+    <table class="runs"><tbody id="runs"><tr><td class="info">No runs yet. Select one or two to view; two are shown side by side.</td></tr></tbody></table>
+    <label style="margin-top:10px">Open a schedule file</label>
+    <input type="file" id="schedule-file" accept=".json">
+  </section>
+</aside>
+<main>
+  <div class="bar"><span id="viewing">Viewer: no run selected</span><a id="open-tab" href="/view" target="_blank">Open in new tab</a></div>
+  <iframe id="viewer" src="/view" title="Viewer"></iframe>
+</main>
+<div id="status"></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let S = { fixtures: [], diagrams: [], runs: [], selected: [] };
+let boardCache = null;
+
+async function api(what, args = {}) {
+  const r = await fetch(`/api/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+let statusTimer = 0;
+function status(msg, err = false, sticky = false) {
+  const el = $("status");
+  el.textContent = msg; el.className = err ? "err" : ""; el.style.display = msg ? "block" : "none";
+  clearTimeout(statusTimer);
+  if (msg && !sticky) statusTimer = setTimeout(() => (el.style.display = "none"), err ? 9000 : 3000);
+}
+async function busy(btn, label, fn) {
+  const old = btn.textContent; btn.disabled = true; btn.textContent = label;
+  status(label, false, true);
+  try { const r = await fn(); status(""); return r; }
+  catch (e) { status(e.message, true); }
+  finally { btn.disabled = false; btn.textContent = old; }
+}
+
+// ---------------------------------------------------------------- tabs
+document.querySelectorAll("[data-tabs]").forEach((t) => {
+  t.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    t.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    t.parentElement.querySelectorAll(":scope > .pane").forEach((p) => p.classList.toggle("on", p.id === b.dataset.pane));
+    $("compile-opts").style.display = b.dataset.pane === "c-qasm" || b.dataset.pane === "c-random" ? "" : "none";
+  });
+});
+$("compile-opts").style.display = "none";
+
+// ---------------------------------------------------------------- state
+async function refresh() {
+  S = { ...S, ...(await api("state")) };
+  const f = $("fixture");
+  if (!f.options.length) {
+    f.innerHTML = S.fixtures.map((n) => `<option>${n}</option>`).join("");
+    const pref = S.fixtures.find((n) => n === "fusion-q4-s1"); if (pref) f.value = pref;
+  }
+  const d = $("diagram"), keep = d.value;
+  d.innerHTML = S.diagrams.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("");
+  if (keep !== "" && S.diagrams.some((x) => String(x.id) === keep)) d.value = keep; else if (S.diagrams.length) d.value = S.diagrams.at(-1).id;
+  showDiagram(); drawRuns();
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+function diagram() { return S.diagrams.find((x) => String(x.id) === $("diagram").value); }
+function showDiagram() {
+  const x = diagram();
+  if (!x) { $("diagram-info").textContent = "No diagram yet."; return; }
+  const st = x.stats || {};
+  $("diagram-info").innerHTML = `<b>${x.spiders}</b> spiders, <b>${st.wires ?? "?"}</b> wires, <b>${st.t_spiders ?? 0}</b> T, <b>${st.s_spiders ?? 0}</b> S · ` +
+    `${x.inputs} in / ${x.outputs} out · level ${x.level}` + (x.source?.gates ? ` · circuit: ${x.source.qubits} qubits, ${x.source.gates} gates` : "");
+  if (!$("b-columns").dataset.touched) $("b-columns").value = x.spiders + 8;
+  boardCache = null; $("board-info").textContent = ""; $("board-text").hidden = true;
+}
+$("diagram").addEventListener("change", showDiagram);
+$("b-columns").addEventListener("input", () => ($("b-columns").dataset.touched = "1"));
+
+// ---------------------------------------------------------------- circuit
+$("load-fixture").onclick = () => busy($("load-fixture"), "Loading…", async () => {
+  const d = await api("fixture", { name: $("fixture").value }); await refresh(); $("diagram").value = d.id; showDiagram();
+});
+$("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
+  const random = $("c-random").classList.contains("on");
+  const args = { level: $("level").value };
+  if (random) args.random = [+$("r-q").value, +$("r-d").value, +$("r-s").value];
+  else { args.qasm = $("qasm").value; args.name = $("qasm-name").value; }
+  const d = await api("compile", args); await refresh(); $("diagram").value = d.id; showDiagram();
+  if (d.message) status(d.message);
+});
+$("qasm-file").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  $("qasm").value = await f.text(); $("qasm-name").value = f.name.replace(/\.[^.]+$/, "");
+};
+$("diagram-file").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { const d = await api("diagram", { text: await f.text(), name: f.name.replace(/\.json$/, "") }); await refresh(); $("diagram").value = d.id; showDiagram(); }
+  catch (err) { status(err.message, true); }
+};
+
+// ---------------------------------------------------------------- board
+function boardArgs() {
+  const kind = $("b-kind").value;
+  const b = { kind, rate: +$("b-rate").value, storage: +$("b-storage").value };
+  if (kind === "column") b.columns = +$("b-columns").value;
+  if (kind === "family") Object.assign(b, { cols: $("b-cols").value, rows: $("b-rows").value, c: +$("b-c").value, r: +$("b-r").value,
+    t_ports: +$("b-t").value, s_sources: +$("b-s").value, placement: $("b-place").value });
+  if (kind === "random") b.seed = +$("b-seed").value;
+  return b;
+}
+function showKind() {
+  const k = $("b-kind").value;
+  ["column", "family", "random"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
+  $("b-factory").style.display = k === "random" ? "none" : "";
+  boardCache = null;
+}
+$("b-kind").onchange = showKind; showKind();
+function needDiagram() { const d = diagram(); if (!d) throw new Error("Load or compile a circuit first."); return d; }
+$("preview").onclick = () => busy($("preview"), "Building…", async () => {
+  const d = needDiagram();
+  const r = await api("board", { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked });
+  boardCache = r;
+  let msg = `<b>${r.width}×${r.height}</b>`;
+  if (r.problems.length) msg += ` · <span class="err">invalid: ${esc(r.problems[0])}</span>`;
+  else if (r.fits) msg += ` · ${r.slots} slots · <span class="ok">fits</span> · fallback alone takes <b>${r.fallback_steps}</b> steps (volume ${r.width * r.height * r.fallback_steps})`;
+  else msg += ` · <span class="err">does not fit</span>: the fallback cannot finish on it`;
+  $("board-info").innerHTML = msg;
+  $("board-text").textContent = r.text; $("board-text").hidden = false;
+});
+
+// ---------------------------------------------------------------- run
+$("mode").onchange = () => ($("max-row").style.display = $("mode").value === "random" ? "" : "none");
+$("run").onclick = () => busy($("run"), "Running…", async () => {
+  const d = needDiagram();
+  const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked, mode: $("mode").value, seed: +$("seed").value };
+  if ($("max-steps").value !== "") args.max_steps = +$("max-steps").value;
+  const r = await api("run", args);
+  S.selected = [r.id];
+  await refresh(); view();
+  if ($("auto-check").checked) await check(r.id);
+});
+async function check(id) {
+  status("Checking (replay, rebuild, matrix, sampling)…", false, true);
+  try { await api("check", { run: id, samples: 8 }); status(""); } catch (e) { status(e.message, true); }
+  await refresh(); view();
+}
+$("schedule-file").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { const r = await api("schedule", { text: await f.text(), name: f.name }); S.selected = [r.id]; await refresh(); view(); }
+  catch (err) { status(err.message, true); }
+};
+
+// ---------------------------------------------------------------- runs
+function checkBadge(r) {
+  if (!r.check) return r.audit ? `<span class="badge err">audit ${r.audit}</span>` : `<span class="badge">not checked</span>`;
+  if (!r.check.findings) return `<span class="badge ok">checked ✓</span>`;
+  return `<span class="badge err" title="${esc(r.check.first?.message || "")}">${r.check.findings} finding${r.check.findings > 1 ? "s" : ""}</span>`;
+}
+function drawRuns() {
+  const tb = $("runs");
+  if (!S.runs.length) { tb.innerHTML = `<tr><td class="info">No runs yet. Select one or two to view; two are shown side by side.</td></tr>`; return; }
+  tb.innerHTML = S.runs.slice().reverse().map((r) => {
+    const sel = S.selected.includes(r.id);
+    const how = r.mode === "uploaded" ? "uploaded" :
+      r.mode === "fallback" ? `fallback, ${r.steps} steps` : `${r.random_steps} random + ${r.fallback_steps} fallback steps`;
+    return `<tr class="${sel ? "sel" : ""}"><td><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""}></td>
+      <td class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.width}×${r.height}×${r.steps}) · ${how}${r.fixes === "external" ? " · external fixes" : ""}</small></td>
+      <td style="white-space:nowrap">${checkBadge(r)}<br>
+        <button data-check="${r.id}" title="Run the M5 checker">Check</button><a href="/download/${r.id}.json" title="Download the schedule"><button>↓</button></a><button data-del="${r.id}" title="Remove">×</button></td></tr>`;
+  }).join("");
+}
+$("runs").addEventListener("click", async (e) => {
+  const t = e.target;
+  if (t.dataset.sel != null) {
+    const id = +t.dataset.sel;
+    S.selected = t.checked ? [...S.selected.filter((x) => x !== id), id].slice(-2) : S.selected.filter((x) => x !== id);
+    drawRuns(); view();
+  } else if (t.closest("[data-view]")) { S.selected = [+t.closest("[data-view]").dataset.view]; drawRuns(); view(); }
+  else if (t.dataset.check != null) { t.disabled = true; await check(+t.dataset.check); }
+  else if (t.dataset.del != null) { S.selected = S.selected.filter((x) => x !== +t.dataset.del); await api("delete", { run: +t.dataset.del }); await refresh(); view(); }
+});
+function view() {
+  const url = S.selected.length ? `/view?runs=${S.selected.join(",")}` : "/view";
+  $("viewer").src = url; $("open-tab").href = url;
+  const names = S.selected.map((id) => S.runs.find((r) => r.id === id)?.name).filter(Boolean);
+  $("viewing").textContent = names.length ? `Viewing: ${names.join("  vs  ")}` : "Viewer: no run selected";
+}
+
+refresh().catch((e) => status(e.message, true));
+</script>
+</body>
+</html>

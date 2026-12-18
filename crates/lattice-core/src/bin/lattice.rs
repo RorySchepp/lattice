@@ -22,6 +22,9 @@ use lattice_core::audit::{audit, audit_file, Finding};
 use lattice_core::diagram::Diagram;
 use lattice_core::env::{Env, FixHandling, Settings};
 use lattice_core::frame;
+
+#[path = "lattice/serve.rs"]
+mod serve;
 use lattice_core::generate::{self, Factory, FamilySpec, Pattern, Placement};
 use lattice_core::rng::Rng;
 use lattice_core::rollout::{default_max_steps, random_rollout, rollout_then_fallback, Weights};
@@ -89,6 +92,22 @@ enum Cmd {
         #[arg(long, default_value_t = 0)]
         seed: u64,
     },
+    /// A local GUI in the browser: pick or compile a circuit, make a board,
+    /// run, check and view (http://127.0.0.1:PORT/).
+    Serve {
+        #[arg(long, default_value_t = 8765)]
+        port: u16,
+        /// Directory of example diagrams (default: the repository's fixtures).
+        #[arg(long)]
+        examples: Option<String>,
+        /// Python with the lattice package, for compiling circuits and the
+        /// checker (default: .venv/bin/python if present, else python3).
+        #[arg(long)]
+        python: Option<String>,
+        /// Open the page in the default browser.
+        #[arg(long)]
+        open: bool,
+    },
     /// Actions per second of random rollouts.
     Bench {
         diagram: String,
@@ -149,6 +168,14 @@ fn viz_page(runs: &[(String, Schedule, Vec<Finding>)]) -> Result<String, String>
         .iter()
         .map(|(name, s, f)| serde_json::json!({ "name": name, "schedule": s, "findings": f }))
         .collect();
+    viz_page_values(runs)
+}
+
+fn viz_template() -> &'static str {
+    VIZ_TEMPLATE
+}
+
+fn viz_page_values(runs: Vec<serde_json::Value>) -> Result<String, String> {
     let data = serde_json::json!({ "format": "lattice-viz", "version": 1, "runs": runs });
     // Inside <script>, "<" must not open a tag.
     let json = serde_json::to_string(&data)
@@ -267,6 +294,20 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                 runs.push((f.clone(), s, findings));
             }
             write_viz(&runs, &output)?;
+            Ok(true)
+        }
+        Cmd::Serve {
+            port,
+            examples,
+            python,
+            open,
+        } => {
+            serve::serve(serve::Options {
+                port,
+                fixtures: examples.map(Into::into),
+                python,
+                open,
+            })?;
             Ok(true)
         }
         Cmd::Frame {
