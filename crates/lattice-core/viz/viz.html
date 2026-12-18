@@ -101,8 +101,8 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 
   <button id="play" title="Play / pause (space)">▶</button>
   <button id="next" title="Next step (→)">▶|</button>
   <button id="last" title="Last step (End)">⏭</button>
-  <input type="range" id="step-slider" min="1" max="1" value="1" aria-label="Step">
-  <label>Step <input type="number" id="step-num" min="1" value="1"></label>
+  <input type="range" id="step-slider" min="0" max="1" value="0" aria-label="Step">
+  <label>Step <input type="number" id="step-num" min="0" value="0"></label>
   <span id="step-of" class="muted"></span>
   <span style="flex:1"></span>
   <span id="sel-info" class="muted"></span>
@@ -143,6 +143,7 @@ function buildRun(name, sch, findings) {
   const mergesByStep = new Map();
   const realisedStep = new Array(wires.length).fill(null);
   const ownerMerges = Array.from({ length: n }, () => []);
+  const inStep = d.inputs.map(() => null), outStep = d.outputs.map(() => null);
   const tPieces = [], fixes = [];
   const tUse = b.t_ports.map(() => new Map());
   sch.merges.forEach((m, i) => {
@@ -153,7 +154,11 @@ function buildRun(name, sch, findings) {
     list.push(m);
     ownerMerges[m.owner].push(i);
     for (const c of m.contacts) if (patches[c.patch]) patches[c.patch].events.push({ step: m.step, merge: i, effect: c.effect, edge: c.edge });
-    for (const r of m.realises) if ("wire" in r) realisedStep[r.wire] = m.step;
+    for (const r of m.realises) {
+      if ("wire" in r) realisedStep[r.wire] = m.step;
+      if ("input" in r) inStep[r.input] = m.step;
+      if ("output" in r) outStep[r.output] = m.step;
+    }
     if (m.t_port != null) { tPieces.push({ step: m.step, spider: m.owner, port: m.t_port, merge: i }); tUse[m.t_port].set(m.step, (tUse[m.t_port].get(m.step) || 0) + 1); }
     if (m.kind === "fix") fixes.push({ step: m.step, spider: m.owner, source: m.s_source, merge: i });
   });
@@ -177,6 +182,7 @@ function buildRun(name, sch, findings) {
     let st = tp.initial_stock, tm = tp.rate;
     for (let s = 1; s <= Math.max(N, 1); s++) {
       stock[s] = st; timer[s] = tm;
+      if (s === 1) { stock[0] = st; timer[0] = tm; }
       st = Math.max(0, st - (tUse[i].get(s) || 0));
       tm = Math.max(0, tm - 1);
       if (tm === 0) { st = Math.min(st + 1, tp.storage); tm = tp.rate; }
@@ -185,6 +191,7 @@ function buildRun(name, sch, findings) {
   });
   // Slots in use per step.
   const slotsUsed = new Array(Math.max(N, 1) + 1).fill(0);
+  slotsUsed[0] = patches.filter((p) => p.created === 0).length;
   for (const p of patches) {
     const a = Math.max(1, p.created), z = p.removed ?? Math.max(N, 1);
     for (let s = a; s <= z && s <= N; s++) slotsUsed[s]++;
@@ -215,7 +222,7 @@ function buildRun(name, sch, findings) {
   const slotRow = new Map(slotTiles.map((t, r) => [t, r]));
   const run = {
     name, sch, findings: findings || null, W, H, N, tiles, outTile, inTile, tPort, sSrc, n, k, wires, patches, mergesByStep,
-    realisedStep, ownerMerges, tPieces, fixes, openStep, closeStep, closePatch, firstStep, factories, slotsUsed, slotTiles, slotRow,
+    realisedStep, inStep, outStep, ownerMerges, tPieces, fixes, openStep, closeStep, closePatch, firstStep, factories, slotsUsed, slotTiles, slotRow,
     measures: {
       V: sch.volume, W, H, N, merges: sch.merges.length, ...kinds, peak: Math.max(0, ...slotsUsed.slice(1)), slots: nSlots, slotsEverUsed: slotTiles.length,
       rho: b.t_ports.length && N ? b.t_ports.length / (2 * (W + H) * N) : 0, nT, tPorts: b.t_ports.length, sSources: b.s_sources.length,
@@ -473,9 +480,12 @@ function drawDiagram(r, view) {
   const cv = view.diagram, w = cv.parentElement.clientWidth;
   const h = Math.max(220, Math.min(620, r.layout.maxColSize * 16 + 40));
   const g = setupCanvas(cv, w, h);
-  const m = 28, L = r.layout;
-  const X = (v) => m + L.x[v] * (w - 2 * m), Y = (v) => m + L.y[v] * (h - 2 * m);
-  view.diagPos = { X, Y };
+  // Boundary nodes sit at the left and right edges, spiders between them.
+  const m = 32, bw = 34, L = r.layout;
+  const X = (v) => m + bw + L.x[v] * (w - 2 * m - 2 * bw), Y = (v) => m + L.y[v] * (h - 2 * m);
+  const nq = Math.max(r.sch.diagram.inputs.length, r.sch.diagram.outputs.length, 1);
+  const QY = (q) => m + ((q + 0.5) / nq) * (h - 2 * m);
+  view.diagPos = { X, Y, QY, xIn: m, xOut: w - m };
   const step = S.step;
   const active = new Map();
   for (const mg of r.mergesByStep.get(step) || []) active.set(mg.owner, mg.slot);
@@ -496,10 +506,25 @@ function drawDiagram(r, view) {
     if (had && rad >= 4) { const mx = (X(a) + X(b)) / 2, my = (Y(a) + Y(b)) / 2; g.setLineDash([]); g.globalAlpha = 1; g.fillStyle = css("--series-1"); g.fillRect(mx - 2.5, my - 2.5, 5, 5); }
   }
   g.setLineDash([]); g.globalAlpha = 1;
-  // Boundaries.
-  g.fillStyle = css("--text-secondary"); g.font = "10px system-ui"; g.textBaseline = "middle";
-  for (const x of r.sch.diagram.inputs) { g.textAlign = "right"; g.fillText("q" + x.qubit, X(x.spider) - rad - 3, Y(x.spider)); }
-  for (const x of r.sch.diagram.outputs) { g.textAlign = "left"; g.fillText("q" + x.qubit, X(x.spider) + rad + 3, Y(x.spider)); }
+  // Boundary wires and nodes: inputs on the left, outputs on the right, in black.
+  const bnd = [...r.sch.diagram.inputs.map((b) => ({ ...b, out: false })), ...r.sch.diagram.outputs.map((b) => ({ ...b, out: true }))];
+  for (const b of bnd) {
+    const bx = b.out ? w - m : m, by = QY(b.qubit), rs = (b.out ? r.outStep : r.inStep)[b.qubit];
+    const done = rs != null && rs <= step, sel = S.spider === b.spider;
+    g.strokeStyle = sel ? css("--select") : done ? css("--text-primary") : css("--closed");
+    g.globalAlpha = done || sel ? 0.85 : 0.5; g.lineWidth = rs === step ? 3 : sel ? 2 : 1;
+    g.setLineDash(done ? [] : [3, 3]);
+    g.beginPath(); g.moveTo(bx, by); g.lineTo(X(b.spider), Y(b.spider)); g.stroke();
+    g.setLineDash([]); g.globalAlpha = 1;
+    if (b.hadamard && rad >= 4) { g.fillStyle = css("--series-1"); g.fillRect((bx + X(b.spider)) / 2 - 2.5, (by + Y(b.spider)) / 2 - 2.5, 5, 5); }
+  }
+  g.font = "10px system-ui"; g.textBaseline = "middle";
+  for (const b of bnd) {
+    const bx = b.out ? w - m : m, by = QY(b.qubit);
+    g.fillStyle = css("--text-primary"); g.beginPath(); g.arc(bx, by, Math.max(3.5, rad * 0.6), 0, 2 * Math.PI); g.fill();
+    g.fillStyle = css("--text-secondary"); g.textAlign = b.out ? "left" : "right";
+    g.fillText("q" + b.qubit, bx + (b.out ? 7 : -7), by);
+  }
   // Spiders.
   g.textAlign = "center";
   for (let v = 0; v < r.n; v++) {
@@ -617,7 +642,7 @@ function drawSpacetime(r, view) {
   g.save(); g.translate(10, top + rows * rowH / 2); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.fillText("slots", 0, 0); g.restore();
   // Current step.
   g.strokeStyle = css("--select"); g.lineWidth = 2;
-  g.strokeRect(X(S.step) + 0.5, top - 3, Math.max(2, sx - 1), rows * rowH + 6);
+  if (S.step >= 1) g.strokeRect(X(S.step) + 0.5, top - 3, Math.max(2, sx - 1), rows * rowH + 6);
   const fl = faultLoc();
   if (fl && fl.r === r && fl.f.at.step) { g.strokeStyle = css("--fault"); g.setLineDash([3, 2]); g.beginPath(); g.moveTo(X(fl.f.at.step) + sx / 2, top); g.lineTo(X(fl.f.at.step) + sx / 2, top + rows * rowH); g.stroke(); g.setLineDash([]); }
 }
@@ -666,7 +691,7 @@ function drawTimeline(r, view) {
   g.textAlign = "center"; g.fillStyle = css("--text-secondary"); g.textBaseline = "top";
   const tickEvery = niceStep(N / Math.max(2, Math.floor((w - left) / 70)));
   for (let s = tickEvery; s <= N; s += tickEvery) g.fillText(s, X(s) + sx / 2, fy + 18);
-  g.strokeStyle = css("--select"); g.lineWidth = 2; g.beginPath(); g.moveTo(X(S.step) + sx / 2, top - 4); g.lineTo(X(S.step) + sx / 2, fy + 14); g.stroke();
+  if (S.step >= 1) { g.strokeStyle = css("--select"); g.lineWidth = 2; g.beginPath(); g.moveTo(X(S.step) + sx / 2, top - 4); g.lineTo(X(S.step) + sx / 2, fy + 14); g.stroke(); }
 }
 function timelineHit(r, view, e) {
   const G = view.tlGeo, rect = view.tl.getBoundingClientRect();
@@ -701,14 +726,21 @@ function drawMeasures(r, view) {
   g.strokeStyle = css("--series-1"); g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
   for (let s = 1; s <= N; s++) { const v = r.slotsUsed[s] ?? 0; s === 1 ? g.moveTo(X(s), Y(v)) : g.lineTo(X(s), Y(v)); }
   g.stroke();
-  g.strokeStyle = css("--select"); g.lineWidth = 1.5; g.beginPath(); g.moveTo(X(S.step), top); g.lineTo(X(S.step), h - bottom); g.stroke();
-  g.fillStyle = css("--select"); g.beginPath(); g.arc(X(S.step), Y(r.slotsUsed[S.step] ?? 0), 4, 0, 2 * Math.PI); g.fill();
+  if (S.step >= 1) {
+    g.strokeStyle = css("--select"); g.lineWidth = 1.5; g.beginPath(); g.moveTo(X(S.step), top); g.lineTo(X(S.step), h - bottom); g.stroke();
+    g.fillStyle = css("--select"); g.beginPath(); g.arc(X(S.step), Y(r.slotsUsed[S.step] ?? 0), 4, 0, 2 * Math.PI); g.fill();
+  }
 }
 
 function drawStepTable(r, view) {
   const ms = r.mergesByStep.get(S.step) || [];
   const series = SERIES.map(css);
-  if (!ms.length) { view.stepTable.innerHTML = `<p class="muted">No merges in step ${S.step}.</p>`; return; }
+  if (S.step === 0) { view.stepTable.innerHTML = `<p class="muted">Step 0 is the start: the board is empty apart from the input patches, which hold the input qubits. Holders are opened and merges begin in step 1.</p>`; return; }
+  if (!ms.length) {
+    const closing = r.sch.closes.filter((c) => c.step === S.step).map((c) => c.spider);
+    view.stepTable.innerHTML = `<p class="muted">No merges in step ${S.step}.${closing.length ? ` Closed this step: spider${closing.length > 1 ? "s" : ""} ${closing.join(", ")}.` : ""}</p>`;
+    return;
+  }
   view.stepTable.innerHTML = `<table><thead><tr><th></th><th>#</th><th>kind</th><th>owner</th><th>tiles</th><th>contacts</th><th>magic</th><th>realises</th></tr></thead><tbody>` +
     ms.map((m) => `<tr data-spider="${m.owner}"><td><span class="sw" style="background:${series[m.slot]}"></span></td><td>${m.index}</td><td>${m.kind}</td><td><a href="#" data-spider="${m.owner}">${m.owner}</a></td><td class="num">${m.region.length}</td><td>${m.contacts.map((c) => `<a href="#" data-patch="${c.patch}">${c.effect} ${c.patch}</a> <span style="color:${c.edge === "smooth" ? "var(--smooth)" : "var(--rough)"}">${c.edge === "smooth" ? "Z" : "X"}</span>`).join(", ")}</td><td>${[m.t_port != null ? "T" + m.t_port : "", m.s_source != null ? "S" + m.s_source : ""].filter(Boolean).join(" ")}</td><td>${m.realises.map((x) => Object.entries(x).map(([a, b]) => a + " " + b)[0]).join(", ")}</td></tr>`).join("") + "</tbody></table>";
 }
@@ -777,7 +809,7 @@ function buildViews() {
         <div data-k="steptable" style="margin-top:8px"></div></div>
       <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
       <div class="card"><h2>Diagram <span class="muted">open · closed · not started</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>not started</span><span><i class="sw" style="background:var(--open);border-radius:50%"></i>open</span><span><i class="sw" style="background:var(--closed);border-radius:50%"></i>closed</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire realised</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard</span><span>ring: owner of a merge this step</span></div></div>
+        <div class="legend"><span><i class="sw" style="background:var(--text-primary);border-radius:50%;width:8px;height:8px"></i>input / output</span><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>not started</span><span><i class="sw" style="background:var(--open);border-radius:50%"></i>open</span><span><i class="sw" style="background:var(--closed);border-radius:50%"></i>closed</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire realised</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard</span><span>ring: owner of a merge this step</span></div></div>
       <div class="card wide"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div style="overflow:auto"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
         <div class="legend" data-k="circlegend"><span><i class="sw" style="background:var(--series-2)"></i>T / T† gate</span><span><i class="sw" style="border:1.5px solid var(--text-primary)"></i>other single-qubit gate</span><span>● control, ⊕ target</span><span class="muted">The circuit as given to the front end; the diagram above is its simplified form.</span></div></div>
       <div class="card wide"><h2>Spacetime <span class="muted" data-k="sthead">slots × steps</span></h2><div class="scroll"><canvas data-k="st" aria-label="Slot occupancy over time"></canvas></div>
@@ -839,7 +871,7 @@ function render() {
   frame = requestAnimationFrame(renderNow);
 }
 function renderNow() {
-  S.step = Math.max(1, Math.min(S.maxStep, S.step | 0));
+  S.step = Math.max(0, Math.min(S.maxStep, S.step | 0));
   $("step-slider").max = S.maxStep; $("step-slider").value = S.step;
   $("step-num").max = S.maxStep; $("step-num").value = S.step;
   $("step-of").textContent = `of ${S.maxStep}`;
@@ -847,7 +879,7 @@ function renderNow() {
   S.runs.forEach((r, i) => {
     const v = views[i];
     if (!v) return;
-    v.bstep.textContent = S.step > r.N && r.N > 0 ? `${S.step} (after the end of this run)` : S.step;
+    v.bstep.textContent = S.step === 0 ? "0: start (empty board, inputs initialised)" : S.step > r.N && r.N > 0 ? `${S.step} (after the end of this run)` : S.step;
     drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawSelection(r, v); drawDiagram(r, v); drawCircuit(r, v); drawSpacetime(r, v); drawTimeline(r, v); drawMeasures(r, v);
   });
 }
@@ -855,7 +887,7 @@ function renderNow() {
 function setRuns(list) {
   S.runs = list.map((x) => buildRun(x.name, x.schedule, x.findings));
   S.maxStep = Math.max(1, ...S.runs.map((r) => r.N));
-  S.step = 1; S.spider = null; S.patch = null; S.fault = null;
+  S.step = 0; S.spider = null; S.patch = null; S.fault = null;
   buildViews();
   const ri = S.runs.findIndex((r) => r.findings && r.findings.length);
   if (ri >= 0) gotoFinding(ri, 0); else render();
@@ -877,7 +909,7 @@ function loadFiles(files) {
 }
 
 // Controls.
-$("first").onclick = () => { S.step = 1; render(); };
+$("first").onclick = () => { S.step = 0; render(); };
 $("last").onclick = () => { S.step = S.maxStep; render(); };
 $("prev").onclick = () => { S.step--; render(); };
 $("next").onclick = () => { S.step++; render(); };
@@ -886,7 +918,7 @@ $("step-num").onchange = (e) => { S.step = +e.target.value; render(); };
 $("clear-sel").onclick = () => { S.spider = null; S.patch = null; S.fault = null; render(); };
 function togglePlay() {
   if (S.playing) { clearInterval(S.playing); S.playing = null; $("play").textContent = "▶"; return; }
-  if (S.step >= S.maxStep) S.step = 1;
+  if (S.step >= S.maxStep) S.step = 0;
   $("play").textContent = "⏸";
   S.playing = setInterval(() => { if (S.step >= S.maxStep) return togglePlay(); S.step++; render(); }, 220);
 }
@@ -902,7 +934,7 @@ document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
   const k = e.key;
   if (k === "ArrowRight") S.step++; else if (k === "ArrowLeft") S.step--;
-  else if (k === "Home") S.step = 1; else if (k === "End") S.step = S.maxStep;
+  else if (k === "Home") S.step = 0; else if (k === "End") S.step = S.maxStep;
   else if (k === "Escape") { S.spider = null; S.patch = null; S.fault = null; }
   else if (k === " ") { togglePlay(); } else return;
   e.preventDefault(); render();
@@ -915,7 +947,7 @@ addEventListener("drop", (e) => { e.preventDefault(); $("drop").style.display = 
 // Embedded data from `lattice viz`.
 const embedded = JSON.parse($("lattice-data").textContent);
 if (embedded && embedded.runs && embedded.runs.length) setRuns(embedded.runs);
-window.__lattice = { S, render: renderNow, gotoFinding };
+window.__lattice = { S, views, render: renderNow, gotoFinding };
 </script>
 </body>
 </html>

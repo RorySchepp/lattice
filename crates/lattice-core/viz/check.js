@@ -29,6 +29,7 @@ const path = require("path");
       return { max: S.maxStep, runs: S.runs.length, step: S.step, fault: S.fault, first: r ? r.findings[0] : null };
     });
     const problems = [...errors];
+    if (!info.first && info.step !== 0) problems.push(`opened at step ${info.step}, not at the start (step 0)`);
     if (info.first) {
       if (!info.fault) problems.push("has findings but did not open at one");
       else if (info.first.at.step != null && info.step !== info.first.at.step) problems.push(`opened at step ${info.step}, fault is in step ${info.first.at.step}`);
@@ -45,14 +46,14 @@ const path = require("path");
     const t0 = Date.now();
     await page.evaluate(() => {
       const { S, render } = window.__lattice;
-      for (let s = 1; s <= S.maxStep; s++) { S.step = s; render(); }
+      for (let s = 0; s <= S.maxStep; s++) { S.step = s; render(); }
     });
     const msPerStep = (Date.now() - t0) / info.max;
     // Keyboard and clicks on every view.
     await page.keyboard.press("Home");
     await page.keyboard.press("ArrowRight");
-    const step2 = await page.evaluate(() => window.__lattice.S.step);
-    if (info.max > 1 && step2 !== 2) problems.push(`arrow key went to step ${step2}`);
+    const step1 = await page.evaluate(() => window.__lattice.S.step);
+    if (step1 !== 1) problems.push(`Home then arrow key went to step ${step1}`);
     for (const k of ["board", "diagram", "st", "tl", "slots"]) {
       const c = page.locator(`canvas[data-k="${k}"]`).first();
       await c.evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -77,9 +78,9 @@ const path = require("path");
     // Click a spider in the diagram: the one with most room around it.
     await page.locator('canvas[data-k="diagram"]').first().evaluate((el) => el.scrollIntoView({ block: "center" }));
     const target = await page.evaluate(() => {
-      const S = window.__lattice.S, r = S.runs[0];
+      const { S, views } = window.__lattice, r = S.runs[0], P = views[0].diagPos;
       const cv = document.querySelector('canvas[data-k="diagram"]'), rect = cv.getBoundingClientRect();
-      const m = 28, X = (v) => rect.left + m + r.layout.x[v] * (rect.width - 2 * m), Y = (v) => rect.top + m + r.layout.y[v] * (rect.height - 2 * m);
+      const X = (v) => rect.left + P.X(v), Y = (v) => rect.top + P.Y(v);
       let best = 0, room = -1;
       for (let v = 0; v < r.n; v++) {
         let near = Infinity;
