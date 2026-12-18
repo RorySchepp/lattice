@@ -613,8 +613,7 @@ pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
     }
 
     // R6: T port use and stock.
-    for tp in 0..n_ports {
-        let port = &b.t_ports[tp];
+    for (tp, port) in b.t_ports.iter().enumerate() {
         let (mut stock, mut timer) = (port.initial_stock, port.rate);
         for step in 1..=n_steps {
             let used = t_by_step.get(&(step, tp as u32)).copied().unwrap_or(0);
