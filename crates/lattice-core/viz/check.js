@@ -54,7 +54,7 @@ const path = require("path");
     await page.keyboard.press("ArrowRight");
     const step1 = await page.evaluate(() => window.__lattice.S.step);
     if (step1 !== 1) problems.push(`Home then arrow key went to step ${step1}`);
-    for (const k of ["board", "diagram", "st", "tl", "slots"]) {
+    for (const k of ["board", "diagram", "st", "v3", "tl", "slots"]) {
       const c = page.locator(`canvas[data-k="${k}"]`).first();
       await c.evaluate((el) => el.scrollIntoView({ block: "center" }));
       const b = await c.boundingBox();
@@ -92,6 +92,25 @@ const path = require("path");
     await page.mouse.click(target.x, target.y);
     const picked = await page.evaluate(() => window.__lattice.S.spider);
     if (picked !== target.v) problems.push(`clicking spider ${target.v} in the diagram selected ${picked}`);
+    // 3D view: the selected spider is drawn, and clicking a block selects its spider.
+    const v3 = await page.evaluate(() => {
+      const { S, views, render } = window.__lattice;
+      render();
+      const drawn = views[0].v3geo.shown.filter((b) => b.v.spider === S.spider || (b.v.touch && b.v.touch.has(S.spider))).length;
+      S.spider = null; S.patch = null; render();
+      const shown = views[0].v3geo.shown, b = shown[shown.length - 1];
+      const cv = document.querySelector('canvas[data-k="v3"]');
+      cv.scrollIntoView({ block: "center" });
+      const rect = cv.getBoundingClientRect();
+      return { drawn, n: shown.length, spider: b && b.v.spider, x: b && rect.left + b.hull.reduce((s, p) => s + p[0], 0) / b.hull.length, y: b && rect.top + b.hull.reduce((s, p) => s + p[1], 0) / b.hull.length };
+    });
+    if (!v3.drawn) problems.push("3D view does not show the selected spider");
+    if (!v3.n) problems.push("3D view draws no blocks");
+    else {
+      await page.mouse.click(v3.x, v3.y);
+      const p3 = await page.evaluate(() => window.__lattice.S.spider);
+      if (p3 !== v3.spider) problems.push(`clicking a block of spider ${v3.spider} in the 3D view selected ${p3}`);
+    }
     errors.length && problems.push(...errors.filter((e) => !problems.includes(e)));
     if (shotDir) await page.screenshot({ path: path.join(shotDir, path.basename(file, ".html") + ".png"), fullPage: true });
     const status = problems.length ? "FAIL" : "ok";

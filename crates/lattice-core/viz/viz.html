@@ -89,6 +89,10 @@ td.num { text-align: right; }
 .hist { margin: 4px 0 0; padding-left: 18px; }
 #drop { display: none; position: fixed; inset: 0; background: rgba(37,125,224,.12); border: 3px dashed var(--series-1); z-index: 30; align-items: center; justify-content: center; font-size: 18px; }
 .empty { padding: 40px; text-align: center; color: var(--text-secondary); }
+.v3-bar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 6px; font-size: 12px; }
+.v3-bar select { font: inherit; }
+canvas[data-k="v3"] { cursor: grab; touch-action: none; }
+canvas[data-k="v3"].dragging { cursor: grabbing; }
 kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; font-size: 11px; }
 </style>
 </head>
@@ -657,6 +661,241 @@ function spacetimeHit(r, view, e) {
   return { step: s, patch, t };
 }
 
+
+// ---------------------------------------------------------------- 3D spacetime
+// Every block is one tile in one step: holders, copies, inputs and outputs
+// stand in their slots from creation to removal; a merge is the lane tiles
+// it used in its step (and the T port or S source it drew from). Drawn with
+// an orthographic camera, far blocks first, hidden faces between touching
+// blocks left out.
+function voxels(r) {
+  if (r.vox) return r.vox;
+  const W = r.W, N = Math.max(r.N, 1), out = [];
+  for (const p of r.patches) {
+    const a = Math.max(1, p.created), z = Math.min(p.removed ?? N, N);
+    for (let s = a; s <= z; s++) out.push({ x: p.t % W, y: Math.floor(p.t / W), z: s, patch: p, spider: p.spider, touch: null });
+  }
+  const portTile = new Map([...r.tPort].map(([t, i]) => [i, t])), srcTile = new Map([...r.sSrc].map(([t, i]) => [i, t]));
+  r.sch.merges.forEach((m, i) => {
+    const tiles = new Set(m.region);
+    if (m.t_port != null && portTile.has(m.t_port)) tiles.add(portTile.get(m.t_port));
+    if (m.s_source != null && srcTile.has(m.s_source)) tiles.add(srcTile.get(m.s_source));
+    const touch = new Set(m.contacts.map((c) => r.patches[c.patch] && r.patches[c.patch].spider).filter((v) => v != null && v !== m.owner));
+    for (const t of tiles) out.push({ x: t % W, y: Math.floor(t / W), z: m.step, merge: { ...m, index: i }, spider: m.owner, touch });
+  });
+  r.vox = out;
+  return out;
+}
+
+const SHADE = new Map();
+function shade(hex, f) {
+  const key = hex + f;
+  let v = SHADE.get(key);
+  if (!v) {
+    const h = hex.replace("#", ""), n = parseInt(h.length === 3 ? [...h].map((c) => c + c).join("") : h, 16);
+    v = `rgb(${Math.round(((n >> 16) & 255) * f)},${Math.round(((n >> 8) & 255) * f)},${Math.round((n & 255) * f)})`;
+    SHADE.set(key, v);
+  }
+  return v;
+}
+
+// Faces: normal (in x, t, y) and corners (bit 2: x, bit 1: t, bit 0: y).
+const FACES = [
+  { n: [1, 0, 0], c: [4, 6, 7, 5], f: 0.8 }, { n: [-1, 0, 0], c: [0, 1, 3, 2], f: 0.8 },
+  { n: [0, 1, 0], c: [2, 6, 7, 3], f: 1 }, { n: [0, -1, 0], c: [0, 4, 5, 1], f: 0.55 },
+  { n: [0, 0, 1], c: [1, 5, 7, 3], f: 0.66 }, { n: [0, 0, -1], c: [0, 2, 6, 4], f: 0.66 },
+];
+
+function draw3d(r, view) {
+  const cv = view.v3, w = Math.max(200, cv.parentElement.clientWidth - 2), h = Math.round(Math.min(620, Math.max(320, w * 0.62)));
+  const main = setupCanvas(cv, w, h);
+  let g = main;
+  const W = r.W, H = r.H, N = Math.max(r.N, 1), cam = view.cam;
+  const cut = view.v3cut.checked, ghost = view.v3ghost.checked, byspider = view.v3colour.value === "spider";
+  const top = cut ? Math.min(S.step, N) : N, sel = S.spider;
+  // The steps shown: a selected spider's lifetime, a window ending at the
+  // current step when building up, or the whole run.
+  let t0 = 1, t1 = top;
+  const span = Math.ceil(2.5 * Math.max(W, H));
+  if (sel != null) {
+    let a = Infinity, z = -Infinity;
+    for (const v of voxels(r)) if (v.spider === sel || (v.touch && v.touch.has(sel))) { a = Math.min(a, v.z); z = Math.max(z, v.z); }
+    if (a <= z) { t0 = Math.max(1, a - 2); t1 = Math.min(top, z + 2); }
+  } else if (cut) t0 = Math.max(1, top - span + 1);
+  if (t1 < t0) t1 = t0;
+  const NS = t1 - t0 + 1;
+  const hs = Math.max(0.12, Math.min(1, (1.3 * Math.max(W, H)) / NS)); // height of one step
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  // World (x, t, y) to camera: turn about the time axis, then tilt.
+  const rot = (X, T, Y) => { const x1 = X * cy - Y * sy, z1 = X * sy + Y * cy; return [x1, T * cp - z1 * sp, T * sp + z1 * cp]; };
+  const cx0 = W / 2, ct0 = (NS * hs) / 2, cy0 = H / 2;
+  const box = [];
+  for (let i = 0; i < 8; i++) box.push(rot((i & 4 ? W : 0) - cx0, (i & 2 ? NS * hs : 0) - ct0, (i & 1 ? H : 0) - cy0));
+  const ext = Math.max(...box.map((p) => Math.abs(p[0]))) * 2, exty = Math.max(...box.map((p) => Math.abs(p[1]))) * 2;
+  const sc = Math.min((w - 40) / ext, (h - 40) / exty) * cam.zoom, ox = w / 2, oy = h / 2;
+  const proj = (X, T, Y) => { const p = rot(X - cx0, T - ct0, Y - cy0); return [ox + p[0] * sc, oy - p[1] * sc, p[2]]; };
+  view.v3head.textContent = `${W}×${H} board × ${r.N} steps (volume ${r.measures.V.toLocaleString()})` + (t0 > 1 || t1 < N ? `, showing steps ${t0}–${t1}` : "");
+  // The floor and blocks change only with the camera, the steps shown, the
+  // selection and the options: they are drawn once into an image and reused
+  // while playing through steps.
+  const key = [w, h, window.devicePixelRatio, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, ghost, byspider, css("--patch")].join("|");
+  let C = view.v3cache && view.v3cache.run === r && view.v3cache.key === key ? view.v3cache : null;
+  if (!C) {
+  const off = document.createElement("canvas"), dpr = window.devicePixelRatio || 1;
+  off.width = Math.round(w * dpr); off.height = Math.round(h * dpr);
+  g = off.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  C = { run: r, key, img: off };
+  // Floor: the board's tiles at time 0.
+  const quad = (pts, fill) => { g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.closePath(); g.fillStyle = fill; g.fill(); };
+  const tileCol = [css("--slot"), css("--lane"), css("--dead")];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const t = y * W + x;
+    let col = tileCol[r.tiles[t]];
+    if (r.tPort.has(t)) col = css("--series-2"); else if (r.sSrc.has(t)) col = css("--series-4");
+    quad([proj(x + 0.04, 0, y + 0.04), proj(x + 0.96, 0, y + 0.04), proj(x + 0.96, 0, y + 0.96), proj(x + 0.04, 0, y + 0.96)], col);
+  }
+  // Blocks to draw, with their colour and whether they are faint.
+  const kindCol = { input: css("--series-1"), holder: css("--patch"), copy: css("--series-3"), output: css("--series-7") };
+  const mergeCol = { piece: css("--series-1"), split: css("--series-3"), move: css("--series-7"), fix: css("--series-2") };
+  const list = [];
+  for (const v of voxels(r)) {
+    if (v.z > t1 || v.z < t0) continue;
+    let role = "all";
+    if (sel != null) role = v.spider === sel ? "sel" : v.touch && v.touch.has(sel) ? "touch" : "other";
+    if (role === "other" && !ghost) continue;
+    let col;
+    if (role === "sel") col = css("--select");
+    else if (role === "touch") col = css("--series-1");
+    else if (byspider) col = css(SERIES[v.spider % SERIES.length]);
+    else col = v.patch ? kindCol[v.patch.kind] : mergeCol[v.merge.kind];
+    list.push({ v, col, faint: role === "other" });
+  }
+  const faintMany = list.length > 60000;
+  const shown = faintMany ? list.filter((b) => !b.faint) : list;
+  // Boxes: a patch's blocks in consecutive steps become one column; a
+  // merge's tile is one block.
+  const pkey = (b) => (b.v.patch ? b.v.patch.id : -1);
+  shown.sort((a, b) => pkey(a) - pkey(b) || a.v.y - b.v.y || a.v.x - b.v.x || a.v.z - b.v.z);
+  const boxes = [];
+  for (const b of shown) {
+    const last = boxes[boxes.length - 1];
+    if (b.v.patch && last && last.v.patch === b.v.patch && last.faint === b.faint && last.col === b.col && last.z1 + 1 === b.v.z) { last.z1 = b.v.z; continue; }
+    boxes.push({ v: b.v, col: b.col, faint: b.faint, x: b.v.x, y: b.v.y, z0: b.v.z, z1: b.v.z });
+  }
+  // Painter's order for a camera looking down: far cells first, then
+  // bottom to top within a cell.
+  const gap = 0.08, dh = [];
+  for (let i = 0; i < 4; i++) { const p = rot((i & 2 ? 0.5 - gap : -0.5 + gap), 0, (i & 1 ? 0.5 - gap : -0.5 + gap)); dh.push([p[0] * sc, -p[1] * sc]); }
+  const up = hs * cp * sc; // screen height of one step
+  for (const b of boxes) {
+    const c = proj(b.x + 0.5, (b.z0 - t0) * hs, b.y + 0.5);
+    b.bx = c[0]; b.by = c[1]; b.h = (b.z1 - b.z0 + 1) * up;
+    b.depth = rot(b.x + 0.5 - cx0, 0, b.y + 0.5 - cy0)[2];
+  }
+  boxes.sort((a, b) => b.depth - a.depth || a.z0 - b.z0);
+  const vis = FACES.filter((f) => rot(...f.n)[2] < 0);
+  // The time axis at the far corner, behind the blocks.
+  const far = [[0, 0], [W, 0], [W, H], [0, H]].sort((p, q) => rot(q[0] - cx0, 0, q[1] - cy0)[2] - rot(p[0] - cx0, 0, p[1] - cy0)[2])[0];
+  const a0 = proj(far[0], 0, far[1]), a1 = proj(far[0], NS * hs, far[1]);
+  g.lineWidth = 1; g.strokeStyle = css("--text-secondary");
+  g.beginPath(); g.moveTo(a0[0], a0[1]); g.lineTo(a1[0], a1[1]); g.stroke();
+  const corner = (b, i) => [b.bx + dh[((i >> 1) & 2) | (i & 1)][0], b.by + dh[((i >> 1) & 2) | (i & 1)][1] - (i & 2 ? b.h : 0)];
+  for (const b of boxes) {
+    g.globalAlpha = b.faint ? 0.08 : 1;
+    for (const f of vis) {
+      g.beginPath();
+      let q = corner(b, f.c[0]); g.moveTo(q[0], q[1]);
+      for (let k = 1; k < 4; k++) { q = corner(b, f.c[k]); g.lineTo(q[0], q[1]); }
+      g.closePath();
+      g.fillStyle = shade(b.col, f.f);
+      g.fill();
+    }
+  }
+  g.globalAlpha = 1;
+  const solid = boxes.filter((b) => !b.faint);
+  for (const b of solid) b.hull = convexHull(Array.from({ length: 8 }, (_, i) => corner(b, i)));
+  const sw = (c, t) => `<span><i class="sw" style="background:${c}"></i>${t}</span>`;
+  let leg = sel != null
+    ? sw("var(--select)", `spider ${sel}: its holder, copies, inputs and outputs, and its merges`) + sw("var(--series-1)", `other spiders' merges that touch its patches`) + (ghost ? `<span>faint: everything else</span>` : "")
+    : byspider ? `<span>one colour per spider (colours repeat every 8)</span>`
+    : sw("var(--patch)", "holder") + sw("var(--series-3)", "copy, split merge") + sw("var(--series-1)", "input, piece merge") + sw("var(--series-7)", "output, move merge") + sw("var(--series-2)", "fix merge, T port");
+  leg += `<span class="muted">${solid.length.toLocaleString()} blocks${faintMany ? "; too many to draw the others faintly" : ""}</span>`;
+  Object.assign(C, { solid, legend: leg, a0, a1 });
+  view.v3cache = C;
+  g = main;
+  }
+  g.drawImage(C.img, 0, 0, w, h);
+  view.v3geo = { shown: C.solid };
+  if (view.v3legendSet !== C.legend) { view.v3legend.innerHTML = C.legend; view.v3legendSet = C.legend; }
+  // The current step as a plane outline, and the axis labels.
+  if (S.step >= t0 && S.step <= t1) {
+    const t = (S.step - t0 + 1) * hs, pts = [proj(0, t, 0), proj(W, t, 0), proj(W, t, H), proj(0, t, H)];
+    g.lineWidth = 1.5; g.strokeStyle = css("--select"); g.setLineDash([5, 4]);
+    g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (const q of pts.slice(1)) g.lineTo(q[0], q[1]); g.closePath(); g.stroke();
+    g.setLineDash([]);
+  }
+  g.lineWidth = 1;
+  g.fillStyle = css("--text-secondary"); g.font = "11px system-ui"; g.textAlign = "right"; g.textBaseline = "middle";
+  g.fillText(`step ${t0 - 1}`, C.a0[0] - 6, C.a0[1]); g.fillText(`step ${t1}`, C.a1[0] - 6, C.a1[1]);
+  g.textAlign = "left";
+  const lx = proj(W, 0, 0), ly = proj(0, 0, H);
+  g.fillText(`x (${W})`, lx[0] + 4, lx[1] + 8); g.fillText(`y (${H})`, ly[0] + 4, ly[1] + 8);
+}
+
+function convexHull(pts) {
+  const p = pts.map((q) => [q[0], q[1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], hi = [];
+  for (const q of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of [...p].reverse()) { while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
+  return lo.slice(0, -1).concat(hi.slice(0, -1));
+}
+function inHull(hull, x, y) {
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i], b = hull[(i + 1) % hull.length];
+    if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) return false;
+  }
+  return true;
+}
+function hit3d(view, e) {
+  const G = view.v3geo; if (!G) return null;
+  const rect = view.v3.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  for (let i = G.shown.length - 1; i >= 0; i--) { const b = G.shown[i]; if (inHull(b.hull, x, y)) return b; }
+  return null;
+}
+function label3d(r, b) {
+  if (b.v.patch) return `step${b.z0 === b.z1 ? " " + b.z0 : `s ${b.z0}–${b.z1}`}\n` + patchLabel(r, b.v.patch);
+  return `step ${b.z0}, tile (${b.x}, ${b.y})\n` + mergeLabel(r, b.v.merge);
+}
+function wire3d(r, view, pickPatch) {
+  const cv = view.v3;
+  let drag = null;
+  cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, yaw: view.cam.yaw, pitch: view.cam.pitch, moved: false }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener("pointermove", (e) => {
+    if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; cv.classList.add("dragging"); }
+      if (drag.moved) {
+        view.cam.yaw = drag.yaw + dx * 0.01;
+        view.cam.pitch = Math.max(-1.5, Math.min(-0.05, drag.pitch - dy * 0.01));
+        hideTip(); render(); return;
+      }
+    }
+    const b = hit3d(view, e); showTip(e, b && label3d(r, b));
+  });
+  cv.addEventListener("pointerup", (e) => {
+    const d = drag; drag = null; cv.classList.remove("dragging");
+    if (!d || d.moved) return;
+    const b = hit3d(view, e);
+    if (!b) return;
+    if (b.v.patch) pickPatch(b.v.patch); else { S.patch = null; S.spider = b.v.spider; render(); }
+  });
+  cv.addEventListener("mouseleave", hideTip);
+  cv.addEventListener("wheel", (e) => { e.preventDefault(); view.cam.zoom = Math.max(0.3, Math.min(8, view.cam.zoom * Math.exp(-e.deltaY * 0.0015))); render(); }, { passive: false });
+  for (const k of ["v3colour", "v3ghost", "v3cut"]) view[k].addEventListener("change", render);
+  view.v3reset.addEventListener("click", () => { view.cam.yaw = 0.65; view.cam.pitch = -0.55; view.cam.zoom = 1; render(); });
+}
+
 function drawTimeline(r, view) {
   const cv = view.tl, w = cv.parentElement.clientWidth - 2;
   const ports = r.factories.length, N = Math.max(r.N, 1);
@@ -814,12 +1053,22 @@ function buildViews() {
         <div class="legend" data-k="circlegend"><span><i class="sw" style="background:var(--series-2)"></i>T / T† gate</span><span><i class="sw" style="border:1.5px solid var(--text-primary)"></i>other single-qubit gate</span><span>● control, ⊕ target</span><span class="muted">The circuit as given to the front end; the diagram above is its simplified form.</span></div></div>
       <div class="card wide"><h2>Spacetime <span class="muted" data-k="sthead">slots × steps</span></h2><div class="scroll"><canvas data-k="st" aria-label="Slot occupancy over time"></canvas></div>
         <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>input</span><span><i class="sw" style="background:var(--patch)"></i>holder</span><span><i class="sw" style="background:var(--series-3)"></i>copy</span><span><i class="sw" style="background:var(--series-7)"></i>output</span><span>ticks: merges touching the patch</span></div></div>
+      <div class="card wide"><h2>3D spacetime <span class="muted" data-k="v3head">board × steps, time going up</span></h2>
+        <div class="v3-bar">
+          <label>Colour <select data-k="v3colour"><option value="kind">by patch and merge kind</option><option value="spider">by spider</option></select></label>
+          <label><input type="checkbox" data-k="v3ghost" checked> Show other spiders faintly</label>
+          <label><input type="checkbox" data-k="v3cut"> Build up to the current step</label>
+          <button data-k="v3reset">Reset view</button>
+          <span class="muted">Drag to turn, scroll to zoom, click a block to select its spider.</span>
+        </div>
+        <div><canvas data-k="v3" aria-label="3D spacetime: board tiles over steps"></canvas></div>
+        <div class="legend" data-k="v3legend"></div></div>
       <div class="card"><h2>T timeline <span class="muted">stock at the start of each step</span></h2><div><canvas data-k="tl" aria-label="T factory stock, T pieces and fixes"></canvas></div>
         <div class="legend"><span><i class="sw line" style="background:var(--series-1)"></i>stock</span><span>● T piece</span><span><i class="sw" style="background:var(--series-2);width:4px"></i>fix merge</span></div></div>
       <div class="card"><h2>Measures</h2><div data-k="measures"></div><div style="margin-top:6px"><span class="muted">Slots in use per step</span><canvas data-k="slots" aria-label="Slots in use per step"></canvas></div></div>`;
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
-    const view = { circuit: q("circuit"), circhead: q("circhead"), circlegend: q("circlegend"), sthead: q("sthead"), ri, col, board: q("board"), diagram: q("diagram"), st: q("st"), tl: q("tl"), slots: q("slots"), measures: q("measures"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep") };
+    const view = { circuit: q("circuit"), circhead: q("circhead"), circlegend: q("circlegend"), sthead: q("sthead"), v3: q("v3"), v3head: q("v3head"), v3legend: q("v3legend"), v3colour: q("v3colour"), v3ghost: q("v3ghost"), v3cut: q("v3cut"), v3reset: q("v3reset"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 }, ri, col, board: q("board"), diagram: q("diagram"), st: q("st"), tl: q("tl"), slots: q("slots"), measures: q("measures"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep") };
     views.push(view);
     wireView(r, view);
   });
@@ -838,6 +1087,7 @@ function wireView(r, view) {
   view.st.addEventListener("mousemove", (e) => { const h = spacetimeHit(r, view, e); showTip(e, h && h.patch ? `step ${h.step}\n` + patchLabel(r, h.patch) : h && `step ${h.step}`); });
   view.st.addEventListener("mouseleave", hideTip);
   view.st.addEventListener("click", (e) => { const h = spacetimeHit(r, view, e); if (!h) return; S.step = h.step; if (h.patch) pickPatch(h.patch); else render(); });
+  wire3d(r, view, pickPatch);
   view.tl.addEventListener("mousemove", (e) => { const h = timelineHit(r, view, e); showTip(e, h.t ? `T piece of spider ${h.t.spider}, step ${h.t.step}, port ${h.t.port}` : h.fix ? `fix of spider ${h.fix.spider}, step ${h.fix.step}` : `step ${h.step}: ` + r.factories.map((f, i) => `T${i} stock ${f.stock[h.step] ?? 0}`).join(", ")); });
   view.tl.addEventListener("mouseleave", hideTip);
   view.tl.addEventListener("click", (e) => { const h = timelineHit(r, view, e); S.step = h.step; if (h.t || h.fix) { S.spider = (h.t || h.fix).spider; S.patch = null; } render(); });
@@ -880,7 +1130,7 @@ function renderNow() {
     const v = views[i];
     if (!v) return;
     v.bstep.textContent = S.step === 0 ? "0: start (empty board, inputs initialised)" : S.step > r.N && r.N > 0 ? `${S.step} (after the end of this run)` : S.step;
-    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawSelection(r, v); drawDiagram(r, v); drawCircuit(r, v); drawSpacetime(r, v); drawTimeline(r, v); drawMeasures(r, v);
+    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawSelection(r, v); drawDiagram(r, v); drawCircuit(r, v); drawSpacetime(r, v); draw3d(r, v); drawTimeline(r, v); drawMeasures(r, v);
   });
 }
 

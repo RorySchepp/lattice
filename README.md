@@ -15,7 +15,7 @@ correct.
 | M0 front end (circuit → graph-like diagram + XY gflow) | done |
 | M1 board format, checks B1–B4, generators | done |
 | M2 environment core (state, actions, R1–R11 and R13, undo, router, audit) | done |
-| M3 visualizer (single offline page: board, diagram, input circuit, spacetime, T timeline, measures) | done |
+| M3 visualizer (single offline page: board, diagram, input circuit, spacetime in 2D and 3D, T timeline, measures) | done |
 | M4 fallback, feasibility check (R12), frame tracking | done |
 | M5 checker: replay, rebuild, matrix, outcome sampling, mutation tests | done |
 | M6 baseline heuristic and board search | done |
@@ -147,7 +147,12 @@ cargo run --release --bin lattice -- search diagram.json --t-ports 2 --s-sources
 
 A viewer page for one schedule, or two side by side, with the audit's
 findings (open the HTML file in a browser; no server). Pages with findings
-open at the first fault:
+open at the first fault. Its 3D spacetime view stands the board's tiles up
+over the steps: patches are columns from creation to removal, merges are
+the lane tiles they used in their step. Select a spider (in any view, or by
+clicking a block) to see its holder, copies and merges, and the other
+spiders' merges that touch them, over its lifetime; "Build up to the current
+step" grows the volume as you play through the steps:
 
 ```bash
 cargo run --release --bin lattice -- viz schedule.json [other.json] -o view.html
