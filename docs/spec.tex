@@ -40,7 +40,7 @@
 % a plain board: W x H with slots on (even x, rows 0 and 2) -- column layout helper
 \newcommand{\colboard}[1]{\foreach \x in {0,...,#1}{\foreach \y in {0,1,2}{\Tl{\x}{\y}}}\foreach \x in {0,2,...,#1}{\Tl[sl]{\x}{0}\Tl[sl]{\x}{2}}}
 \begin{document}
-\begin{center}{\LARGE\bfseries A learned spacetime router for lattice surgery}\\[5pt]{\large Specification for the initial build}\\[3pt]{\small 17 December 2026 \quad·\quad companion: \emph{visual specification}}\end{center}
+\begin{center}{\LARGE\bfseries A learned spacetime router for lattice surgery}\\[5pt]{\large Specification for the initial build}\\[3pt]{\small 17 December 2026}\end{center}
 
 \section{Purpose}
 This document specifies a compiler that turns a Clifford+T circuit into a lattice surgery schedule with the smallest possible \textbf{spacetime volume}. The compiler chooses the board as well as the schedule, as existing lattice surgery compilers do, so its results can be compared with theirs directly. A learned policy decides how the work is laid out in space and time. It is written for whoever builds the first working system: the environment, a checker, a hand-written baseline, and the first learned router. It contains no code.

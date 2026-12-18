@@ -1,0 +1,388 @@
+"""M0 front end: circuit -> graph-like ZX diagram with XY-plane gflow.
+
+The output is a plain JSON diagram (see docs/formats.md) that the compiled
+core, the checker and the visualizer read. Spider ids are assigned in the
+fallback's flow order, so ``order == [0, 1, ..., n-1]``.
+
+Two simplification levels (spec, Section "Circuit and front end"):
+
+* ``fusion``   graph-like form, same-colour fusion only.
+* ``clifford`` additionally local complementation and pivoting on interior
+  Clifford spiders. If the result has no XY-plane gflow, the front end falls
+  back to ``fusion`` and records why.
+"""
+
+from __future__ import annotations
+
+import argparse
+import heapq
+import json
+import sys
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+import pyzx as zx
+from pyzx.utils import EdgeType, VertexType
+
+FORMAT = "lattice-diagram"
+VERSION = 1
+LEVELS = ("fusion", "clifford")
+
+
+class FrontendError(Exception):
+    """The circuit cannot be turned into a diagram this compiler supports."""
+
+
+# ---------------------------------------------------------------- circuits
+
+
+def load_circuit(path: str | Path) -> zx.Circuit:
+    """Load a circuit file (OpenQASM 2, .qc or .qsim) with PyZX."""
+    return zx.Circuit.load(str(path))
+
+
+def circuit_from_qasm(text: str) -> zx.Circuit:
+    return zx.Circuit.from_qasm(text)
+
+
+def random_clifford_t(qubits: int, depth: int, seed: int) -> zx.Circuit:
+    """A random Clifford+T circuit (CNOT, H and pi/4 phase gates), seeded."""
+    import random
+
+    state = random.getstate()
+    random.seed(seed)
+    try:
+        return zx.generate.CNOT_HAD_PHASE_circuit(qubits=qubits, depth=depth, clifford=False)
+    finally:
+        random.setstate(state)
+
+
+# ---------------------------------------------------------------- simplification
+
+
+def _graph_like(g: zx.Graph) -> None:
+    zx.simplify.to_graph_like(g)
+    # Scalars only: Z spiders with no edges carry no wires.
+    for v in list(g.vertices()):
+        if g.type(v) == VertexType.Z and g.vertex_degree(v) == 0:
+            g.remove_vertex(v)
+
+
+def simplify(circuit: zx.Circuit, level: str) -> zx.Graph:
+    if level not in LEVELS:
+        raise ValueError(f"unknown level {level!r}; expected one of {LEVELS}")
+    g = circuit.to_graph()
+    _graph_like(g)
+    if level == "clifford":
+        zx.simplify.interior_clifford_simp(g)
+        _graph_like(g)
+    return g
+
+
+def _gflow(g: zx.Graph) -> tuple[dict, dict] | None:
+    res = zx.gflow.gflow(g)
+    if res is None:
+        return None
+    layers, corr = res
+    return layers, corr
+
+
+# ---------------------------------------------------------------- extraction
+
+
+def _phase_k(phase: Any) -> int:
+    p = Fraction(phase) * 4
+    if p.denominator != 1:
+        raise FrontendError(f"phase {phase}*pi is not a multiple of pi/4; only Clifford+T is supported")
+    return int(p) % 8
+
+
+def _odd(adj: list[set[int]], subset: set[int]) -> set[int]:
+    count: dict[int, int] = {}
+    for u in subset:
+        for n in adj[u]:
+            count[n] = count.get(n, 0) + 1
+    return {n for n, c in count.items() if c % 2 == 1}
+
+
+def _boundary_wires(g: zx.Graph, boundaries) -> list[tuple[int, Any, bool]]:
+    out = []
+    for q, b in enumerate(boundaries):
+        ns = list(g.neighbors(b))
+        if len(ns) != 1 or g.type(ns[0]) != VertexType.Z:
+            raise FrontendError(f"boundary {b} is not attached to exactly one Z spider")
+        et = g.edge_type(g.edge(b, ns[0]))
+        out.append((q, ns[0], et == EdgeType.HADAMARD))
+    return out
+
+
+def extract(g: zx.Graph, flow: tuple[dict, dict]) -> dict[str, Any]:
+    """Turn a graph-like PyZX graph and its gflow into the diagram dict."""
+    layers, corr = flow
+    spiders = [v for v in g.vertices() if g.type(v) == VertexType.Z]
+    other = [v for v in g.vertices() if g.type(v) not in (VertexType.Z, VertexType.BOUNDARY)]
+    if other:
+        raise FrontendError(f"diagram is not graph-like: non-Z vertices {other[:5]}")
+    ins = _boundary_wires(g, g.inputs())
+    outs = _boundary_wires(g, g.outputs())
+    spider_set = set(spiders)
+
+    # Constraint DAG of the gflow: v before every w in corr(v) u Odd(corr(v)), w != v.
+    nbrs = {v: {n for n in g.neighbors(v) if n in spider_set} for v in spiders}
+    succ: dict[Any, set] = {v: set() for v in spiders}
+    for v, cs in corr.items():
+        cs = set(cs)
+        count: dict[Any, int] = {}
+        for u in cs:
+            for n in nbrs[u]:
+                count[n] = count.get(n, 0) + 1
+        odd = {n for n, c in count.items() if c % 2 == 1}
+        succ[v] |= (cs | odd) - {v}
+    indeg = {v: 0 for v in spiders}
+    for v in spiders:
+        for w in succ[v]:
+            indeg[w] += 1
+    heap = [(layers.get(v, 0), v) for v in spiders if indeg[v] == 0]
+    heapq.heapify(heap)
+    order = []
+    while heap:
+        _, v = heapq.heappop(heap)
+        order.append(v)
+        for w in sorted(succ[v]):
+            indeg[w] -= 1
+            if indeg[w] == 0:
+                heapq.heappush(heap, (layers.get(w, 0), w))
+    if len(order) != len(spiders):
+        raise FrontendError("gflow constraints contain a cycle")
+
+    idx = {v: i for i, v in enumerate(order)}
+    wires = []
+    for e in g.edges():
+        a, b = g.edge_st(e)
+        if a in spider_set and b in spider_set:
+            if g.edge_type(e) != EdgeType.HADAMARD:
+                raise FrontendError("plain edge between spiders: diagram is not graph-like")
+            ia, ib = sorted((idx[a], idx[b]))
+            wires.append((ia, ib))
+    wires.sort()
+
+    adj: list[set[int]] = [set() for _ in order]
+    for a, b in wires:
+        adj[a].add(b)
+        adj[b].add(a)
+    corr_i = [sorted(idx[w] for w in corr.get(v, ())) for v in order]
+    odd_i = [sorted(_odd(adj, set(c))) for c in corr_i]
+
+    diagram = {
+        "format": FORMAT,
+        "version": VERSION,
+        "spiders": [{"id": i, "k": _phase_k(g.phase(v))} for i, v in enumerate(order)],
+        "wires": [{"id": j, "a": a, "b": b, "hadamard": True} for j, (a, b) in enumerate(wires)],
+        "inputs": [{"qubit": q, "spider": idx[v], "hadamard": h} for q, v, h in ins],
+        "outputs": [{"qubit": q, "spider": idx[v], "hadamard": h} for q, v, h in outs],
+        "order": list(range(len(order))),
+        "corr": corr_i,
+        "odd_corr": odd_i,
+    }
+    return diagram
+
+
+def circuit_to_diagram(circuit: zx.Circuit, level: str = "fusion", name: str | None = None) -> dict[str, Any]:
+    """Simplify, compute gflow, and return the verified diagram dict."""
+    used, fallback = level, None
+    g = simplify(circuit, level)
+    flow = _gflow(g)
+    if flow is None and level == "clifford":
+        fallback = "no XY-plane gflow at clifford level; fell back to fusion"
+        used = "fusion"
+        g = simplify(circuit, "fusion")
+        flow = _gflow(g)
+    if flow is None:
+        raise FrontendError(f"no XY-plane gflow at {used} level")
+    d = extract(g, flow)
+    d["level"] = used
+    d["requested_level"] = level
+    d["fallback"] = fallback
+    d["source"] = {
+        "name": name,
+        "qubits": circuit.qubits,
+        "gates": len(circuit.gates),
+        "t_count": circuit.tcount(),
+    }
+    d["stats"] = stats(d)
+    errors = verify(d)
+    if errors:
+        raise FrontendError("diagram failed verification: " + "; ".join(errors[:5]))
+    return d
+
+
+def stats(d: dict[str, Any]) -> dict[str, int]:
+    ks = [s["k"] for s in d["spiders"]]
+    return {
+        "spiders": len(ks),
+        "wires": len(d["wires"]),
+        "t_spiders": sum(k % 2 for k in ks),
+        "s_spiders": sum(k in (2, 6) for k in ks),
+        "inputs": len(d["inputs"]),
+        "outputs": len(d["outputs"]),
+    }
+
+
+# ---------------------------------------------------------------- verification
+# Independent of PyZX: checks the file on its own terms.
+
+
+def verify(d: dict[str, Any]) -> list[str]:
+    """Check structure and XY-plane gflow of a diagram dict. Returns errors."""
+    errs: list[str] = []
+    if d.get("format") != FORMAT or d.get("version") != VERSION:
+        return [f"not a {FORMAT} v{VERSION} file"]
+    n = len(d["spiders"])
+    if [s["id"] for s in d["spiders"]] != list(range(n)):
+        errs.append("spider ids must be 0..n-1 in order")
+    for s in d["spiders"]:
+        if not (isinstance(s["k"], int) and 0 <= s["k"] < 8):
+            errs.append(f"spider {s['id']}: k must be an integer in 0..7")
+    order = d["order"]
+    if sorted(order) != list(range(n)):
+        errs.append("order is not a permutation of the spiders")
+        return errs
+    pos = {v: i for i, v in enumerate(order)}
+
+    adj: list[set[int]] = [set() for _ in range(n)]
+    seen = set()
+    for j, w in enumerate(d["wires"]):
+        a, b = w["a"], w["b"]
+        if w["id"] != j:
+            errs.append(f"wire ids must be 0..m-1 in order (wire {j})")
+        if not (0 <= a < n and 0 <= b < n) or a == b:
+            errs.append(f"wire {j}: bad endpoints {a},{b}")
+            continue
+        key = (min(a, b), max(a, b))
+        if key in seen:
+            errs.append(f"wire {j}: parallel wire {key}")
+        seen.add(key)
+        adj[a].add(b)
+        adj[b].add(a)
+
+    def boundary(name: str) -> set[int]:
+        spiders = set()
+        qubits = [e["qubit"] for e in d[name]]
+        if qubits != list(range(len(qubits))):
+            errs.append(f"{name}: qubits must be 0..q-1 in order")
+        for e in d[name]:
+            if not 0 <= e["spider"] < n:
+                errs.append(f"{name}: qubit {e['qubit']} has a bad spider")
+            spiders.add(e["spider"])
+        return spiders
+
+    in_sp = boundary("inputs")
+    out_sp = boundary("outputs")
+    for v in range(n):
+        if not adj[v] and v not in in_sp and v not in out_sp:
+            errs.append(f"spider {v} has no wires")
+
+    corr, odd_corr = d["corr"], d["odd_corr"]
+    if len(corr) != n or len(odd_corr) != n:
+        errs.append("corr and odd_corr need one entry per spider")
+        return errs
+    for v in range(n):
+        c = set(corr[v])
+        if v in out_sp:
+            if c:
+                errs.append(f"output spider {v} must have an empty correction set")
+            if odd_corr[v]:
+                errs.append(f"output spider {v} must have an empty odd_corr")
+            continue
+        if not c:
+            errs.append(f"spider {v}: empty correction set")
+        if v in c:
+            errs.append(f"spider {v}: v in corr(v)")
+        if c & in_sp:
+            errs.append(f"spider {v}: corr(v) contains input spiders {sorted(c & in_sp)}")
+        odd = _odd(adj, c)
+        if sorted(odd) != list(odd_corr[v]):
+            errs.append(f"spider {v}: odd_corr does not match Odd(corr)")
+        if v not in odd:
+            errs.append(f"spider {v}: v not in Odd(corr(v))")
+        for w in (c | odd) - {v}:
+            if pos[w] <= pos[v]:
+                errs.append(f"spider {v}: correction target {w} is not later in the order")
+    return errs
+
+
+# ---------------------------------------------------------------- back to PyZX
+
+
+def to_pyzx(d: dict[str, Any]) -> zx.Graph:
+    """Rebuild a PyZX graph from a diagram dict (for matrix comparison)."""
+    g = zx.Graph()
+    sp = [g.add_vertex(VertexType.Z, phase=Fraction(s["k"], 4)) for s in d["spiders"]]
+    for w in d["wires"]:
+        g.add_edge((sp[w["a"]], sp[w["b"]]), EdgeType.HADAMARD if w["hadamard"] else EdgeType.SIMPLE)
+    ins, outs = [], []
+    for e in d["inputs"]:
+        b = g.add_vertex(VertexType.BOUNDARY, qubit=e["qubit"], row=0)
+        g.add_edge((b, sp[e["spider"]]), EdgeType.HADAMARD if e["hadamard"] else EdgeType.SIMPLE)
+        ins.append(b)
+    for e in d["outputs"]:
+        b = g.add_vertex(VertexType.BOUNDARY, qubit=e["qubit"], row=1)
+        g.add_edge((b, sp[e["spider"]]), EdgeType.HADAMARD if e["hadamard"] else EdgeType.SIMPLE)
+        outs.append(b)
+    g.set_inputs(tuple(ins))
+    g.set_outputs(tuple(outs))
+    return g
+
+
+def matches_circuit(d: dict[str, Any], circuit: zx.Circuit) -> bool:
+    """Matrix comparison up to a global scalar (practical up to ~8 qubits)."""
+    return zx.compare_tensors(circuit, to_pyzx(d), preserve_scalar=False)
+
+
+# ---------------------------------------------------------------- CLI
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="lattice-frontend", description=__doc__.splitlines()[0])
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("circuit", nargs="?", help="circuit file (OpenQASM 2, .qc, .qsim)")
+    src.add_argument("--random", nargs=3, type=int, metavar=("QUBITS", "DEPTH", "SEED"),
+                     help="random Clifford+T circuit instead of a file")
+    ap.add_argument("--level", choices=LEVELS, default="fusion")
+    ap.add_argument("-o", "--output", help="diagram JSON file (default: stdout)")
+    ap.add_argument("--check-matrix", action="store_true", help="compare matrices with the circuit (<= 8 qubits)")
+    a = ap.parse_args(argv)
+
+    if a.random:
+        q, depth, seed = a.random
+        c, name = random_clifford_t(q, depth, seed), f"random-{q}q-{depth}d-s{seed}"
+    else:
+        c, name = load_circuit(a.circuit), Path(a.circuit).stem
+    try:
+        d = circuit_to_diagram(c, a.level, name=name)
+    except FrontendError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if a.check_matrix:
+        if c.qubits > 8:
+            print("error: --check-matrix supports at most 8 qubits", file=sys.stderr)
+            return 1
+        if not matches_circuit(d, c):
+            print("error: diagram does not match the circuit's matrix", file=sys.stderr)
+            return 1
+    text = json.dumps(d, indent=1)
+    if a.output:
+        Path(a.output).write_text(text + "\n")
+        st = d["stats"]
+        msg = f"{name}: {st['spiders']} spiders, {st['wires']} wires, {st['t_spiders']} T, level {d['level']}"
+        if d["fallback"]:
+            msg += f" ({d['fallback']})"
+        print(msg, file=sys.stderr)
+    else:
+        print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
