@@ -19,7 +19,8 @@ correct.
 | M4 fallback, feasibility check (R12), frame tracking | done |
 | M5 checker: replay, rebuild, matrix, outcome sampling, mutation tests | done |
 | M6 baseline heuristic and board search | done |
-| M7 learning interface: incremental encodings, masks, parallel environments, batched model calls | next |
+| M7 learning interface: incremental encodings, masks, parallel environments, batched model calls | skipped for now |
+| Spider-first placement in 3D spacetime ([plan](docs/spider-placement-plan.md)) | first version, relaxed model (no block rules yet) |
 
 ## Layout
 
@@ -27,6 +28,7 @@ correct.
 python/lattice/frontend.py   M0: circuit -> diagram JSON (PyZX)
 python/lattice/checker.py    M5: the checker (no code shared with the Rust core)
 python/lattice/mutate.py     M5: broken schedules for testing the checker
+python/lattice/volume_check.py  checker for spider-placement volumes
 python/tests/                Python tests
 crates/lattice-core/         Rust core
   src/board.rs               M1: board format and checks B1-B4
@@ -41,10 +43,12 @@ crates/lattice-core/         Rust core
   src/frame.rs               M4: Pauli frame tracking
   src/heuristic.rs           M6: the baseline heuristic (never longer than the fallback)
   src/search.rs              M6: the board search
+  src/place.rs               spider-first placement in 3D spacetime (first version)
   src/bin/lattice.rs         command-line tool
   src/bin/lattice/serve.rs   local GUI server (`lattice serve`)
   viz/viz.html               M3: the viewer page (`lattice viz` fills it in)
   viz/app.html               the local GUI page (`lattice serve`)
+  viz/volume.html            3D viewer for placement volumes (`lattice place --viz`)
   viz/check-all.sh           M3: headless replay check of viewer pages
   tests/fixtures/diagrams/   diagrams from the front end for tests and benchmarks
 ```
@@ -157,6 +161,41 @@ step" grows the volume as you play through the steps:
 ```bash
 cargo run --release --bin lattice -- viz schedule.json [other.json] -o view.html
 ```
+
+### Spider-first placement (first version)
+
+A second compiler, following [`docs/spider-placement-plan.md`](docs/spider-placement-plan.md):
+spiders are placed one at a time as connected regions of spacetime cells.
+Each placement routes a tree (breadth-first search over free cells, the
+past included) to one cell next to every placed neighbour (one Hadamard
+pipe per wire), to a T port after the spider's R10 predecessors have ended
+and then an S source for the fix (or an S source for an S spider), and, if
+the spider still owes anything, to a column on a slot at the top. Spiders
+may be split: a neighbour or phase that cannot be reached yet is joined
+later from the column (a link). The top rises only when a job cannot be
+routed in the volume built so far. Several placement orders are tried and
+the smallest volume is kept. Output is a `lattice-volume` file (every
+spider's cells and pipes, the wires' Hadamard pipes, the injections), with
+its own checker:
+
+```bash
+cargo run --release --bin lattice -- place diagram.json -o volume.json --viz volume.html
+```
+
+```bash
+python -m lattice.volume_check volume.json
+```
+
+Without `--board` it uses the board the quick search picks for the
+heuristic and prints both volumes. On the 43 test circuits (each on the
+heuristic's searched board), every placement passes the checker and uses
+31% to 91% less volume than the heuristic (median about 55%; scale circuits
+of 8 to 40 qubits at the fusion level drop from hundreds or thousands of
+steps to 50 to 162). **This compares unequal models:** the placement does
+not yet enforce the physical block rules (boundary orientations, which
+turns and junctions are legal), and its Hadamard pipes can join any two
+spatially touching cells. The plan's phase 1 settles those rules; expect
+part of the gain to go when they are added.
 
 Fix decisions and output corrections for a complete schedule, with random
 measurement outcomes (`--json` for machine use):

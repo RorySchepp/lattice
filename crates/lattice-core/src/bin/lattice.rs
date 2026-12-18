@@ -8,6 +8,7 @@
 //! lattice board random --seed 7 --inputs 3 --outputs 3 [-o FILE]
 //! lattice rollout DIAGRAM [--board FILE | --random-board SEED] [--policy random|heuristic|fallback] [--seed N] [-o SCHEDULE]
 //! lattice search DIAGRAM [--t-ports 2 --s-sources 1 --max-width W] [-o SCHEDULE] [--viz page.html]
+//! lattice place DIAGRAM [--board FILE] [--order all|greedy|index] [-o VOLUME]
 //! lattice audit SCHEDULE...
 //! lattice stress DIAGRAM... --rollouts 10000
 //! lattice bench DIAGRAM [--board FILE] [--policy random|heuristic] [--seconds 5]
@@ -105,6 +106,31 @@ enum Cmd {
         #[arg(long)]
         viz: Option<String>,
         /// Print the summary as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Spider-first placement in 3D spacetime (first version; see
+    /// docs/spider-placement-plan.md). Without --board, uses the board the
+    /// quick board search picks for the heuristic, and compares volumes.
+    Place {
+        diagram: String,
+        #[arg(long)]
+        board: Option<String>,
+        /// all (the portfolio), greedy, index or a shuffle seed.
+        #[arg(long, default_value = "all")]
+        order: String,
+        /// Layers below the top searched by the router (0: automatic).
+        #[arg(long, default_value_t = 0)]
+        window: u32,
+        #[arg(long)]
+        external_fixes: bool,
+        /// Write the volume file here.
+        #[arg(short, long)]
+        output: Option<String>,
+        /// Write a 3D viewer page for the volume here.
+        #[arg(long)]
+        viz: Option<String>,
+        /// Print a JSON summary.
         #[arg(long)]
         json: bool,
     },
@@ -238,6 +264,7 @@ impl RunArgs {
 }
 
 const VIZ_TEMPLATE: &str = include_str!("../../viz/viz.html");
+const VOLUME_VIZ: &str = include_str!("../../viz/volume.html");
 const VIZ_SLOT: &str = r#"<script id="lattice-data" type="application/json">null</script>"#;
 
 /// Fill the viewer page with runs (name, schedule, audit findings).
@@ -484,6 +511,127 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                     }
                 }
                 write_viz(&runs, &path)?;
+            }
+            Ok(true)
+        }
+        Cmd::Place {
+            diagram,
+            board,
+            order,
+            window,
+            external_fixes,
+            output,
+            viz,
+            json,
+        } => {
+            use lattice_core::place::{self, Order, PlaceOptions};
+            let (d, text) = load_diagram(&diagram)?;
+            let t0 = Instant::now();
+            let (b, heur) = match &board {
+                Some(path) => (load(path)?, None),
+                None => {
+                    let mut opts = SearchOptions::default();
+                    if external_fixes {
+                        opts.fix = FixHandling::External;
+                    }
+                    let r = search::search(&text, &opts)?;
+                    let bj = serde_json::to_string(&r.schedule.board).unwrap();
+                    (
+                        Board::from_json(&bj)?,
+                        Some((r.schedule.volume, r.schedule.steps)),
+                    )
+                }
+            };
+            let t_search = t0.elapsed().as_secs_f64();
+            let base = PlaceOptions {
+                order: Order::Greedy,
+                window,
+                external_fixes,
+            };
+            let t1 = Instant::now();
+            let (best, log) = match order.as_str() {
+                "all" => place::place_best(&d, &b, &base),
+                one => {
+                    let order = match one {
+                        "greedy" => Order::Greedy,
+                        "frontier" => Order::Frontier,
+                        "index" => Order::Index,
+                        s => {
+                            Order::Shuffled(s.parse().map_err(|_| format!("unknown order {s:?}"))?)
+                        }
+                    };
+                    let o = PlaceOptions { order, ..base };
+                    match place::place(&d, &b, &o) {
+                        Ok(p) => {
+                            let v = p.volume;
+                            (Some(p), vec![(order.label(), Ok(v))])
+                        }
+                        Err(e) => (None, vec![(order.label(), Err(e))]),
+                    }
+                }
+            };
+            let t_place = t1.elapsed().as_secs_f64();
+            let Some(p) = best else {
+                for (o, r) in &log {
+                    eprintln!("{o}: {}", r.as_ref().err().unwrap());
+                }
+                return Err("no order finished".into());
+            };
+            let mut file = p.to_json(&b.to_json(), &text, external_fixes)?;
+            if let Some((hv, hs)) = heur {
+                file["compare"] =
+                    serde_json::json!({"heuristic_volume": hv, "heuristic_steps": hs});
+            }
+            if let Some(path) = &viz {
+                let data = serde_json::to_string(&file)
+                    .unwrap()
+                    .replace('<', "\\u003c");
+                let page = VOLUME_VIZ.replacen(
+                    VIZ_SLOT,
+                    &format!(
+                        r#"<script id="lattice-data" type="application/json">{data}</script>"#
+                    ),
+                    1,
+                );
+                fs::write(path, page).map_err(|e| format!("{path}: {e}"))?;
+                eprintln!("viewer written to {path}");
+            }
+            if let Some(path) = &output {
+                fs::write(path, serde_json::to_string(&file).unwrap())
+                    .map_err(|e| format!("{path}: {e}"))?;
+            }
+            let area = (b.width * b.height) as u64;
+            if json {
+                let summary = serde_json::json!({
+                    "width": b.width, "height": b.height, "steps": p.steps, "volume": p.volume,
+                    "cells_used": p.cells_used, "splits": p.splits, "order": p.order,
+                    "heuristic_volume": heur.map(|h| h.0), "heuristic_steps": heur.map(|h| h.1),
+                    "seconds_search": t_search, "seconds_place": t_place,
+                    "orders": log.iter().map(|(o, r)| serde_json::json!({"order": o, "volume": r.as_ref().ok(), "error": r.as_ref().err()})).collect::<Vec<_>>(),
+                });
+                println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+            } else {
+                println!("board {}x{}", b.width, b.height);
+                for (o, r) in &log {
+                    match r {
+                        Ok(v) => println!("  {o:<12} volume {v} ({} steps)", v / area),
+                        Err(e) => println!("  {o:<12} failed: {e}"),
+                    }
+                }
+                println!(
+                    "placement: {} steps, volume {}, {:.0}% of cells used, {} splits ({:.2} s)",
+                    p.steps,
+                    p.volume,
+                    100.0 * p.cells_used as f64 / p.volume as f64,
+                    p.splits,
+                    t_place
+                );
+                if let Some((hv, hs)) = heur {
+                    println!(
+                        "heuristic on the same board: {hs} steps, volume {hv} (placement is {:+.1}%)",
+                        100.0 * (p.volume as f64 / hv as f64 - 1.0)
+                    );
+                }
             }
             Ok(true)
         }

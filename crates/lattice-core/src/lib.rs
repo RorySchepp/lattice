@@ -11,6 +11,7 @@ pub mod env;
 pub mod frame;
 pub mod generate;
 pub mod heuristic;
+pub mod place;
 pub mod rng;
 pub mod rollout;
 pub mod router;

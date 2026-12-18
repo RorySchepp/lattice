@@ -1,8 +1,10 @@
 # Plan: a spider-first compiler in 3D spacetime
 
-Status: proposal, not started. Written 2026-12-18 from the design discussion
-of that day. It replaces nothing yet: the current compiler (heuristic,
-fallback, board search) stays as the baseline and the safety net.
+Status: a first version exists (`src/place.rs`, `lattice place`, checker
+`python/lattice/volume_check.py`, viewer `viz/volume.html`); see "First
+version" at the end. Written 2026-12-18 from the design discussion of that
+day. It replaces nothing yet: the current compiler (heuristic, fallback,
+board search) stays as the baseline and the safety net.
 
 ## 1. The idea in one page
 
@@ -277,3 +279,60 @@ Open questions for later:
 About four weeks of focused work to a measured, checked, hand-written
 version, with two points (after phases 0 and 6) to stop cheaply if the gain
 is not there.
+
+## 7. First version (2026-12-18)
+
+Built ahead of phases 0 and 1, to see the shape of the gain. Spiders may be
+split (the open question of section 5, answered yes in the simplest form).
+
+**What it does.**
+- Volume: cells `(x, y, t)` with an owner each; pipes between same-owner
+  cells in any direction; one Hadamard pipe per wire, spatial only.
+- Inputs start as a column on their input tile at t = 1. Output spiders
+  keep a column on their output tile to the end.
+- A job grows one spider: shortest-path heuristic (repeated breadth-first
+  search from the spider's cells to the nearest unmet goal) over free cells
+  in the last `3 (W + H)` layers, past included. Goals: a cell touching each
+  placed neighbour; a T port with stock at a step after every R10
+  predecessor has ended, then an S source at a later step (the fix); an S
+  source for an S spider; a column on a slot at the top while the spider
+  owes anything (neighbours not yet placed, a phase, R13 predecessors still
+  open, or its output).
+- **Splitting:** a goal that cannot be reached is deferred; the spider keeps
+  its column and a later *link* job joins it (when the volume allows, or
+  forced in a fresh layer).
+- The top rises by one layer only when a job cannot finish; the job is then
+  routed in the new layer alone.
+- Closing a spider trims its column down to the latest end of its R13
+  predecessors; a neighbour whose last wire a job realises closes within
+  that job, so its column tile is free for the new spider's column.
+- Order portfolio: column-aware greedy (fewest live columns after the
+  placement), frontier (most placed neighbours), diagram order, and three
+  shuffles; the smallest volume wins. When half the slots hold live columns,
+  waiting links go before placements that open new columns.
+
+**Checker** (`python -m lattice.volume_check`): ownership and bounds, each
+spider one connected region, exactly one Hadamard pipe per wire between
+touching cells of its spiders, one T / S / fix per spider as its phase
+needs, fix after T, T port stock and one S state per source per step,
+inputs at step 1, outputs at step N, R10 (T after predecessors end) and R13
+(ends in order), volume = W·H·N. Mutation tests in
+`python/tests/test_volume_check.py`.
+
+**Results** on the 43 test circuits, each on the board the quick search
+picks for the heuristic: all finish and pass the checker; volume is 31% to
+91% below the heuristic's (median about 55%). Fusion-level scale circuits
+gain most (q24: 973 steps → 112; q40: 1,813 → 162); Clifford-level ones
+about 50%. Placement takes 0.01 s on the small fixtures, 3–24 s on the
+24–40 qubit circuits for the six orders.
+
+**Not yet modelled** (so the comparison favours the placement):
+- Block validity rules (phase 1): boundary orientations, legal turns and
+  junctions, where a Hadamard pipe may sit.
+- Port reaction time beyond one step; magic-state factories other than
+  through the port's stock rule.
+- A board family for this compiler (it runs on the heuristic's boards).
+
+**Next, in order:** phase 0's measurement (now partly answered by these
+numbers), phase 1's block rules in the checker and then the router, then
+better orders and router improvement passes.
