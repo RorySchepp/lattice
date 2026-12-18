@@ -168,12 +168,15 @@ enum Cmd {
 
 #[derive(Args)]
 struct RunArgs {
-    /// Board file; default: a column layout with a column per spider plus 8.
+    /// Board file. Default: the board the board search (M6) chooses.
     #[arg(long)]
     board: Option<String>,
     /// Use a random board with this seed instead.
     #[arg(long, conflicts_with = "board")]
     random_board: Option<u64>,
+    /// Use the roomy column layout (a slot column per spider plus 8) instead.
+    #[arg(long, conflicts_with_all = ["board", "random_board"])]
+    column_layout: bool,
     #[arg(long, default_value_t = 1)]
     seed: u64,
     /// Assume fixes are done off the board (comparison only).
@@ -193,12 +196,30 @@ impl RunArgs {
         })
     }
 
-    fn board(&self, d: &Diagram) -> Result<Board, String> {
+    fn board(&self, d: &Diagram, text: &str) -> Result<Board, String> {
         let (i, o) = (d.inputs.len(), d.outputs.len());
         match (&self.board, self.random_board) {
             (Some(path), _) => load(path),
             (None, Some(seed)) => Ok(generate::random_board(&mut Rng::new(seed), i, o)),
-            (None, None) => generate::column_layout(d.n() + 8, i, o, Factory::FREE_MAGIC),
+            (None, None) if self.column_layout => {
+                generate::column_layout(d.n() + 8, i, o, Factory::FREE_MAGIC)
+            }
+            (None, None) => {
+                let opts = SearchOptions {
+                    fix: self.settings().fix,
+                    ..SearchOptions::default()
+                };
+                let r = search::search(text, &opts)?;
+                let best = &r.candidates[r.best];
+                eprintln!(
+                    "board: {} (chosen by the board search: {} steps by the {}, volume {})",
+                    best.label(),
+                    best.steps,
+                    best.policy,
+                    best.volume
+                );
+                Ok(best.board.clone())
+            }
         }
     }
 
@@ -260,7 +281,7 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             viz,
         } => {
             let (d, text) = load_diagram(&diagram)?;
-            let board = run.board(&d)?;
+            let board = run.board(&d, &text)?;
             let max = run.max_steps(&d);
             let mut env = Env::new(board, d, run.settings())?;
             if !env.fits() {
@@ -369,10 +390,12 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             let opts = SearchOptions {
                 n_t: t_ports,
                 n_s: s_sources,
-                factory: Factory {
-                    rate,
-                    storage,
-                    initial_stock: storage,
+                factory: {
+                    let mut f = Factory::FREE_MAGIC;
+                    f.rate = rate;
+                    f.storage = storage;
+                    f.initial_stock = storage;
+                    f
                 },
                 fix: if external_fixes {
                     FixHandling::External
@@ -660,8 +683,8 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             policy,
             seconds,
         } => {
-            let (d, _) = load_diagram(&diagram)?;
-            let board = run.board(&d)?;
+            let (d, text) = load_diagram(&diagram)?;
+            let board = run.board(&d, &text)?;
             if policy == "heuristic" {
                 let (w, h) = (board.width, board.height);
                 let t0 = Instant::now();
@@ -785,10 +808,12 @@ struct Io {
 
 impl Io {
     fn factory(&self) -> Factory {
-        Factory {
-            rate: self.rate,
-            storage: self.storage,
-            initial_stock: self.stock.unwrap_or(self.storage),
+        {
+            let mut f = Factory::FREE_MAGIC;
+            f.rate = self.rate;
+            f.storage = self.storage;
+            f.initial_stock = self.stock.unwrap_or(self.storage);
+            f
         }
     }
 }

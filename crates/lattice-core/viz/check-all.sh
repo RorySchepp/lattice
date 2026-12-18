@@ -22,7 +22,7 @@ for d in "$F"/*.json; do
   i=$((i + 1))
   # A roomy board, and every third diagram a random board handed over to
   # the fallback after 20 random steps.
-  $L rollout "$d" --seed "$i" -o "$out/$name.json" --viz "$out/$name.html" >/dev/null 2>&1 || true
+  $L rollout "$d" --column-layout --seed "$i" -o "$out/$name.json" --viz "$out/$name.html" >/dev/null 2>&1 || true
   pages+=("$out/$name.html")
   if (( i % 3 == 0 )); then
     # A random board; some are too small for the diagram (no page): try others.
@@ -42,7 +42,7 @@ $L board family --cols single --rows single -c 8 -r 8 --inputs 5 --outputs 5 --t
 $L rollout "$F/fusion-q5-s0.json" --board "$out/square-board.json" --seed 3 --viz "$out/square.html" >/dev/null 2>&1
 pages+=("$out/square.html")
 # Long: a narrow board, hundreds of steps.
-$L rollout "$F/bench20-clifford.json" -o "$out/long.json" --viz "$out/long.html" >/dev/null 2>&1
+$L rollout "$F/bench20-clifford.json" --column-layout -o "$out/long.json" --viz "$out/long.html" >/dev/null 2>&1
 pages+=("$out/long.html")
 # Comparison of two runs of one circuit and board.
 $L rollout "$F/fusion-q4-s0.json" --seed 2 -o "$out/cmp-a.json" >/dev/null 2>&1
@@ -72,7 +72,7 @@ pages+=("$out/tampered.html")
 # findings; each must open at its fault. Needs the Python package (PyZX).
 PY="${PYTHON:-python3}"
 if "$PY" -c "import lattice.checker" 2>/dev/null; then
-  $L rollout "$F/fusion-q4-s1.json" --seed 25 -o "$out/mutation-source.json" >/dev/null 2>&1
+  $L rollout "$F/fusion-q4-s1.json" --column-layout --seed 25 -o "$out/mutation-source.json" >/dev/null 2>&1
   "$PY" -m lattice.mutate "$out/mutation-source.json" "$out/mutations" >/dev/null
   pages+=("$out"/mutations/*.html)
 else

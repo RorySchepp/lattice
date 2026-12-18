@@ -53,7 +53,6 @@ pre.board { font: 10px/1.05 ui-monospace, monospace; background: var(--surface-0
 .cands td { padding: 2px 3px; border-top: 1px solid var(--border); }
 .cands td.n { text-align: right; }
 .cands tr.best td { background: color-mix(in srgb, var(--good) 14%, transparent); }
-.sub2 { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); }
 .badge { display: inline-block; border-radius: 9px; padding: 0 6px; font-size: 11px; border: 1px solid currentColor; }
 main { height: 100vh; display: flex; flex-direction: column; min-width: 0; }
 main .bar { background: var(--surface-1); border-bottom: 1px solid var(--border); padding: 6px 12px; display: flex; gap: 10px; align-items: center; min-height: 37px; }
@@ -121,12 +120,23 @@ h q[2];
     <h2><span class="n">2</span>Board</h2>
     <label>Layout</label>
     <select id="b-kind">
+      <option value="search" selected>Smallest-volume board (board search)</option>
       <option value="column-min">Narrowest column layout that fits</option>
       <option value="column">Column layout</option>
       <option value="family">Board family</option>
       <option value="random">Random board</option>
-      <option value="searched" disabled id="b-searched-opt">Board from the last search</option>
     </select>
+    <div class="pane" id="b-search">
+      <div class="info" style="margin-top:2px">Screens the family's boards with the heuristic, compiles the best three with the heuristic and the fallback, keeps the smallest volume. Preview and Run use the board it chooses.</div>
+      <div class="row">
+        <div><label>T ports</label><input type="number" id="s-t" value="2" min="0"></div>
+        <div><label>S sources</label><input type="number" id="s-s" value="1" min="0"></div>
+      </div>
+      <div class="row">
+        <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
+        <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
+      </div>
+    </div>
     <div class="pane" id="b-column"><label>Slot columns</label><input type="number" id="b-columns" value="20" min="2"></div>
     <div class="pane" id="b-family">
       <div class="row">
@@ -152,17 +162,9 @@ h q[2];
     <button id="preview">Preview board</button>
     <div class="info" id="board-info"></div>
     <pre class="board" id="board-text" hidden></pre>
-    <div class="sub2">
-      <label style="margin-top:0"><b>Board search (M6)</b>: screens the family's boards with the heuristic, compiles the best three with the heuristic and the fallback, keeps the smallest volume. Uses the factory and fix settings above.</label>
-      <div class="row">
-        <div><label>T ports</label><input type="number" id="s-t" value="2" min="0"></div>
-        <div><label>S sources</label><input type="number" id="s-s" value="1" min="0"></div>
-      </div>
-      <div class="row">
-        <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
-        <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
-      </div>
-      <button id="search" class="primary">Search boards</button>
+    <div class="pane" id="b-search2">
+      <button id="search">Search and compare</button>
+      <div class="info">Adds the chosen schedule and the fallback's on the same board, side by side, with the candidate table.</div>
       <div class="info" id="search-info"></div>
       <div id="search-table"></div>
     </div>
@@ -200,7 +202,6 @@ h q[2];
 const $ = (id) => document.getElementById(id);
 let S = { fixtures: [], diagrams: [], runs: [], selected: [] };
 let boardCache = null;
-let searched = null;
 
 async function api(what, args = {}) {
   const r = await fetch(`/api/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
@@ -291,25 +292,31 @@ function boardArgs() {
   if (kind === "family") Object.assign(b, { cols: $("b-cols").value, rows: $("b-rows").value, c: +$("b-c").value, r: +$("b-r").value,
     t_ports: +$("b-t").value, s_sources: +$("b-s").value, placement: $("b-place").value });
   if (kind === "random") b.seed = +$("b-seed").value;
-  if (kind === "searched") {
-    if (!searched) throw new Error("Run a board search first.");
-    return { kind: "file", text: JSON.stringify(searched.board) };
-  }
+  if (kind === "search") Object.assign(b, searchOptions());
   return b;
+}
+function searchOptions() {
+  const o = { t_ports: +$("s-t").value, s_sources: +$("s-s").value, rate: +$("b-rate").value, storage: +$("b-storage").value };
+  if ($("s-w").value !== "") o.max_width = +$("s-w").value;
+  if ($("s-h").value !== "") o.max_height = +$("s-h").value;
+  return o;
 }
 function showKind() {
   const k = $("b-kind").value;
-  ["column", "family", "random"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
-  $("b-factory").style.display = k === "random" || k === "searched" ? "none" : "";
+  ["column", "family", "random", "search"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
+  $("b-search2").classList.toggle("on", k === "search");
+  $("b-factory").style.display = k === "random" ? "none" : "";
   boardCache = null;
 }
 $("b-kind").onchange = showKind; showKind();
 function needDiagram() { const d = diagram(); if (!d) throw new Error("Load or compile a circuit first."); return d; }
 $("preview").onclick = () => busy($("preview"), "Building…", async () => {
   const d = needDiagram();
+  if ($("b-kind").value === "search") status("Searching boards…", false, true);
   const r = await api("board", { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked });
+  status("");
   boardCache = r;
-  let msg = `<b>${r.width}×${r.height}</b>`;
+  let msg = ($("b-kind").value === "search" ? "Chosen by the board search: " : "") + `<b>${r.width}×${r.height}</b>`;
   if (r.problems.length) msg += ` · <span class="err">invalid: ${esc(r.problems[0])}</span>`;
   else if (r.fits) msg += ` · ${r.slots} slots · <span class="ok">fits</span> · fallback alone takes <b>${r.fallback_steps}</b> steps (volume ${r.width * r.height * r.fallback_steps})`;
   else msg += ` · <span class="err">does not fit</span>: the fallback cannot finish on it`;
@@ -320,14 +327,10 @@ $("preview").onclick = () => busy($("preview"), "Building…", async () => {
 // ---------------------------------------------------------------- search
 $("search").onclick = () => busy($("search"), "Searching…", async () => {
   const d = needDiagram();
-  const options = { t_ports: +$("s-t").value, s_sources: +$("s-s").value, rate: +$("b-rate").value, storage: +$("b-storage").value };
-  if ($("s-w").value !== "") options.max_width = +$("s-w").value;
-  if ($("s-h").value !== "") options.max_height = +$("s-h").value;
+  const options = searchOptions();
   status("Searching boards (screening every candidate with the heuristic)…", false, true);
   const r = await api("search", { diagram: d.id, options, external_fixes: $("external").checked });
   status("");
-  searched = r;
-  $("b-searched-opt").disabled = false;
   const sm = r.summary, cands = sm.candidates;
   const best = cands[sm.best];
   const fb = best.fallback_steps;
@@ -340,7 +343,7 @@ $("search").onclick = () => busy($("search"), "Searching…", async () => {
     top.map((c) => `<tr class="${c.index === sm.best ? "best" : ""}" title="${c.cols}/${c.rows}, ${c.c}×${c.r} slots, ${c.placement}, slack ${c.sigma}">` +
       `<td>${c.cols[0]}/${c.rows[0]} ${c.c}×${c.r} ${esc(c.placement)}</td><td>${c.width}×${c.height}</td>` +
       `<td class="n">${c.heuristic_steps}</td><td class="n">${c.heuristic_volume}</td><td class="n">${c.fallback_steps ?? ""}</td></tr>`).join("") +
-    `</table><div class="info">Best 8 by heuristic volume; finalists show the fallback's steps; the chosen board is highlighted. Pick “Board from the last search” above to run other policies on it.</div>`;
+    `</table><div class="info">Best 8 by heuristic volume; finalists show the fallback's steps; the chosen board is highlighted. Run uses this board while the layout is the board search.</div>`;
   S.selected = r.runs.slice(0, 2);
   await refresh(); view();
   if ($("auto-check").checked) for (const id of r.runs) await check(id);
@@ -351,6 +354,7 @@ $("mode").onchange = () => ($("max-row").style.display = $("mode").value === "ra
 $("mode").onchange();
 $("run").onclick = () => busy($("run"), "Running…", async () => {
   const d = needDiagram();
+  if ($("b-kind").value === "search") status("Searching boards, then running…", false, true);
   const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked, mode: $("mode").value, seed: +$("seed").value };
   if ($("max-steps").value !== "") args.max_steps = +$("max-steps").value;
   const r = await api("run", args);

@@ -116,6 +116,10 @@ checker's findings:
 python -m lattice.mutate schedule.json mutations/
 ```
 
+Without `--board`, `--random-board` or `--column-layout`, `rollout` and
+`bench` run on the board the board search chooses (below); the GUI's
+default layout is the board search too.
+
 The baseline heuristic (M6) on one board. It never takes more steps than
 the fallback on that board: a step that would leave the fallback unable to
 finish within the fallback's own length is undone and replaced by a fallback

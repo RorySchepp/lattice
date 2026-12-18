@@ -54,6 +54,8 @@ struct RunEntry {
 struct State {
     diagrams: Vec<DiagramEntry>,
     runs: Vec<RunEntry>,
+    /// Boards chosen by the board search, by diagram, options and fixes.
+    searched: HashMap<String, Board>,
 }
 
 struct Ctx {
@@ -391,11 +393,49 @@ fn get_diagram(ctx: &Ctx, a: &Value) -> Result<(Diagram, String, String), String
 fn factory(a: &Value) -> Factory {
     let rate = uo(a, "rate", 1).max(1) as u32;
     let storage = uo(a, "storage", 1).max(1) as u32;
-    Factory {
-        rate,
-        storage,
-        initial_stock: uo(a, "stock", storage as u64) as u32,
+    {
+        let mut f = Factory::FREE_MAGIC;
+        f.rate = rate;
+        f.storage = storage;
+        f.initial_stock = uo(a, "stock", storage as u64) as u32;
+        f
     }
+}
+
+fn search_options(o: &Value, fix: FixHandling) -> SearchOptions {
+    SearchOptions {
+        n_t: uo(o, "t_ports", 2) as usize,
+        n_s: uo(o, "s_sources", 1) as usize,
+        factory: factory(o),
+        fix,
+        max_width: o["max_width"].as_u64().map(|x| x as usize),
+        max_height: o["max_height"].as_u64().map(|x| x as usize),
+        finalists: uo(o, "finalists", 3) as usize,
+        threads: 0,
+    }
+}
+
+/// The board for a request: `a["board"]`, with kind `search` (the default)
+/// the board the board search chooses (cached).
+fn request_board(ctx: &Ctx, a: &Value) -> Result<Board, String> {
+    let (d, text, _) = get_diagram(ctx, a)?;
+    let b = &a["board"];
+    if b["kind"].as_str().unwrap_or("search") != "search" {
+        return make_board(&d, b);
+    }
+    let fix = settings(a).fix;
+    let key = format!("{}|{}|{:?}", u(a, "diagram")?, b, fix);
+    if let Some(board) = ctx.state.lock().unwrap().searched.get(&key) {
+        return Ok(board.clone());
+    }
+    let r = search::search(&text, &search_options(b, fix))?;
+    let board = r.candidates[r.best].board.clone();
+    ctx.state
+        .lock()
+        .unwrap()
+        .searched
+        .insert(key, board.clone());
+    Ok(board)
 }
 
 fn make_board(d: &Diagram, a: &Value) -> Result<Board, String> {
@@ -460,7 +500,7 @@ fn settings(a: &Value) -> Settings {
 
 fn board(ctx: &Ctx, a: &Value) -> R {
     let (d, _, _) = get_diagram(ctx, a)?;
-    let b = make_board(&d, &a["board"])?;
+    let b = request_board(ctx, a)?;
     let problems = b.validate();
     let mut v = json!({
         "board": serde_json::from_str::<Value>(&b.to_json()).map_err(|e| e.to_string())?,
@@ -479,7 +519,7 @@ fn board(ctx: &Ctx, a: &Value) -> R {
 
 fn run(ctx: &Ctx, a: &Value) -> R {
     let (d, text, dname) = get_diagram(ctx, a)?;
-    let b = make_board(&d, &a["board"])?;
+    let b = request_board(ctx, a)?;
     let mut env = Env::new(b, d, settings(a))?;
     if !env.fits() {
         return Err(format!(
@@ -543,17 +583,7 @@ fn run(ctx: &Ctx, a: &Value) -> R {
 /// fallback's on the same board; returns the summary and the chosen board.
 fn search_boards(ctx: &Ctx, a: &Value) -> R {
     let (_, text, dname) = get_diagram(ctx, a)?;
-    let o = &a["options"];
-    let opts = SearchOptions {
-        n_t: uo(o, "t_ports", 2) as usize,
-        n_s: uo(o, "s_sources", 1) as usize,
-        factory: factory(o),
-        fix: settings(a).fix,
-        max_width: o["max_width"].as_u64().map(|x| x as usize),
-        max_height: o["max_height"].as_u64().map(|x| x as usize),
-        finalists: uo(o, "finalists", 3) as usize,
-        threads: 0,
-    };
+    let opts = search_options(&a["options"], settings(a).fix);
     let t0 = std::time::Instant::now();
     let r = search::search(&text, &opts)?;
     let secs = t0.elapsed().as_secs_f64();
