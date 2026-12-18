@@ -1,0 +1,394 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=1in,top=.85in,bottom=.9in]{geometry}
+\usepackage[T1]{fontenc}\usepackage[utf8]{inputenc}\usepackage{lmodern,microtype}
+\usepackage{amsmath,amssymb,booktabs,tabularx,enumitem,xcolor,titlesec,tikz,array}
+\usepackage[colorlinks,allcolors=black!65!blue]{hyperref}
+\usetikzlibrary{arrows.meta,positioning,calc,patterns,fit,backgrounds}
+\definecolor{zg}{HTML}{0B7A4B}\definecolor{xr}{HTML}{CC3A22}\definecolor{soft}{HTML}{6B6670}\definecolor{acc}{HTML}{2F6FE0}
+\colorlet{lane}{white}\colorlet{slotc}{black!7}
+\titleformat{\section}{\large\bfseries}{\thesection}{.7em}{}\titlespacing*{\section}{0pt}{14pt plus 3pt}{4pt}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{.6em}{}\titlespacing*{\subsection}{0pt}{9pt}{2pt}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt plus 1pt}
+\setlist{itemsep=1.5pt,topsep=2pt,leftmargin=*}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+% tiles: (x, y) with y counted downward
+\tikzset{
+ every picture/.style={line cap=round},
+ tl/.style={draw=black!25,fill=lane,rounded corners=1.2pt},
+ sl/.style={draw=black!35,fill=slotc,rounded corners=1.2pt},
+ dd/.style={draw=black!45,pattern=north east lines,pattern color=black!40},
+ rg/.style={fill=zg!28,draw=zg!70,rounded corners=1.5pt},
+ rgx/.style={fill=zg!10,draw=zg,dashed,rounded corners=1.5pt},
+ rgb/.style={fill=acc!22,draw=acc!80,rounded corners=1.5pt},
+ hold/.style={fill=zg!85,draw=black!70,text=white,font=\scriptsize\bfseries},
+ copy/.style={fill=zg!40,draw=black!70,font=\scriptsize\bfseries},
+ io/.style={fill=black!40,draw=black!70,text=white,font=\scriptsize\bfseries},
+ bx/.style={draw,rounded corners=2pt,minimum height=9mm,align=center,font=\small,inner xsep=5pt},
+ ar/.style={-{Stealth[length=2mm]},line width=.7pt},
+}
+\newcommand{\Tl}[3][tl]{\path[#1](#2+.04,-#3-.04) rectangle (#2+.96,-#3-.96);}
+\newcommand{\Pt}[4][hold]{\path[#1,rounded corners=1pt] (#2+.12,-#3-.12) rectangle (#2+.88,-#3-.88);\node[#1,fill=none,draw=none,inner sep=0pt] at (#2+.5,-#3-.5) {#4};}
+\newcommand{\TF}[3]{\fill[black,rounded corners=1pt] (#1+.08,-#2-.08) rectangle (#1+.92,-#2-.92);\node[text=white,font=\scriptsize\bfseries] at (#1+.5,-#2-.5) {#3};}
+\newcommand{\SF}[2]{\draw[zg,line width=1pt,rounded corners=1pt] (#1+.08,-#2-.08) rectangle (#1+.92,-#2-.92);\node[text=zg,font=\scriptsize\bfseries] at (#1+.5,-#2-.5) {S};}
+\newcommand{\cZ}[4]{\fill[zg] (#1,#2) rectangle (#3,#4);}
+\newcommand{\cX}[4]{\fill[xr] (#1,#2) rectangle (#3,#4);}
+% contacts on tile (x,y): smooth bottom/top (green), rough left/right (red)
+\newcommand{\cb}[2]{\fill[zg,rounded corners=.5pt] (#1+.22,-#2-.98) rectangle (#1+.78,-#2-.9);}
+\newcommand{\ct}[2]{\fill[zg,rounded corners=.5pt] (#1+.22,-#2-.1) rectangle (#1+.78,-#2-.02);}
+\newcommand{\cR}[2]{\fill[xr,rounded corners=.5pt] (#1+.9,-#2-.22) rectangle (#1+.98,-#2-.78);}
+\newcommand{\cL}[2]{\fill[xr,rounded corners=.5pt] (#1+.02,-#2-.22) rectangle (#1+.1,-#2-.78);}
+% a plain board: W x H with slots on (even x, rows 0 and 2) -- column layout helper
+\newcommand{\colboard}[1]{\foreach \x in {0,...,#1}{\foreach \y in {0,1,2}{\Tl{\x}{\y}}}\foreach \x in {0,2,...,#1}{\Tl[sl]{\x}{0}\Tl[sl]{\x}{2}}}
+\begin{document}
+\begin{center}{\LARGE\bfseries A learned spacetime router for lattice surgery}\\[5pt]{\large Specification for the initial build}\\[3pt]{\small 17 December 2026 \quad·\quad companion: \emph{visual specification}}\end{center}
+
+\section{Purpose}
+This document specifies a compiler that turns a Clifford+T circuit into a lattice surgery schedule with the smallest possible \textbf{spacetime volume}. The compiler chooses the board as well as the schedule, as existing lattice surgery compilers do, so its results can be compared with theirs directly. A learned policy decides how the work is laid out in space and time. It is written for whoever builds the first working system: the environment, a checker, a hand-written baseline, and the first learned router. It contains no code.
+
+\textbf{The idea.} Each ZX spider is held by one patch, its holder. Copies are split off holders when other spiders need them, and spiders are built from pieces that may be spread over several time steps. Several spiders may work in the same step, with merges routed around each other. A policy decides what to do and when; a fixed rule set and a separate checker keep every output correct, whatever the policy chooses.
+
+\begin{center}\begin{tikzpicture}[node distance=6mm]
+\node[bx](c){Circuit};\node[bx,right=of c](z){ZX diagram\\[-1pt]\footnotesize graph-like, flow};
+\node[bx,right=of z,very thick](e){Environment\\[-1pt]\footnotesize policy picks actions};\node[bx,right=of e](s){Schedule};\node[bx,right=of s](k){Checker};
+\node[bx,below=4mm of e,font=\footnotesize,minimum height=7mm](b){Board, chosen by the compiler};
+\draw[ar](c)--(z);\draw[ar](z)--(e);\draw[ar](e)--(s);\draw[ar](s)--(k);\draw[ar](b)--(e);
+\end{tikzpicture}\end{center}
+
+\section{Terms}
+\begin{tabularx}{\textwidth}{@{}lY@{}}\toprule
+\textbf{Time step} & One round of merges, all of equal length ($d$ code cycles). The unit of cost.\\
+\textbf{Tile} & One patch-sized position on the board. A tile is a \emph{slot}, a \emph{lane} or \emph{dead}.\\
+\textbf{Patch} & A logical qubit on a slot. Kinds: \emph{input}, \emph{holder}, \emph{copy}, \emph{output}. Every patch has smooth edges top and bottom and rough edges left and right; patches never rotate.\\
+\textbf{Merge} & One lattice surgery operation in one time step: a connected set of lane tiles (its \emph{region}) touching some patches, possibly a T factory and an S source. Every merge implements one green ZX spider.\\
+\textbf{Contact} & A merge touching a patch. On a smooth edge it measures $Z$; on a rough edge it measures $X$ and puts a Hadamard on that leg.\\
+\textbf{Holder} & The one patch that stands for a spider while the spider is open.\\
+\textbf{Copy} & A patch split off a holder, tagged with the wire it will realise.\\
+\textbf{Piece} & A merge that adds some of a spider's legs to its holder. A spider can be built from several pieces over several steps.\\
+\textbf{Open / closed} & A spider is open from its first piece until its holder is gone (or, with the no-holder exception, closed by its only piece). Output spiders also close this way; their outputs remain.\\
+\textbf{Owner} & The spider a merge belongs to: a piece's or fix's spider, the spider being split, or the owner of the patch moved.\\\bottomrule\end{tabularx}
+
+\section{Inputs}
+\subsection{Circuit and front end}
+The circuit is simplified to a graph-like ZX diagram (green spiders, Hadamard edges between spiders) and its gflow is computed. Two simplification levels are offered: \emph{clifford} (full Clifford simplification, fewer spiders, denser diagram) and \emph{fusion} (only same-colour fusion, keeps the circuit's shape). Each spider's phase $k\pi/4$ fixes what it needs:
+
+\begin{tabularx}{\textwidth}{@{}lY@{}}\toprule
+$k$ odd & one T piece, followed by a reserved fix step\\
+$k \in \{2,6\}$ & one S piece (S state from an S source; $k=6$ also puts a $Z$ in the Pauli frame)\\
+$k \in \{0,4\}$ & nothing; $k=4$ is a Pauli frame update\\\bottomrule\end{tabularx}
+
+\subsection{Board}
+The compiler chooses the board (Section~\ref{sec:boardsettings}). A board is described by these fields:
+
+\begin{tabularx}{\textwidth}{@{}lY@{}}\toprule
+\textbf{Field} & \textbf{Meaning}\\\midrule
+Size & Width $W$ and height $H$ in tiles.\\
+Tile types & Slot, lane or dead, for every tile.\\
+Input tiles & One slot per circuit input, in qubit order. Input patches start there.\\
+Output tiles & One slot per circuit output, distinct. Output patches must end there.\\
+T ports & For each: its port, a lane tile on the board's edge where a factory outside the board delivers T states; the factory's rate $r$ (one T state every $r$ steps), its storage $c$ (finished states it can hold), and its initial stock.\\
+S sources & For each: its port (a lane tile). Each supplies one S state per step.\\\bottomrule\end{tabularx}
+
+A board is \textbf{valid} if all of the following hold. Invalid boards are rejected before compiling.
+\begin{enumerate}[label=\textbf{B\arabic*}]
+\item The lane tiles are connected (through shared sides).
+\item Every slot has a lane above or below it, and a lane to its left or right, so both edge types can be reached.
+\item Every T port and S source port is a lane tile; T ports lie on the board's edge.
+\item Input and output tiles are slots; output tiles are distinct.
+\end{enumerate}
+A simple valid family is the \emph{column layout}: slots in the top and bottom rows at even columns, lanes everywhere else, one T port at the left end of the middle row and one S source at the right end.
+
+\subsection{Board settings}\label{sec:boardsettings}
+The board is part of the answer. The user gives only limits and settings:
+
+\begin{tabularx}{\textwidth}{@{}lY@{}}\toprule
+\textbf{Setting} & \textbf{Meaning}\\\midrule
+T ports & How many T ports may be used, and each factory's rate and storage. \emph{Free magic}, one T state per port per step, is the default for comparisons.\\
+S sources & How many may be used.\\
+Size limit & Optional largest width and height.\\
+Fix handling & \emph{Reserved} (default): each T is followed by a reserved fix step. \emph{External}: the fix is assumed done outside the board, as some published compilers do; for comparison only.\\\bottomrule\end{tabularx}
+
+The compiler then chooses the width and height, the slot and lane pattern, where inputs and outputs sit, and where the allowed T ports and S sources go. Every candidate must pass B1--B4 and be fallback-feasible (Section~\ref{sec:safety}). The family of boards and the search are defined in Section~\ref{sec:boards}.
+
+\section{The spacetime model}\label{sec:model}
+Time runs in steps $1,2,\dots$. Within one step there may be several merges. Between steps, every patch rests on a slot.
+
+\textbf{What a merge means.} A merge touching patches $p_1,\dots,p_m$ implements one green spider whose legs are those patches, with a Hadamard on every leg touched on a rough edge. A patch that is touched and survives contributes two legs (before and after). A patch created by the merge contributes one leg; a patch consumed by it contributes one leg and is then measured out. A T state adds $\pi/4$ to the spider and an S state adds $\pi/2$. This is the correspondence of de Beaudrap and Horsman; the checker relies on it.
+
+\textbf{How the diagram is built.} Every spider is the fusion of its pieces, joined through its holder by plain wires. Every wire between spiders $s$ and $t$ is realised exactly once: a copy of $s$ (or the holder of $s$ itself, on its last use) is consumed by a piece of $t$, touched on its rough edge. The reverse direction, a copy of $t$ consumed by $s$, is equally valid. Input wires are realised by a piece of their spider consuming the input patch. Output wires by a piece creating the output patch, directly on its output tile. The touch is on the rough edge exactly when the wire carries a Hadamard.
+
+\section{Actions}\label{sec:actions}
+A policy builds the schedule one action at a time. Actions add merges to the current step until the policy ends the step. Every merge belongs to exactly one spider, its \emph{owner}: a piece or fix belongs to its spider, a split to the spider being split, a move to the owner of the patch moved.
+
+\begin{tabularx}{\textwidth}{@{}lYY@{}}\toprule
+\textbf{Action} & \textbf{Effect} & \textbf{Why the diagram is unchanged}\\\midrule
+\textbf{Split}$(s, w, \text{slot})$ & One merge touches the holder of $s$ and creates a copy on a free slot, both on smooth edges. The copy is tagged with wire $w$, which must be an unrealised wire of $s$ with no copy yet. & A phase-free green spider fused to $s$: unfusion.\\
+\textbf{Piece}$(t, L, T?, S?)$ & One merge for spider $t$; see the exact rules below. & A green spider fused to $t$: unfusion.\\
+\textbf{Move}$(p, \text{slot})$ & Only for holders and copies. One merge touches $p$ and creates a new patch on a free slot, both smooth; $p$ is then measured out and the new patch takes over its role and tag. & A two-legged phase-free spider fused to the owner.\\
+\textbf{Close}$(s)$ & At the end of the step, the holder of $s$ is measured out in the $X$ basis. No merge, no lanes. Allowed only under rule R13. & A one-legged phase-free spider fused into $s$.\\
+\textbf{End step} & Closes the current step. Factory timers advance; forced fix merges for the next step are placed. & ---\\\bottomrule\end{tabularx}
+
+\subsection{What a piece may touch and consume}\label{sec:piece}
+A piece of spider $t$ is one merge. It always touches $t$'s holder on a smooth edge, or creates the holder if $t$ has none (see the exception at the end). In addition it touches a set $L$ of \emph{legs}, chosen from the items below. Each item realises exactly one wire of $t$ that is not yet realised.
+
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.1cm}>{\raggedright\arraybackslash}p{4.2cm}Y@{}}\toprule
+\textbf{Leg item} & \textbf{Allowed when} & \textbf{Contact and effect}\\\midrule
+Copy tagged with wire $w=(s,t)$ & The copy exists and is not locked by a fix. & Rough edge if $w$ carries a Hadamard, smooth otherwise. The copy is consumed. Realises $w$.\\
+Holder of $s$, for wire $w=(s,t)$ & $w$ is the last unrealised wire of $s$; $s$ has all its T and S states; no fix of $s$ is pending; and $s$ may close now (R13). & Rough if $w$ carries a Hadamard, smooth otherwise. The holder is consumed and $s$ becomes closed. Realises $w$.\\
+Input patch of an input wire of $t$ & The input has not been consumed. & Rough if the wire carries a Hadamard, smooth otherwise. Consumed. Realises the input wire.\\
+New output patch for an output wire of $t$ & The output does not exist yet; its reserved tile is empty. & Created on its reserved output tile; rough if the wire carries a Hadamard, smooth otherwise. Never consumed. Realises the output wire.\\\bottomrule\end{tabularx}
+
+\begin{itemize}
+\item A wire between two spiders can be realised from either side: by a copy (or last-use holder) of $s$ consumed by a piece of $t$, or of $t$ consumed by a piece of $s$. Whichever happens first realises it; afterwards no copy of that wire may exist, and the environment removes the option of splitting one.
+\item A copy may only be consumed by a piece of the spider at the other end of its tagged wire.
+\item The piece may include one T state if $t$'s phase is odd and its T piece has not happened; it must then satisfy R3, R9 and R10. It may include one S state if $k \in \{2,6\}$ and its S piece has not happened.
+\item A piece must touch at least one leg item or include a T or S state.
+\item \emph{No-holder exception.} If $t$ has no holder and this piece realises all of $t$'s remaining wires and completes its phase without a T state, it creates no holder and $t$ is closed at once. This needs R13 to allow $t$ to close.
+\end{itemize}
+
+\subsection{Forced fixes and sources}\label{sec:fix}
+\begin{itemize}
+\item If a piece of $t$ takes a T state in step $n$, a \emph{fix merge} for $t$ is placed at the start of step $n+1$, before the policy acts. It touches $t$'s holder on a smooth edge and one S source's port. It is placed whether or not the fix will be applied, so the decision can be made at runtime.
+\item In steps $n$ and $n+1$, $t$'s holder is locked: no other merge may touch it, consume it or move it, and $t$ may not close.
+\item Fix merges are routed by the fixed router in a fixed order (by spider order) on the empty lanes of step $n+1$. Their tiles and S sources are taken before the policy's first action in that step.
+\item A T piece in step $n$ is legal only if all fix merges that step $n+1$ will need, including its own, can be routed together at once, each with its own S source. The environment checks this when the T piece is proposed, by routing them against empty lanes with the patches as they will be at the end of step $n$.
+\item Each S source port, and each T port, can belong to at most one merge region per step. Each S source gives at most one S state per step, whether to a fix or to an S piece.
+\end{itemize}
+
+\section{Rules}\label{sec:rules}
+An action is legal only if the schedule afterwards satisfies every rule. The environment lists the legal actions; nothing else can be chosen.
+
+\textbf{Per merge}
+\begin{enumerate}[label=\textbf{R\arabic*}]
+\item The region is a non-empty, connected set of lane tiles.
+\item Each smooth contact has a region tile directly above or below the patch; each rough contact has one directly left or right.
+\item A T state is taken only through a T port whose factory has a finished state in stock; an S state only through an S source's port.
+\item New patches are created only on free slots, or for outputs on their own reserved tile. A merge never touches a patch that does not exist yet, except one it creates.
+\end{enumerate}
+\textbf{Per step}
+\begin{enumerate}[label=\textbf{R\arabic*},resume]
+\item Merges in the same step share no tile and touch no common patch.
+\item Each factory gives at most its stock; each source gives at most one S state.
+\item At the end of every step all lanes are empty and every patch rests on a slot.
+\item Output tiles are \emph{reserved}: only the output patch that belongs there may rest on one. Input tiles become ordinary slots once their input is consumed.
+\end{enumerate}
+\textbf{Over time}
+\begin{enumerate}[label=\textbf{R\arabic*},resume]
+\item Every T piece is followed by its forced fix merge in the next step (Section~\ref{sec:fix}).
+\item \emph{T after its X frame is final.} A T piece of $t$ may run only after every spider $s$ with $t \in \mathrm{corr}(s)$ is closed. (Spiders that only reach $t$ through $\mathrm{Odd}(\mathrm{corr}(s))$ change its $Z$ frame, which does not affect the T; see Section~\ref{sec:frame}.)
+\item Each spider receives exactly the T and S states its phase needs, in exactly one T piece and at most one S piece.
+\item \emph{Safety}: the state after the action must be fallback-feasible (Section~\ref{sec:safety}).
+\item \emph{Closing order.} A spider $v$ that is not an output spider may close (by Close, by a last-use holder, or by the no-holder exception) only after every spider $s$ with $v \in \mathrm{corr}(s) \cup \mathrm{Odd}(\mathrm{corr}(s))$ is closed. This is the measurement order of the flow, and it makes sure every correction lands on a spider that is still open.
+\end{enumerate}
+
+\section{Pauli frame and corrections}\label{sec:frame}
+Every merge and every measured-out patch has a random outcome. Nothing is corrected physically except the S fixes; everything else is tracked classically and is either absorbed into later choices or reported with the output.
+
+\textbf{Representation.} Each spider $v$ carries two frame bits $(x_v, z_v)$, meaning a Pauli $X^{x_v} Z^{z_v}$ on $v$ in the graph-state sense. A bit $z_v = 1$ is an extra phase $\pi$ on $v$; a bit $x_v = 1$ flips the sign of $v$'s phase. Patches carry no frame of their own: holders and copies are joined to their owner by plain wires, so anything on them is on the owner. All bits start at 0.
+
+\textbf{Update rules.}
+
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.2cm}Y@{}}\toprule
+\textbf{Event} & \textbf{Frame update}\\\midrule
+Outcome of any merge (split, piece, move, fix), or of a patch measured out after it & If the outcome is $-1$: $z_{\text{owner}} \mathrel{\oplus}= 1$. Consumed patches are measured in $X$ if they were touched on a smooth edge, in $Z$ if rough; Close measures the holder in $X$.\\
+S piece of $v$ & The S state adds $+\pi/2$ if its outcome is $+1$, otherwise $-\pi/2$, recorded as $+\pi/2$ with $z_v \mathrel{\oplus}= 1$.\\
+$x_v$ flips after $v$'s S piece & $z_v \mathrel{\oplus}= 1$ (because $S^\dagger = S\,Z$).\\
+T piece of $v$ & The T state adds $a\pi/4$ with $a = (-1)^{m}$, $m$ its outcome bit. The phase still needed is $r = \big((-1)^{x_v} k - a\big) \bmod 8$, an even number. If $r \in \{2,6\}$ the fix in the next step is applied (its own outcome updates $z_v$ as for an S piece) and, if $r=6$, $z_v \mathrel{\oplus}= 1$. If $r = 4$: no fix, $z_v \mathrel{\oplus}= 1$. If $r = 0$: no fix.\\
+Non-output spider $v$ closes & If $z_v = 1$: for every $w \in \mathrm{corr}(v)$, $x_w \mathrel{\oplus}= 1$; for every $u \in \mathrm{Odd}(\mathrm{corr}(v)) \setminus \{v\}$, $z_u \mathrel{\oplus}= 1$. R13 guarantees all of them are still open, and R10 that no T has been applied to a $w$ whose $x_w$ can still change.\\
+End of the run & For each output spider $v$ and each of its output patches: report $X^{x_v}Z^{z_v}$ if that output was created on a smooth edge, and $Z^{x_v}X^{z_v}$ if on a rough edge. These are the classical corrections to apply to the outputs.\\\bottomrule\end{tabularx}
+
+\textbf{What this means for the decoder.} A fix decision for $t$ needs the outcome of $t$'s T piece and the final $x_t$, both known at the end of step $n$ under R10. If decoding takes longer than one step, see the open questions.
+
+\textbf{Verification.} The stabilizer sampling in the checker (Section~\ref{sec:checker}) runs small schedules with random outcomes, applies exactly these rules, and confirms the output state. It is the test that these rules, R10 and R13 are right.
+
+\section{Safety: the fallback and the feasibility check}\label{sec:safety}
+\subsection{The fallback}
+The fallback is a fixed policy that can finish from any state satisfying the rules. It uses one fixed total order of the spiders that respects the flow (the same order is used for every state of one run).
+\begin{enumerate}
+\item \emph{Fix steps first.} If the step has forced fix merges, the fallback does nothing else in that step and ends it.
+\item \emph{Wires.} Go through the spiders in the order; the current spider $t$ is the first one that still has wire work (an unrealised wire to an earlier spider, an unconsumed input, an output not yet created, or a missing S state). One merge per step:
+  \begin{enumerate}[label=(\alph*)]
+  \item If $t$ has no holder and has any unrealised wire or a missing T or S state, its next piece creates the holder.
+  \item For each unrealised wire $w=(s,t)$ with $s$ earlier in the order: if a copy of $s$ tagged $w$ exists, a piece of $t$ consumes it; else if a copy of $t$ tagged $w$ exists, a piece of $s$ consumes it; else if $s$ may give its holder on its last use (Section~\ref{sec:piece}), a piece of $t$ consumes the holder; else split a copy off $s$ in one step and consume it with a piece of $t$ in the next.
+  \item A piece of $t$ consumes each of its inputs; a piece of $t$ creates each of its outputs; a piece of $t$ adds its S state.
+  \end{enumerate}
+  Wires from $t$ to later spiders are left for when those spiders are current. Every spider with an unrealised wire keeps its holder until that wire is realised, so step (b) always finds a holder to split.
+\item \emph{T states.} Whenever no wire work remains for the current spider, do any pending T piece that R10 allows and a factory has in stock, earliest spider first; if none is allowed, wait one step. The fix follows automatically.
+\item \emph{Closing.} At the end of every step, close every spider that R13 allows and that has no remaining wires, no missing T or S, no pending fix and no locked holder.
+\end{enumerate}
+\textbf{Why it never needs to route around anything:} it runs at most one merge per step, on lanes that are empty except for forced fixes, and it does nothing in steps with forced fixes. Lanes are connected (B1) and every slot can be reached on both edge types (B2), so every merge it needs can be routed. Waiting for factories ends because stock always refills. Waiting for R10 or R13 ends because both follow the flow, which has no cycles, and the fallback realises every wire before waiting.
+
+\subsection{The reserve: exactly when there are enough free slots}
+Let $S$ be the number of slots that are not reserved output tiles. At a step boundary let $P$ be the number of patches on those slots (holders, copies, unconsumed inputs), $U$ the number of spiders not yet closed, and $H$ the number of those that already have a holder.
+
+\textbf{Quick test.} The fallback never holds more than one holder per unclosed spider, plus at most one new copy at a time, and it only ever removes the copies and inputs that exist now. So if
+\[ S - P \;\geq\; (U - H) + 1, \]
+the state is fallback-feasible. $P$, $U$ and $H$ are kept as counters, so this test is constant time.
+
+\textbf{Exact test.} Otherwise, replay the fallback's slot count only (no geometry): walk its steps, adding one slot for every patch a merge creates on a non-reserved slot (counted before the patches it consumes are freed) and removing consumed and closed patches after the step. The state is fallback-feasible if the count never exceeds $S$. The replay is incremental: the environment stores the count profile and restarts from the first spider in the fallback order that the action changed.
+
+R12 makes every action leading to an infeasible state illegal. A circuit is reported as \emph{not fitting} a board if the initial state fails the exact test.
+
+\subsection{Guarantees, to be proved}
+\begin{enumerate}[label=\textbf{G\arabic*}]
+\item \emph{Never stuck.} If the initial state is fallback-feasible, every reachable state is too, so the fallback can always finish.
+\item \emph{Always correct.} Every action keeps the invariant: \emph{the merges so far, fused, plus the unrealised parts of the diagram, give back the original diagram}; and R10 and R13 hold, so the frame rules of Section~\ref{sec:frame} give the right output.
+\item \emph{Fits or says so.} A circuit that fails the exact test at the start is reported as not fitting.
+\end{enumerate}
+
+\section{Checker}\label{sec:checker}
+The checker decides whether a finished schedule is correct. It must do the following:
+\begin{itemize}
+\item Shares no code with the environment.
+\item Board replay with rules R1--R11 and R13, including factory timers and stock, reserved output tiles, locked holders, forced fix merges routed at the start of their step, and the piece rules of Section~\ref{sec:piece}.
+\item Rebuild: every merge is one green spider node; patches are chains of wire segments between the merges that touch them; a rough touch puts a Hadamard on that leg. Fuse nodes joined by plain segments. Every fused group must hold exactly one spider's pieces with the right total phase, except groups that are phase-free two-legged wires (from moves), which are removed. The result must equal the diagram exactly.
+\item R10 and R13 checked against the stored correction sets.
+\item Matrix comparison with the circuit for up to 8 qubits.
+\item \emph{New, recommended:} a stabilizer simulation of small cases that samples random merge outcomes, applies the frame rules of Section~\ref{sec:frame} and the conditional fixes, and confirms the output state, including the reported output corrections. This tests R9, R10, R13 and the frame rules, which the structural checks cannot.
+\end{itemize}
+
+\section{Objective and measures}\label{sec:objective}
+The objective is the \textbf{spacetime volume}
+\[ V = W \times H \times N, \]
+the bounding box of the board's tiles ($W \times H$) over the time steps used ($N$). This is the measure used by published lattice surgery compilers such as TopoLS and SpiderLS: area times time steps, as a bounding box. As in those papers, factories sit outside the board and only their ports count towards the area. Ties are broken by fewer time steps, then fewer merges.
+
+Every run reports:
+\begin{itemize}
+\item $V$, $W$, $H$ and $N$; merges, splits and moves; peak slots in use;
+\item the \emph{T-port density} $\rho_T = N_T / \big(2(W+H)\,N\big)$, where $N_T$ is the number of T ports, so results with different numbers of ports can be compared fairly;
+\item the \emph{T floor}: the smallest $N$ by which the factories can have produced the T count, and the ratio $N$ / T floor;
+\item which settings were used (free magic or rates, reserved or external fixes).
+\end{itemize}
+
+\textbf{Comparison with other compilers.} Their volumes are recomputed from their own output with the definition above, on the same circuits and with the same number of T ports, not quoted from papers. The comparison is run twice: with external fixes and free magic, which matches how those compilers count, and with this compiler's own reserved fixes.
+
+\textbf{Benchmarks.} The circuits used by SpiderLS and TopoLS (Bernstein--Vazirani, Deutsch--Jozsa, GHZ, QAOA, QFT, QPE, VQE, W-state, Grover, random Clifford and random Clifford+T), plus random Clifford+T circuits of 3--40 qubits.
+
+\section{Choosing the board}\label{sec:boards}
+Volume rewards small boards, but a board that is too small forces many steps. With the area fixed once the board is chosen, the work splits into an outer search over boards and an inner compilation on each.
+
+\subsection{Board families}
+All candidate boards come from one parametrised family. Lane rows run the full width and lane columns run the full height, so B1 holds automatically.
+\begin{itemize}
+\item \textbf{Columns.} Left to right: \emph{single} is slot, lane, slot, lane, \dots, ending with a lane column; \emph{paired} is lane, slot, slot, lane, slot, slot, lane, \dots, ending with a lane column. In both, every slot has a lane on its left or right.
+\item \textbf{Rows.} Top to bottom, the same two patterns: \emph{single} is slot row, lane row, slot row, \dots, ending with a slot row; \emph{paired} is lane row, slot row, slot row, lane row, \dots, ending with a lane row. Every slot has a lane above or below it, so B2 holds.
+\item \textbf{Size.} $C$ slot columns and $R$ slot rows, so $C \cdot R$ slots ($C$ and $R$ even for paired patterns). Width and height follow from the patterns.
+\item \textbf{Inputs and outputs.} Inputs fill the leftmost slot column from top to bottom in qubit order, continuing into the next column if needed. Outputs fill the rightmost slot column the same way.
+\item \textbf{Ports.} T ports and S sources sit on lane tiles at the board's edge. Three placements are tried: \emph{spread} (evenly around the whole edge, T ports and S sources alternating), \emph{top--bottom} (T ports on the top and bottom edges, S sources on the left and right), and \emph{near inputs} (T ports on the left half of the edge). Positions are evenly spaced along the chosen edges, rounded to the nearest lane tile.
+\end{itemize}
+
+\subsection{The search}
+\begin{enumerate}
+\item \textbf{Smallest size.} For each of the four column/row pattern pairs, find the smallest slot count $M$ for which the exact feasibility test passes on a near-square board: try $C = \lceil\sqrt{M}\,\rceil$, $R = \lceil M/C\rceil$ (rounded up to even for paired patterns) for $M = $ number of inputs, then increase $M$ by one until the test passes. This also decides whether the circuit fits at all.
+\item \textbf{Candidates.} For each pattern pair and each slack factor $\sigma \in \{1, 1.25, 1.5, 2\}$, take every $(C, R)$ with $\sigma M \le C\cdot R < \sigma M + \max(C,R)$ and aspect ratio between $1{:}4$ and $4{:}1$, within the user's size limit; combine each with the three port placements. Drop any board that fails B1--B4 or the exact feasibility test.
+\item \textbf{Screening.} Compile every candidate with the heuristic. This is fast (Section~\ref{sec:speed}) and runs in parallel.
+\item \textbf{Final.} Take the three candidates with the smallest heuristic volume and compile each with the model and the fallback as well. Keep the checked schedule with the smallest volume; break ties by fewer steps, then by the order of the list above, so the result is deterministic.
+\end{enumerate}
+A learned board chooser can later replace steps 2--3. It is out of scope for this build.
+
+\subsection{Inner compilation on one board}
+With the board fixed, minimising $V$ is the same as minimising $N$. The policy, the heuristic and the fallback all work on one board as described in the other sections.
+
+\section{Baseline heuristic}
+A hand-written policy that packs work into each step. It is the real comparison for the model, and the teacher for imitation. Each step, in this order, while actions remain legal:
+\begin{enumerate}
+\item Place every forced fix merge.
+\item Start T pieces for spiders allowed by the flow rule, at the nearest factory with stock.
+\item Add pieces for spiders whose copies are present, most urgent first (longest remaining chain of T pieces).
+\item Split copies for the most urgent upcoming spiders.
+\item Move holders of T spiders towards factories that will be free soon.
+\end{enumerate}
+Each merge is routed by shortest paths through lane tiles not yet used in the step. On any one board, the heuristic must never take more steps than the fallback.
+
+\section{Learning setup}
+\textbf{Environment interface.} Start from a circuit and a board. Ask for the legal actions. Apply one. The episode ends when the schedule is complete. The reward is $-W H$ for every step ended, so the episode's total reward is $-V$ and episodes on boards of different sizes can be trained together. A step cap hands control to the fallback.
+
+\textbf{Decisions are split in two.}
+\begin{enumerate}
+\item \emph{What}: the model picks one entry from the legal list of (action type, spider or patch) pairs, or ends the step.
+\item \emph{Where}: the model gives every lane tile a cost and every free slot a score. A fixed router then picks the region (cheapest connected set through unused lanes) and the target slot. The model therefore cannot draw an invalid region.
+\end{enumerate}
+\textbf{Observation.}
+\begin{itemize}
+\item The diagram as a graph. Per spider: phase class, open/closed, holder position, T and S done, fix pending, wires left, flow depth, whether the flow rule allows its T yet. Per wire: realised or not, copy present and where.
+\item The board as layered grids: tile type, patch kind and owner, tiles used by merges this step, reserved outputs, factory stock and countdowns, S sources.
+\item Global: step number, factory states.
+\end{itemize}
+\textbf{Model.} A graph neural network over the diagram for \emph{what}, and a small convolutional network over the board for \emph{where}, sharing a summary of each.
+
+\textbf{Training.} First imitation of the heuristic, then PPO. Circuits and boards grow gradually. Later, the model can guide a tree search.
+
+\textbf{Deployment wrapper.} For each candidate board, run the model, the heuristic and the fallback; check all three; keep the schedule with the smallest volume. The output is then always correct and never worse than the heuristic.
+
+\textbf{Data.} Random Clifford+T circuits of 3--40 qubits, plus standard arithmetic and QFT-style circuits. Boards from the board search and from a generator: column layouts, denser mixed layouts, dead tiles; 1--4 T ports with free magic or rates 1--10 and storage 1--3; 1--3 S sources. Held-out sets of circuits and of larger boards.
+
+\section{Environment speed}\label{sec:speed}
+Training needs millions of actions, and the board search compiles every circuit several times. The environment must therefore be fast from the start; speed is a requirement, not a later optimisation.
+
+\textbf{Where the time would go, and what to do about it.}
+
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.3cm}Y@{}}\toprule
+\textbf{Cost} & \textbf{Requirement}\\\midrule
+Language & The environment core (state, actions, rules, router, fallback, feasibility check) is written in a compiled language with bindings for Python. Python is used only for training, orchestration and analysis.\\
+Applying an action & Changes the state in place and records an undo entry, so search can step back without copying. Per-step data (tiles used this step, merges this step) is cleared in one operation at End step.\\
+Board storage & Tile types, occupancy and per-step use are flat arrays or bit sets. Lane adjacency, each slot's smooth and rough neighbours, and each port's position are computed once per board.\\
+Legal actions & Generated from cheap conditions only (R1--R11 that need no routing). Whether a region can actually be routed is tested only for the action the policy picks; if it cannot, the action is marked unavailable for this step and the policy chooses again. The list is produced lazily per action type, not as one full list.\\
+Feasibility check (R12) & Two stages. A constant-time test first: if the free slots clearly exceed what the fallback could ever need from here (a bound kept up to date as spiders open and close), the state is feasible. Only near the limit is the fallback's slot count replayed, and the replay is incremental: it reuses the previous result up to the first spider the action changed.\\
+Routing & Shortest paths over lane tiles not used this step, searched outward from the patches involved and stopped at the first connection. A region joining several patches is grown one patch at a time onto the region built so far.\\
+Observations & Updated incrementally from the change list of each action, not rebuilt. For large boards the board layers can be cropped to a window around the patches the current decision involves.\\
+Checking & The full checker runs on every deployed result and on a sample of training episodes. During training, rule assertions inside the environment are switched off except in a debug mode.\\
+Parallelism & Many environments run side by side, one per CPU core or more. Their model calls are batched into one GPU call per round. The board search compiles its candidate boards in parallel.\\
+Reproducibility & Every run is seeded; the same seed, circuit and board give the same schedule.\\\bottomrule\end{tabularx}
+
+\textbf{Targets.} On one CPU core, for a random 20-qubit Clifford+T circuit:
+\begin{itemize}
+\item at least 20\,000 environment actions per second with the heuristic choosing (no model);
+\item a feasibility check averaging under 5 microseconds;
+\item a complete compilation of a 40-qubit, 1\,000-gate circuit on one board, by the heuristic, in under one second;
+\item for training, at least 1 million actions per hour per GPU with batched model calls.
+\end{itemize}
+These targets are checked by a profiling benchmark that runs with every milestone from M2 onwards; a milestone is not done if it misses them by more than a factor of two.
+
+\section{Visualizer}\label{sec:viz}
+A visualizer is required, and is built early: it is the main tool for finding bugs in the environment, the heuristic and the model. It reads a finished schedule (or the environment's state while a policy runs) and opens as a single page in a web browser, with no server.
+
+\textbf{Views}, all driven by one shared step control:
+\begin{enumerate}
+\item \textbf{Board.} The board at the chosen step: slots, lanes, dead tiles, reserved output tiles; patches by kind (input, holder, copy, output) and owner; each merge's region in its own colour; contacts as green (smooth, $Z$) or red (rough, $X$) marks on the patch edge they touch; T factories with their stock and countdown; S sources; fix merges drawn dashed; patches created or used up in the step marked.
+\item \textbf{Diagram.} The ZX diagram, with each spider shown as not started, open or closed, each wire as realised or not, and the spiders of the current step's merges highlighted.
+\item \textbf{Spacetime.} Space against time for the whole run, so a spider's pieces, its holder's lifetime and the copies split off it can be followed across steps.
+\item \textbf{T timeline.} Factory stock over time, every T piece, and every fix step.
+\item \textbf{Measures.} Volume, board size, time steps, T-port density, the T floor and the ratio, and slots in use at each step.
+\end{enumerate}
+\textbf{Interaction.} Step forward and back with buttons and arrow keys; jump to any step. Clicking a patch shows its history; clicking a spider highlights all its pieces, its holder and its copies across time, in every view.
+
+\textbf{Checker link.} If the checker rejects a schedule, the visualizer opens at the failing step and highlights the merge, patch or tile at fault, with the checker's message.
+
+\textbf{Comparison.} Two schedules for the same circuit and board (for example the model's and the heuristic's) can be shown side by side on the same step control.
+
+\textbf{Scale.} Usable for runs of at least 1\,000 steps on boards of at least $60 \times 60$ tiles.
+
+\section{Build plan}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{5.1cm}Y@{}}\toprule
+& \textbf{Build} & \textbf{Done when}\\\midrule
+M1 & Board format, validity checks B1--B4, board generator & Generated boards pass B1--B4; column layouts of any size can be generated\\
+M2 & Environment core in a compiled language: state, actions, rules R1--R11, lazy legal actions, undo, router; profiling benchmark & 10\,000 random legal rollouts never break a rule; at least 20\,000 actions per second (Section~\ref{sec:speed})\\
+M3 & Visualizer (Section~\ref{sec:viz}) & Any rollout from M2 can be replayed in every view; spider and patch highlighting works across views\\
+M4 & Fallback policy, two-stage feasibility check (R12), frame tracking (Section~\ref{sec:frame}) & On column layouts it takes exactly spiders + split steps + T count steps; random rollouts always finish via the fallback; check under 5 microseconds on average\\
+M5 & Checker, with mutation tests and stabilizer sampling & Every M4 output passes; at least 15 kinds of broken schedule are caught, and the visualizer opens each at the fault\\
+M6 & Baseline heuristic and board search (Section~\ref{sec:boards}) & On each board never longer than the fallback; the search returns the smallest-volume board found; side-by-side comparison in the visualizer\\
+M6b & Comparison harness & SpiderLS and TopoLS run on the benchmark set; their volumes recomputed with this spec's definition; a results table with both fix-handling settings\\
+M7 & Learning interface: incremental encodings, masks, parallel environments, batched model calls & At least 1 million training actions per hour per GPU\\
+M8 & Imitation, then PPO, then evaluation & Lower volume than the heuristic on held-out circuits, or a documented negative result; compared with SpiderLS and TopoLS\\\bottomrule\end{tabularx}
+
+Out of scope for this build: Lean proofs, learned ZX rewriting, a learned board chooser, modelling distillation itself.
+
+\section{Open questions}
+\begin{enumerate}
+\item \textbf{Reaction time.} The spec assumes a merge's outcome is decoded by the end of its step, so the fix decision and R10/R13 can use it in the next step. If decoding takes longer, add a delay setting $\delta$: the fix moves to step $n+\delta$, and a closed spider's corrections count only $\delta$ steps after it closes.
+\item \textbf{Flow rules.} R10 and R13 follow from the frame rules of Section~\ref{sec:frame}. The stabilizer sampling in M5 must confirm them before M6 starts; if it shows R10 can be weakened further, that is a gain.
+\item \textbf{Cost of moves.} A move is assumed to take one step like any merge. Inputs and outputs are never moved.
+\item \textbf{Resting on lanes.} Forbidden for now (R7). Allowing it with a reachability check would pack patches more densely.
+\item \textbf{Counting the factories.} Published compilers leave factories out of the volume. If a fair comparison needs their area, add a setting that counts a fixed footprint per T port.
+\item \textbf{Inputs as holders.} An input with a plain wire could serve directly as its spider's holder, saving a piece. Not required for this build.
+\end{enumerate}
+\end{document}
