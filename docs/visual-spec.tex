@@ -41,7 +41,7 @@
 \newcommand{\colboard}[1]{\foreach \x in {0,...,#1}{\foreach \y in {0,1,2}{\Tl{\x}{\y}}}\foreach \x in {0,2,...,#1}{\Tl[sl]{\x}{0}\Tl[sl]{\x}{2}}}
 \newcommand{\fig}[2]{\par\medskip\noindent{\bfseries #1}\par\nopagebreak\vspace{1pt}{\small #2}\par\nopagebreak\medskip}
 \begin{document}
-\begin{center}{\LARGE\bfseries A learned spacetime router for lattice surgery}\\[5pt]{\large Visual specification}\\[3pt]{\small 17 December 2026 \quad·\quad the rules and details are in the written specification}\end{center}
+\begin{center}{\LARGE\bfseries A learned spacetime router for lattice surgery}\\[5pt]{\large Visual specification}\\[3pt]{\small 18 December 2026}\\[6pt]\fbox{\parbox{.9\textwidth}{\small\centering This document only illustrates the design. The exact rules (what a piece may consume, the Pauli frame and corrections, forced fixes and sources, the reserve of free slots, the board families and search) are in the written specification, \texttt{ML router spec.tex}, which must be read alongside it. Where the two differ, the written specification wins.}}\end{center}
 
 \fig{1. The pipeline}{A circuit becomes a ZX diagram. The compiler searches over boards; on each candidate, a policy builds the schedule one action at a time. A separate checker accepts or rejects every result, and the schedule with the smallest spacetime volume (board area $\times$ time steps) wins. The policy is the only part that learns.}
 \begin{center}\begin{tikzpicture}[node distance=5mm]
@@ -163,7 +163,7 @@ Plus \textbf{End step}, which closes the step and advances the factory timers, a
 \foreach \t in {5,10}{\fill[zg!60](\t+.15,-4.5) rectangle (\t+.85,-5.1);}
 \draw[ar,black!55](4.5,-.85)--(4.5,-2.45);\draw[ar,black!55](9.3,-1.85)--(9.3,-3.45);
 \end{tikzpicture}\end{center}
-\textbf{Flow rule.} A spider's T piece also waits until every spider whose corrections reach it is closed, so its Pauli frame is known.
+\textbf{Flow rules.} A spider's T piece waits until every spider whose corrections can flip its sign is closed (R10), and spiders close in the flow's order (R13). Exact frame rules: \texttt{ML router spec.tex}, section \emph{Pauli frame and corrections}.
 
 \fig{8. Why the model can never get the board stuck}{After every action, the environment asks one question: could the fallback still finish from here within the board's free slots? Actions that fail are not offered. So from every state the model reaches, a guaranteed way to finish exists (dashed).}
 \begin{center}\begin{tikzpicture}[node distance=9mm,st/.style={circle,draw=black!70,fill=white,minimum size=7.5mm,inner sep=0pt,font=\scriptsize}]
@@ -175,7 +175,7 @@ Plus \textbf{End step}, which closes the step and advances the factory timers, a
 \node[font=\scriptsize,text=acc,anchor=south] at ($(s3)!.5!(sd)+(0,.3)$){model's actions};
 \node[font=\scriptsize,text=black!60,anchor=north] at ($(s1)!.5!(s2)+(0,-1.45)$){fallback can always finish};
 \end{tikzpicture}\end{center}
-Two rules make the fallback possible: lanes are empty at every step boundary, so any single merge can always be routed; and enough slots stay free for one copy and one new holder.
+Two rules make the fallback possible: lanes are empty at every step boundary, so any single merge can always be routed; and enough slots stay free. The exact test: if free slots $\ge$ (unclosed spiders without a holder) $+ 1$, the state is safe at once; otherwise the fallback's slot count is replayed (section \emph{Safety} of \texttt{ML router spec.tex}).
 
 \newpage
 \fig{9. How the model makes one decision}{The model chooses \emph{what} to do from the legal list and scores tiles for \emph{where}. A fixed router turns the scores into a valid region, so the model never draws one itself.}
@@ -199,7 +199,7 @@ Two rules make the fallback possible: lanes are empty at every step boundary, so
 \end{scope}
 \end{tikzpicture}\end{center}
 
-\fig{11. Build plan}{Each milestone has a test that says it is done (written specification, Section 15). The visualizer (M3) comes early because it is the main debugging tool. The heuristic (M6) must exist before training, so the model is compared with a real baseline.}
+\fig{11. Build plan}{Each milestone has a test that says it is done (section \emph{Build plan} of \texttt{ML router spec.tex}). The visualizer (M3) comes early because it is the main debugging tool. The heuristic (M6) must exist before training, so the model is compared with a real baseline.}
 \begin{center}\begin{tikzpicture}[node distance=4mm,m/.style={bx,font=\footnotesize,minimum height=11mm,text width=2.05cm}]
 \node[m](m1){\textbf{M1}\\board format, generator};\node[m,right=of m1](m2){\textbf{M2}\\fast \mbox{environment} core};\node[m,right=of m2](m4){\textbf{M4}\\fallback, feasibility};\node[m,right=of m4](m5){\textbf{M5}\\checker};
 \node[m,below=7mm of m2,fill=zg!15](m3){\textbf{M3}\\visualizer};\node[m,below=7mm of m4](m6){\textbf{M6}\\heuristic, board search};\node[m,below=7mm of m5](m7){\textbf{M7}\\learning interface};\node[m,right=of m7,fill=acc!10](m8){\textbf{M8}\\imitation, PPO};
