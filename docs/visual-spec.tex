@@ -43,7 +43,7 @@
 \begin{document}
 \begin{center}{\LARGE\bfseries A learned spacetime router for lattice surgery}\\[5pt]{\large Visual specification}\\[3pt]{\small 17 December 2026 \quad·\quad the rules and details are in the written specification}\end{center}
 
-\fig{1. The pipeline}{A circuit becomes a ZX diagram, a policy builds the schedule on a given board one action at a time, and a separate checker accepts or rejects the result. The policy is the only part that learns.}
+\fig{1. The pipeline}{A circuit becomes a ZX diagram. The compiler searches over boards; on each candidate, a policy builds the schedule one action at a time. A separate checker accepts or rejects every result, and the schedule with the smallest spacetime volume (board area $\times$ time steps) wins. The policy is the only part that learns.}
 \begin{center}\begin{tikzpicture}[node distance=5mm]
 \node[bx](c){Circuit};\node[bx,right=of c](z){ZX diagram\\[-1pt]\footnotesize graph-like + flow};
 \node[bx,right=9mm of z,minimum width=5.4cm,minimum height=2.3cm,very thick,anchor=west](e){};
@@ -51,11 +51,11 @@
 \node[bx,font=\footnotesize,fill=acc!10,minimum height=6mm] at ($(e.center)+(0,.05)$) (p){Policy: model,\\[-2pt]heuristic or fallback};
 \node[font=\footnotesize,anchor=south,align=center] at (e.south) {legal actions only\\[-2pt]};
 \node[bx,right=9mm of e](s){Schedule};\node[bx,right=of s](k){Checker};
-\node[bx,below=5mm of e,font=\footnotesize,minimum height=7mm](b){Board, fixed and given};
+\node[bx,below=5mm of e,font=\footnotesize,minimum height=7mm](b){Board search: candidate boards};
 \draw[ar](c)--(z);\draw[ar](z)--(e);\draw[ar](e)--(s);\draw[ar](s)--(k);\draw[ar](b)--(e);
 \end{tikzpicture}\end{center}
 
-\fig{2. The board is an input}{Grey tiles are slots, where patches rest between steps. White tiles are lanes, used by merges only during a step. Hatched tiles are dead. Inputs start on fixed tiles on the left; outputs must end on reserved tiles on the right. There can be several T factories, each with its own rate and storage, and several S sources.}
+\fig{2. A board, as chosen by the compiler}{The compiler picks the size, the pattern of slots and lanes, where inputs and outputs sit, and where the allowed T ports and S sources go; only the board's bounding box counts towards the volume. Grey tiles are slots, where patches rest between steps. White tiles are lanes, used by merges only during a step. Hatched tiles are dead. Inputs start on fixed tiles on the left; outputs must end on reserved tiles on the right. T factories sit outside the board and deliver through ports on its edge; each has its own rate and storage, or one T state per step (free magic).}
 \begin{center}\begin{tikzpicture}[scale=.78]
 \foreach \x in {0,...,10}\foreach \y in {0,...,4}{\Tl{\x}{\y}}
 \foreach \x/\y in {0/0,0/2,0/4,2/0,2/2,2/4,4/0,4/4,6/0,6/2,6/4,8/0,8/2,8/4,10/0,10/2,10/4}{\Tl[sl]{\x}{\y}}
@@ -188,29 +188,42 @@ Two rules make the fallback possible: lanes are empty at every step boundary, so
 \draw[ar](o)--(g);\draw[ar](g)--(cn);\draw[ar](cn)--(r);\draw[ar](r)|-(en);\draw[ar](en)-|(o);
 \end{tikzpicture}\end{center}
 
-\fig{10. Training and deployment}{The model first copies the heuristic, then improves with reinforcement learning (reward: minus one per time step). At use, the model, the heuristic and the fallback all run; each result is checked and the shortest is kept.}
+\fig{10. Training and deployment}{The model first copies the heuristic, then improves with reinforcement learning (reward: minus the board area per time step, so the total is minus the volume). At use, for each candidate board, the model, the heuristic and the fallback all run; each result is checked and the smallest volume is kept.}
 \begin{center}\begin{tikzpicture}[node distance=6mm]
-\node[bx](h){Heuristic\\[-1pt]\footnotesize greedy packing};\node[bx,right=of h](im){Imitation\\[-1pt]\footnotesize copy the heuristic};\node[bx,right=of im](pp){PPO\\[-1pt]\footnotesize fewer steps};\node[bx,right=of pp](ev){Evaluate\\[-1pt]\footnotesize unseen circuits,\\[-3pt]\footnotesize bigger boards};
+\node[bx](h){Heuristic\\[-1pt]\footnotesize greedy packing};\node[bx,right=of h](im){Imitation\\[-1pt]\footnotesize copy the heuristic};\node[bx,right=of im](pp){PPO\\[-1pt]\footnotesize smaller volume};\node[bx,right=of pp](ev){Evaluate\\[-1pt]\footnotesize unseen circuits,\\[-3pt]\footnotesize bigger boards};
 \draw[ar](h)--(im);\draw[ar](im)--(pp);\draw[ar](pp)--(ev);
 \begin{scope}[yshift=-2.3cm]
 \node[bx,fill=acc!10](m){Model};\node[bx,below=2mm of m](hh){Heuristic};\node[bx,below=2mm of hh](f){Fallback};
-\node[bx,right=12mm of hh](ck){Checker\\[-1pt]\footnotesize each result};\node[bx,right=of ck,fill=zg!20](best){Shortest\\[-1pt]\footnotesize checked schedule};
+\node[bx,right=12mm of hh](ck){Checker\\[-1pt]\footnotesize each result};\node[bx,right=of ck,fill=zg!20](best){Smallest volume\\[-1pt]\footnotesize checked schedule};
 \draw[ar](m.east)--(ck);\draw[ar](hh)--(ck);\draw[ar](f.east)--(ck);\draw[ar](ck)--(best);
 \end{scope}
 \end{tikzpicture}\end{center}
 
-\fig{11. Build plan}{Each milestone has a test that says it is done (written specification, Section 13). The visualizer (M3) comes early because it is the main debugging tool. The heuristic (M6) must exist before training, so the model is compared with a real baseline.}
+\fig{11. Build plan}{Each milestone has a test that says it is done (written specification, Section 15). The visualizer (M3) comes early because it is the main debugging tool. The heuristic (M6) must exist before training, so the model is compared with a real baseline.}
 \begin{center}\begin{tikzpicture}[node distance=4mm,m/.style={bx,font=\footnotesize,minimum height=11mm,text width=2.05cm}]
-\node[m](m1){\textbf{M1}\\board format, generator};\node[m,right=of m1](m2){\textbf{M2}\\environment and rules};\node[m,right=of m2](m4){\textbf{M4}\\fallback, feasibility};\node[m,right=of m4](m5){\textbf{M5}\\checker};
-\node[m,below=7mm of m2,fill=zg!15](m3){\textbf{M3}\\visualizer};\node[m,below=7mm of m4](m6){\textbf{M6}\\heuristic};\node[m,below=7mm of m5](m7){\textbf{M7}\\learning interface};\node[m,right=of m7,fill=acc!10](m8){\textbf{M8}\\imitation, PPO};
-\draw[ar](m1)--(m2);\draw[ar](m2)--(m4);\draw[ar](m4)--(m5);\draw[ar](m2)--(m3);\draw[ar](m4)--(m6);\draw[ar](m5)--(m7);\draw[ar](m6)--(m7);\draw[ar](m7)--(m8);
+\node[m](m1){\textbf{M1}\\board format, generator};\node[m,right=of m1](m2){\textbf{M2}\\fast \mbox{environment} core};\node[m,right=of m2](m4){\textbf{M4}\\fallback, feasibility};\node[m,right=of m4](m5){\textbf{M5}\\checker};
+\node[m,below=7mm of m2,fill=zg!15](m3){\textbf{M3}\\visualizer};\node[m,below=7mm of m4](m6){\textbf{M6}\\heuristic, board search};\node[m,below=7mm of m5](m7){\textbf{M7}\\learning interface};\node[m,right=of m7,fill=acc!10](m8){\textbf{M8}\\imitation, PPO};
+\draw[ar](m1)--(m2);\draw[ar](m2)--(m4);\draw[ar](m4)--(m5);\draw[ar](m2)--(m3);\draw[ar](m4)--(m6);\draw[ar](m5)--(m7);\draw[ar](m6)--(m7);\draw[ar](m7)--(m8);\node[m,below=5mm of m6,fill=black!6](m6b){\textbf{M6b}\\comparison harness};\draw[ar](m6)--(m6b);\draw[ar](m6b)-|(m8);
 \end{tikzpicture}\end{center}
 
+\fig{12. Keeping the environment fast}{The core runs in a compiled language and changes its state in place. Most feasibility checks are answered by a quick bound; only near the limit is the fallback replayed, from where the action changed things. Many environments run at once, and their model calls are batched into one GPU call.}
+\begin{center}\begin{tikzpicture}[node distance=5mm,sm/.style={bx,font=\footnotesize,minimum height=8mm}]
+\node[sm](a){action};\node[sm,right=of a](q){quick bound:\\[-2pt]enough free slots?};\node[sm,right=20mm of q,fill=zg!15](ok){feasible};
+\node[sm,below=5mm of q](rp){replay the fallback\\[-2pt]from the changed spider};
+\draw[ar](a)--(q);\draw[ar](q)--node[above,font=\scriptsize]{clearly yes}(ok);\draw[ar](q)--node[right,font=\scriptsize]{close to the limit}(rp);\draw[ar](rp)-|(ok);
+\begin{scope}[xshift=12.3cm]
+\foreach \i in {0,...,3}{\node[sm,minimum width=1.6cm] (e\i) at (0,-\i*.95){environment};}
+\node[sm,fill=acc!10,minimum height=3.7cm,text width=1.9cm,align=center] (g) at (3.3,-1.425){one batched\\[-2pt]model call\\[-2pt]on the GPU};
+\foreach \i in {0,...,3}{\draw[ar](e\i.east)--(g.west|-e\i.east);}
+\end{scope}
+\end{tikzpicture}\end{center}
+\textbf{Targets on one core:} at least 20\,000 actions per second; feasibility checks under 5 microseconds on average; a 40-qubit, 1\,000-gate circuit compiled by the heuristic in under a second. Training: at least 1 million actions per hour per GPU.
+
 \newpage
-\fig{12. The visualizer}{One page in a web browser, opened on any schedule. All views share one step control; clicking a spider highlights its pieces, holder and copies everywhere. A checker failure opens at the faulty step with the culprit highlighted. Two schedules can be compared side by side.}
+\fig{13. The visualizer}{One page in a web browser, opened on any schedule. All views share one step control; clicking a spider highlights its pieces, holder and copies everywhere. A checker failure opens at the faulty step with the culprit highlighted. Two schedules can be compared side by side.}
 \begin{center}\begin{tikzpicture}[pn/.style={draw=black!60,rounded corners=2pt,fill=white},lb/.style={font=\footnotesize\bfseries,anchor=north west}]
 \draw[pn,fill=black!4](0,0) rectangle (15.6,-9.6);
-\node[font=\footnotesize,anchor=west] at (.3,-.4){step 37 of 212 \quad $\leftarrow$ \quad $\rightarrow$ \quad 212 steps · T floor 178 · ratio 1.19};
+\node[font=\footnotesize,anchor=west] at (.3,-.4){step 37 of 212 \quad $\leftarrow$ \quad $\rightarrow$ \quad volume 21\,624 ($12 \times 9 \times 212$) · T floor 178 · ratio 1.19};
 % board panel
 \draw[pn](.3,-.9) rectangle (8.4,-6.1);\node[lb] at (.4,-.95){Board};
 \begin{scope}[shift={(.8,-1.6)},scale=.52]
