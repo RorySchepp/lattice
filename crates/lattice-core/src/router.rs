@@ -17,6 +17,8 @@ pub struct Router {
     in_region: Vec<u32>,
     stamp: u32,
     queue: VecDeque<u32>,
+    /// Tiles reached by the last search (filled only when it fails).
+    pub explored: Vec<u32>,
 }
 
 pub const NONE: u32 = u32::MAX;
@@ -39,6 +41,7 @@ impl Router {
             in_region: vec![0; n],
             stamp: 0,
             queue: VecDeque::with_capacity(n),
+            explored: Vec::new(),
         }
     }
 
@@ -61,6 +64,7 @@ impl Router {
             return Some(Route::default());
         }
         let n = self.seen.len();
+        self.explored.clear();
         let region_stamp = self.bump();
         let mut tiles: Vec<u32> = Vec::new();
         let mut chosen = Vec::with_capacity(terminals.len());
@@ -104,10 +108,14 @@ impl Router {
             }
             self.queue.clear();
             let sources: &[u32] = if i == 1 { &first } else { &tiles };
+            // `explored` records everything this search reaches; it is kept
+            // only if the search fails.
+            self.explored.clear();
             for &t in sources {
                 self.seen[t as usize] = s;
                 self.prev[t as usize] = NONE;
                 self.queue.push_back(t);
+                self.explored.push(t);
             }
             let mut hit = NONE;
             while let Some(t) = self.queue.pop_front() {
@@ -121,6 +129,7 @@ impl Router {
                         self.seen[nb] = s;
                         self.prev[nb] = t;
                         self.queue.push_back(nb as u32);
+                        self.explored.push(nb as u32);
                     }
                 };
                 if x + 1 < self.w {
@@ -155,6 +164,7 @@ impl Router {
             }
             chosen.push(hit);
         }
+        self.explored.clear();
         Some(Route { tiles, chosen })
     }
 }

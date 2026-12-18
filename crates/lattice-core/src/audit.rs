@@ -356,9 +356,15 @@ pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
             let mut seen = HashSet::from([region[0]]);
             let mut stack = vec![region[0]];
             while let Some(x) = stack.pop() {
-                for &y in &region {
-                    if !seen.contains(&y) && adjacent(w, x, y, None) {
-                        seen.insert(y);
+                // The four grid neighbours that are in the region.
+                let nbs = [
+                    (x % w + 1 < w).then(|| x + 1),
+                    (x % w > 0).then(|| x - 1),
+                    Some(x + w),
+                    x.checked_sub(w),
+                ];
+                for y in nbs.into_iter().flatten() {
+                    if set.contains(&y) && seen.insert(y) {
                         stack.push(y);
                     }
                 }

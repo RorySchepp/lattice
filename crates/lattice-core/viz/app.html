@@ -48,6 +48,12 @@ pre.board { font: 10px/1.05 ui-monospace, monospace; background: var(--surface-0
 .runs .name { cursor: pointer; }
 .runs .name small { color: var(--text-secondary); display: block; }
 .runs button { margin: 0 2px 0 0; padding: 1px 6px; font-size: 11px; }
+.cands { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.cands th { text-align: left; font-weight: 600; color: var(--text-secondary); padding: 2px 3px; }
+.cands td { padding: 2px 3px; border-top: 1px solid var(--border); }
+.cands td.n { text-align: right; }
+.cands tr.best td { background: color-mix(in srgb, var(--good) 14%, transparent); }
+.sub2 { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); }
 .badge { display: inline-block; border-radius: 9px; padding: 0 6px; font-size: 11px; border: 1px solid currentColor; }
 main { height: 100vh; display: flex; flex-direction: column; min-width: 0; }
 main .bar { background: var(--surface-1); border-bottom: 1px solid var(--border); padding: 6px 12px; display: flex; gap: 10px; align-items: center; min-height: 37px; }
@@ -119,6 +125,7 @@ h q[2];
       <option value="column">Column layout</option>
       <option value="family">Board family</option>
       <option value="random">Random board</option>
+      <option value="searched" disabled id="b-searched-opt">Board from the last search</option>
     </select>
     <div class="pane" id="b-column"><label>Slot columns</label><input type="number" id="b-columns" value="20" min="2"></div>
     <div class="pane" id="b-family">
@@ -145,12 +152,27 @@ h q[2];
     <button id="preview">Preview board</button>
     <div class="info" id="board-info"></div>
     <pre class="board" id="board-text" hidden></pre>
+    <div class="sub2">
+      <label style="margin-top:0"><b>Board search (M6)</b>: screens the family's boards with the heuristic, compiles the best three with the heuristic and the fallback, keeps the smallest volume. Uses the factory and fix settings above.</label>
+      <div class="row">
+        <div><label>T ports</label><input type="number" id="s-t" value="2" min="0"></div>
+        <div><label>S sources</label><input type="number" id="s-s" value="1" min="0"></div>
+      </div>
+      <div class="row">
+        <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
+        <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
+      </div>
+      <button id="search" class="primary">Search boards</button>
+      <div class="info" id="search-info"></div>
+      <div id="search-table"></div>
+    </div>
   </section>
 
   <section>
     <h2><span class="n">3</span>Run</h2>
     <div class="row">
       <div><label>Policy</label><select id="mode">
+        <option value="heuristic">Heuristic (M6)</option>
         <option value="random">Random, then fallback</option>
         <option value="fallback">Fallback only</option>
       </select></div>
@@ -178,6 +200,7 @@ h q[2];
 const $ = (id) => document.getElementById(id);
 let S = { fixtures: [], diagrams: [], runs: [], selected: [] };
 let boardCache = null;
+let searched = null;
 
 async function api(what, args = {}) {
   const r = await fetch(`/api/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
@@ -268,12 +291,16 @@ function boardArgs() {
   if (kind === "family") Object.assign(b, { cols: $("b-cols").value, rows: $("b-rows").value, c: +$("b-c").value, r: +$("b-r").value,
     t_ports: +$("b-t").value, s_sources: +$("b-s").value, placement: $("b-place").value });
   if (kind === "random") b.seed = +$("b-seed").value;
+  if (kind === "searched") {
+    if (!searched) throw new Error("Run a board search first.");
+    return { kind: "file", text: JSON.stringify(searched.board) };
+  }
   return b;
 }
 function showKind() {
   const k = $("b-kind").value;
   ["column", "family", "random"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
-  $("b-factory").style.display = k === "random" ? "none" : "";
+  $("b-factory").style.display = k === "random" || k === "searched" ? "none" : "";
   boardCache = null;
 }
 $("b-kind").onchange = showKind; showKind();
@@ -290,8 +317,38 @@ $("preview").onclick = () => busy($("preview"), "Building…", async () => {
   $("board-text").textContent = r.text; $("board-text").hidden = false;
 });
 
+// ---------------------------------------------------------------- search
+$("search").onclick = () => busy($("search"), "Searching…", async () => {
+  const d = needDiagram();
+  const options = { t_ports: +$("s-t").value, s_sources: +$("s-s").value, rate: +$("b-rate").value, storage: +$("b-storage").value };
+  if ($("s-w").value !== "") options.max_width = +$("s-w").value;
+  if ($("s-h").value !== "") options.max_height = +$("s-h").value;
+  status("Searching boards (screening every candidate with the heuristic)…", false, true);
+  const r = await api("search", { diagram: d.id, options, external_fixes: $("external").checked });
+  status("");
+  searched = r;
+  $("b-searched-opt").disabled = false;
+  const sm = r.summary, cands = sm.candidates;
+  const best = cands[sm.best];
+  const fb = best.fallback_steps;
+  $("search-info").innerHTML = `${cands.length} candidate boards in ${r.seconds.toFixed(2)} s. Chosen: <b>${esc(r.label)}</b>, ` +
+    `<b>${best.steps}</b> steps by the ${esc(best.policy)}, volume <b>${best.volume}</b>` +
+    (fb != null ? ` (the fallback takes ${fb} steps there, volume ${best.width * best.height * fb})` : "") +
+    `. Smallest fitting: ` + sm.smallest.map((x) => `${x.cols}/${x.rows} ${x.slots ?? "–"}`).join(", ") + " slots.";
+  const top = cands.slice().sort((a, b) => a.heuristic_volume - b.heuristic_volume || a.index - b.index).slice(0, 8);
+  $("search-table").innerHTML = `<table class="cands"><tr><th>Board</th><th>Size</th><th class="n">Steps</th><th class="n">Volume</th><th class="n">Fallback</th></tr>` +
+    top.map((c) => `<tr class="${c.index === sm.best ? "best" : ""}" title="${c.cols}/${c.rows}, ${c.c}×${c.r} slots, ${c.placement}, slack ${c.sigma}">` +
+      `<td>${c.cols[0]}/${c.rows[0]} ${c.c}×${c.r} ${esc(c.placement)}</td><td>${c.width}×${c.height}</td>` +
+      `<td class="n">${c.heuristic_steps}</td><td class="n">${c.heuristic_volume}</td><td class="n">${c.fallback_steps ?? ""}</td></tr>`).join("") +
+    `</table><div class="info">Best 8 by heuristic volume; finalists show the fallback's steps; the chosen board is highlighted. Pick “Board from the last search” above to run other policies on it.</div>`;
+  S.selected = r.runs.slice(0, 2);
+  await refresh(); view();
+  if ($("auto-check").checked) for (const id of r.runs) await check(id);
+});
+
 // ---------------------------------------------------------------- run
 $("mode").onchange = () => ($("max-row").style.display = $("mode").value === "random" ? "" : "none");
+$("mode").onchange();
 $("run").onclick = () => busy($("run"), "Running…", async () => {
   const d = needDiagram();
   const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked, mode: $("mode").value, seed: +$("seed").value };
@@ -324,7 +381,10 @@ function drawRuns() {
   tb.innerHTML = S.runs.slice().reverse().map((r) => {
     const sel = S.selected.includes(r.id);
     const how = r.mode === "uploaded" ? "uploaded" :
-      r.mode === "fallback" ? `fallback, ${r.steps} steps` : `${r.random_steps} random + ${r.fallback_steps} fallback steps`;
+      String(r.mode).startsWith("search") ? `board search: ${esc(r.mode.slice(8))}` :
+      r.mode === "fallback" ? `fallback, ${r.steps} steps` :
+      r.mode === "heuristic" ? `heuristic${r.fallback_steps ? ` (${r.fallback_steps} steps by the fallback guard)` : ""}; the fallback alone takes ${r.bound}` :
+      `${r.random_steps} random + ${r.fallback_steps} fallback steps`;
     return `<tr class="${sel ? "sel" : ""}"><td><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""}></td>
       <td class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.width}×${r.height}×${r.steps}) · ${how}${r.fixes === "external" ? " · external fixes" : ""}</small></td>
       <td style="white-space:nowrap">${checkBadge(r)}<br>

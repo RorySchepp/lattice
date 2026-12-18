@@ -18,7 +18,8 @@ correct.
 | M3 visualizer (single offline page: board, diagram, input circuit, spacetime, T timeline, measures) | done |
 | M4 fallback, feasibility check (R12), frame tracking | done |
 | M5 checker: replay, rebuild, matrix, outcome sampling, mutation tests | done |
-| M6 baseline heuristic and board search | next |
+| M6 baseline heuristic and board search | done |
+| M7 learning interface: incremental encodings, masks, parallel environments, batched model calls | next |
 
 ## Layout
 
@@ -38,6 +39,8 @@ crates/lattice-core/         Rust core
   src/rollout.rs             M2: random legal rollouts; M4: hand-over to the fallback
   src/safety.rs              M4: the fallback, its slot-count replay, R12
   src/frame.rs               M4: Pauli frame tracking
+  src/heuristic.rs           M6: the baseline heuristic (never longer than the fallback)
+  src/search.rs              M6: the board search
   src/bin/lattice.rs         command-line tool
   src/bin/lattice/serve.rs   local GUI server (`lattice serve`)
   viz/viz.html               M3: the viewer page (`lattice viz` fills it in)
@@ -52,8 +55,9 @@ crates/lattice-core/         Rust core
 
 Everything below is also available in a browser page served on this machine
 (127.0.0.1 only): pick an example, paste QASM or generate a random circuit,
-choose and preview a board (fits? fallback steps? volume?), run the random
-policy or the fallback, check each run with the M5 checker, and view one run
+choose and preview a board (fits? fallback steps? volume?) or search for the
+smallest-volume board, run the heuristic, the random policy or the fallback,
+check each run with the M5 checker, and view one run
 or two side by side. Install the Python package first (the compile and check
 buttons use it), then:
 
@@ -112,6 +116,24 @@ checker's findings:
 python -m lattice.mutate schedule.json mutations/
 ```
 
+The baseline heuristic (M6) on one board. It never takes more steps than
+the fallback on that board: a step that would leave the fallback unable to
+finish within the fallback's own length is undone and replaced by a fallback
+step. `--policy fallback` runs the fallback alone; the default is random:
+
+```bash
+cargo run --release --bin lattice -- rollout diagram.json --board board.json --policy heuristic -o schedule.json
+```
+
+The board search (M6) screens the board family with the heuristic, compiles
+the three smallest heuristic volumes with the heuristic and the fallback,
+audits them and keeps the smallest volume. `--viz` shows the chosen schedule
+beside the fallback's on the same board; `--json` prints every candidate:
+
+```bash
+cargo run --release --bin lattice -- search diagram.json --t-ports 2 --s-sources 1 -o schedule.json --board-out board.json --viz search.html
+```
+
 A viewer page for one schedule, or two side by side, with the audit's
 findings (open the HTML file in a browser; no server). Pages with findings
 open at the first fault:
@@ -140,6 +162,10 @@ cargo run --release --bin lattice -- stress crates/lattice-core/tests/fixtures/d
 
 ```bash
 cargo run --release --bin lattice -- bench crates/lattice-core/tests/fixtures/diagrams/bench20-clifford.json
+```
+
+```bash
+cargo run --release --bin lattice -- bench crates/lattice-core/tests/fixtures/diagrams/bench20-clifford.json --policy heuristic
 ```
 
 ## Tests

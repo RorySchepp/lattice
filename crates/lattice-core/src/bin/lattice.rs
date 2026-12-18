@@ -6,10 +6,11 @@
 //! lattice board family --cols single --rows paired -c 6 -r 4 --inputs 3 --outputs 3 [-o FILE]
 //! lattice board column --columns 6 --inputs 3 --outputs 3 [-o FILE]
 //! lattice board random --seed 7 --inputs 3 --outputs 3 [-o FILE]
-//! lattice rollout DIAGRAM [--board FILE | --random-board SEED] [--seed N] [-o SCHEDULE]
+//! lattice rollout DIAGRAM [--board FILE | --random-board SEED] [--policy random|heuristic|fallback] [--seed N] [-o SCHEDULE]
+//! lattice search DIAGRAM [--t-ports 2 --s-sources 1 --max-width W] [-o SCHEDULE] [--viz page.html]
 //! lattice audit SCHEDULE...
 //! lattice stress DIAGRAM... --rollouts 10000
-//! lattice bench DIAGRAM [--board FILE] [--seconds 5]
+//! lattice bench DIAGRAM [--board FILE] [--policy random|heuristic] [--seconds 5]
 //! lattice viz SCHEDULE [SCHEDULE] -o view.html
 //! ```
 
@@ -29,6 +30,7 @@ use lattice_core::generate::{self, Factory, FamilySpec, Pattern, Placement};
 use lattice_core::rng::Rng;
 use lattice_core::rollout::{default_max_steps, random_rollout, rollout_then_fallback, Weights};
 use lattice_core::schedule::Schedule;
+use lattice_core::search::{self, SearchOptions};
 use lattice_core::Board;
 
 #[derive(Parser)]
@@ -49,6 +51,9 @@ enum Cmd {
         diagram: String,
         #[command(flatten)]
         run: RunArgs,
+        /// random (then the fallback), heuristic (M6) or fallback.
+        #[arg(long, default_value = "random")]
+        policy: String,
         /// Stop at the step cap instead of handing over to the fallback.
         #[arg(long)]
         no_fallback: bool,
@@ -58,6 +63,46 @@ enum Cmd {
         /// Also write a viewer page for the run here.
         #[arg(long)]
         viz: Option<String>,
+    },
+    /// M6 board search: screen the family's candidate boards with the
+    /// heuristic, compile the best three with every policy, keep the
+    /// smallest-volume clean schedule.
+    Search {
+        diagram: String,
+        #[arg(long, default_value_t = 2)]
+        t_ports: usize,
+        #[arg(long, default_value_t = 1)]
+        s_sources: usize,
+        /// Factory rate (steps per magic state) and storage.
+        #[arg(long, default_value_t = 1)]
+        rate: u32,
+        #[arg(long, default_value_t = 1)]
+        storage: u32,
+        /// Assume fixes are done off the board (comparison only).
+        #[arg(long)]
+        external_fixes: bool,
+        /// Size limit, in tiles.
+        #[arg(long)]
+        max_width: Option<usize>,
+        #[arg(long)]
+        max_height: Option<usize>,
+        #[arg(long, default_value_t = 3)]
+        finalists: usize,
+        /// Screening threads (0: one per core).
+        #[arg(long, default_value_t = 0)]
+        threads: usize,
+        /// Write the chosen schedule here.
+        #[arg(short, long)]
+        output: Option<String>,
+        /// Write the chosen board here.
+        #[arg(long)]
+        board_out: Option<String>,
+        /// Write a viewer page: the chosen schedule beside the fallback's on the same board.
+        #[arg(long)]
+        viz: Option<String>,
+        /// Print the summary as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Write a self-contained viewer page (open it in a browser, no server)
     /// for one schedule, or two side by side, with their audit findings.
@@ -113,6 +158,9 @@ enum Cmd {
         diagram: String,
         #[command(flatten)]
         run: RunArgs,
+        /// random or heuristic.
+        #[arg(long, default_value = "random")]
+        policy: String,
         #[arg(long, default_value_t = 5.0)]
         seconds: f64,
     },
@@ -206,6 +254,7 @@ fn run(cmd: Cmd) -> Result<bool, String> {
         Cmd::Rollout {
             diagram,
             run,
+            policy,
             no_fallback,
             output,
             viz,
@@ -222,7 +271,26 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                 return Ok(false);
             }
             let mut rng = Rng::new(run.seed);
-            let (out, hand) = if no_fallback {
+            let (out, hand) = if policy == "heuristic" || policy == "fallback" {
+                let mut o = lattice_core::rollout::Outcome::default();
+                if policy == "heuristic" {
+                    let h = lattice_core::heuristic::run(&mut env)?;
+                    println!(
+                        "  heuristic: {} steps ({} greedy, {} replaced by fallback steps); the fallback alone takes {}; {} actions refused",
+                        h.steps, h.greedy_steps, h.fallback_steps, h.bound, h.refused
+                    );
+                    o.actions = h.actions;
+                    o.illegal = h.illegal;
+                } else {
+                    let cap = 4 * lattice_core::safety::fallback_bound(&env.diagram, &env.board);
+                    lattice_core::safety::fallback_finish(&mut env, cap)?;
+                }
+                (o, None)
+            } else if policy != "random" {
+                return Err(format!(
+                    "unknown policy {policy} (random, heuristic, fallback)"
+                ));
+            } else if no_fallback {
                 (
                     random_rollout(&mut env, &mut rng, &Weights::default(), max),
                     None,
@@ -280,6 +348,109 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             }
             let fb_ok = hand.is_none_or(|h| h.error.is_none());
             Ok(findings.is_empty() && out.illegal.is_empty() && fb_ok)
+        }
+        Cmd::Search {
+            diagram,
+            t_ports,
+            s_sources,
+            rate,
+            storage,
+            external_fixes,
+            max_width,
+            max_height,
+            finalists,
+            threads,
+            output,
+            board_out,
+            viz,
+            json,
+        } => {
+            let text = fs::read_to_string(&diagram).map_err(|e| format!("{diagram}: {e}"))?;
+            let opts = SearchOptions {
+                n_t: t_ports,
+                n_s: s_sources,
+                factory: Factory {
+                    rate,
+                    storage,
+                    initial_stock: storage,
+                },
+                fix: if external_fixes {
+                    FixHandling::External
+                } else {
+                    FixHandling::Reserved
+                },
+                max_width,
+                max_height,
+                finalists,
+                threads,
+            };
+            let t0 = Instant::now();
+            let r = search::search(&text, &opts)?;
+            let dt = t0.elapsed().as_secs_f64();
+            let best = &r.candidates[r.best];
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r.summary()).unwrap());
+            } else {
+                for sz in &r.smallest {
+                    println!(
+                        "smallest {}/{}: {}",
+                        sz.cols,
+                        sz.rows,
+                        sz.m.map_or("does not fit".into(), |m| format!("{m} slots"))
+                    );
+                }
+                let mut order: Vec<usize> = (0..r.candidates.len()).collect();
+                order.sort_by_key(|&i| (r.candidates[i].heuristic_volume, i));
+                println!(
+                    "{} candidates screened in {dt:.2} s; the best by heuristic volume:",
+                    r.candidates.len()
+                );
+                for &i in order.iter().take(8) {
+                    let c = &r.candidates[i];
+                    println!(
+                        "  {:>3} {:<44} heuristic {:>4} steps V={:<8}{}",
+                        i,
+                        c.label(),
+                        c.heuristic_steps,
+                        c.heuristic_volume,
+                        c.fallback_steps
+                            .map_or(String::new(), |f| format!(" fallback {f} steps (finalist)"))
+                    );
+                }
+                println!(
+                    "chosen: {} by the {}: {} steps, volume {}",
+                    best.label(),
+                    best.policy,
+                    r.schedule.steps,
+                    r.schedule.volume
+                );
+            }
+            if let Some(path) = output {
+                fs::write(&path, r.schedule.to_json() + "\n")
+                    .map_err(|e| format!("{path}: {e}"))?;
+            }
+            if let Some(path) = board_out {
+                fs::write(&path, best.board.to_json() + "\n")
+                    .map_err(|e| format!("{path}: {e}"))?;
+            }
+            if let Some(path) = viz {
+                let mut runs = vec![(
+                    format!("{} · {} on {}", diagram, best.policy, best.label()),
+                    r.schedule.clone(),
+                    vec![],
+                )];
+                if let Some(f) = r.fallback_on_best() {
+                    if best.policy != "fallback" {
+                        runs.push((
+                            format!("{diagram} · fallback on the same board"),
+                            f.clone(),
+                            vec![],
+                        ));
+                    }
+                }
+                write_viz(&runs, &path)?;
+            }
+            Ok(true)
         }
         Cmd::Viz { files, output } => {
             if files.is_empty() || files.len() > 2 {
@@ -486,10 +657,36 @@ fn run(cmd: Cmd) -> Result<bool, String> {
         Cmd::Bench {
             diagram,
             run,
+            policy,
             seconds,
         } => {
             let (d, _) = load_diagram(&diagram)?;
             let board = run.board(&d)?;
+            if policy == "heuristic" {
+                let (w, h) = (board.width, board.height);
+                let t0 = Instant::now();
+                let (mut n, mut actions, mut refused, mut steps) = (0u64, 0u64, 0u64, 0u64);
+                while t0.elapsed().as_secs_f64() < seconds {
+                    let mut env = Env::new(board.clone(), d.clone(), run.settings())?;
+                    let out = lattice_core::heuristic::run(&mut env)?;
+                    n += 1;
+                    actions += out.actions;
+                    refused += out.refused;
+                    steps += out.steps as u64;
+                }
+                let dt = t0.elapsed().as_secs_f64();
+                println!(
+                    "{diagram} on {w}x{h}: {n} heuristic runs ({:.1} steps each, {:.1} ms each), {actions} actions applied and {refused} refused in {dt:.2} s: {:.0} actions/s ({:.0} attempts/s)",
+                    steps as f64 / n as f64,
+                    1000.0 * dt / n as f64,
+                    actions as f64 / dt,
+                    (actions + refused) as f64 / dt
+                );
+                return Ok(true);
+            }
+            if policy != "random" {
+                return Err(format!("unknown policy {policy} (random, heuristic)"));
+            }
             let max = run.max_steps(&d);
             let (w, h) = (board.width, board.height);
             let t0 = Instant::now();

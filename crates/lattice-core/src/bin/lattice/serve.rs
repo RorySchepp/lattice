@@ -17,10 +17,12 @@ use lattice_core::audit::{audit, audit_file};
 use lattice_core::diagram::Diagram;
 use lattice_core::env::{Env, FixHandling, Settings};
 use lattice_core::generate::{self, Factory, FamilySpec, Pattern, Placement};
+use lattice_core::heuristic;
 use lattice_core::rng::Rng;
 use lattice_core::rollout::{default_max_steps, rollout_then_fallback, Weights};
 use lattice_core::safety;
 use lattice_core::schedule::Schedule;
+use lattice_core::search::{self, SearchOptions};
 use lattice_core::Board;
 
 const APP: &str = include_str!("../../../viz/app.html");
@@ -183,6 +185,7 @@ fn api(ctx: &Ctx, what: &str, a: &Value) -> R {
         "compile" => compile(ctx, a),
         "board" => board(ctx, a),
         "run" => run(ctx, a),
+        "search" => search_boards(ctx, a),
         "schedule" => {
             let text = s(a, "text")?;
             let sch = Schedule::from_json(&text)?;
@@ -493,29 +496,101 @@ fn run(ctx: &Ctx, a: &Value) -> R {
             .map(|x| x as u32)
             .unwrap_or_else(|| default_max_steps(&env.diagram)),
     };
-    let mut rng = Rng::new(seed);
-    let h = rollout_then_fallback(&mut env, &mut rng, &Weights::default(), max);
-    if let Some(e) = h.error {
-        return Err(format!("fallback failed: {e}"));
-    }
+    let (random_steps, fallback_steps, predicted, extra) = if mode == "heuristic" {
+        let bound = safety::predict(&env);
+        let h = heuristic::run(&mut env)?;
+        (
+            0,
+            h.fallback_steps,
+            bound,
+            json!({ "heuristic_steps": h.greedy_steps, "bound": h.bound }),
+        )
+    } else {
+        let mut rng = Rng::new(seed);
+        let h = rollout_then_fallback(&mut env, &mut rng, &Weights::default(), max);
+        if let Some(e) = h.error {
+            return Err(format!("fallback failed: {e}"));
+        }
+        (h.random.steps, h.fallback_steps, h.predicted, json!({}))
+    };
     let sch = Schedule::from_env(&env, &text)?;
     let findings: Vec<Value> = audit(&env.board, &env.diagram, &sch)
         .iter()
         .map(to_value)
         .collect();
     let st = &env.safety_stats;
-    let info = json!({
+    let mut info = json!({
         "mode": mode, "seed": seed, "diagram": dname,
-        "random_steps": h.random.steps, "fallback_steps": h.fallback_steps, "predicted": h.predicted,
+        "random_steps": random_steps, "fallback_steps": fallback_steps, "predicted": predicted,
         "r12": { "checks": st.checks, "exact": st.exact, "refused": st.refused,
                  "ns": st.nanos as f64 / st.checks.max(1) as f64 },
     });
+    if let (Some(o), Some(x)) = (info.as_object_mut(), extra.as_object()) {
+        o.extend(x.clone());
+    }
     let name = a["name"]
         .as_str()
         .filter(|x| !x.is_empty())
         .map(String::from)
-        .unwrap_or_else(|| format!("{dname} · {mode} · seed {seed}"));
+        .unwrap_or_else(|| match mode {
+            "random" => format!("{dname} · random · seed {seed}"),
+            m => format!("{dname} · {m}"),
+        });
     Ok(add_run(ctx, name, sch, findings, info))
+}
+
+/// M6: the board search. Adds the chosen schedule and, beside it, the
+/// fallback's on the same board; returns the summary and the chosen board.
+fn search_boards(ctx: &Ctx, a: &Value) -> R {
+    let (_, text, dname) = get_diagram(ctx, a)?;
+    let o = &a["options"];
+    let opts = SearchOptions {
+        n_t: uo(o, "t_ports", 2) as usize,
+        n_s: uo(o, "s_sources", 1) as usize,
+        factory: factory(o),
+        fix: settings(a).fix,
+        max_width: o["max_width"].as_u64().map(|x| x as usize),
+        max_height: o["max_height"].as_u64().map(|x| x as usize),
+        finalists: uo(o, "finalists", 3) as usize,
+        threads: 0,
+    };
+    let t0 = std::time::Instant::now();
+    let r = search::search(&text, &opts)?;
+    let secs = t0.elapsed().as_secs_f64();
+    let best = &r.candidates[r.best];
+    let label = best.label();
+    let mut ids = vec![];
+    let info =
+        json!({ "mode": format!("search: {}", best.policy), "diagram": dname, "board": label });
+    let v = add_run(
+        ctx,
+        format!("{dname} · search · {} on {label}", best.policy),
+        r.schedule.clone(),
+        vec![],
+        info,
+    );
+    ids.push(v["id"].clone());
+    if best.policy != "fallback" {
+        if let Some(f) = r.fallback_on_best() {
+            let info = json!({ "mode": "fallback", "diagram": dname, "board": label });
+            let v = add_run(
+                ctx,
+                format!("{dname} · fallback on {label}"),
+                f.clone(),
+                vec![],
+                info,
+            );
+            ids.push(v["id"].clone());
+        }
+    }
+    Ok(json!({
+        "summary": r.summary(),
+        "runs": ids,
+        "seconds": secs,
+        "board": serde_json::from_str::<Value>(&best.board.to_json()).map_err(|e| e.to_string())?,
+        "board_text": best.board.render(),
+        "label": label,
+    }))
 }
 
 fn add_run(ctx: &Ctx, name: String, schedule: Schedule, audit: Vec<Value>, info: Value) -> Value {

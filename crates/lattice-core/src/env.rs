@@ -333,6 +333,8 @@ struct Geo {
     rough: Vec<Vec<u32>>,
     t_port_tile: Vec<u32>,
     s_tile: Vec<u32>,
+    /// Slot tiles that are not reserved output tiles (the only creatable ones).
+    slots: Vec<u32>,
 }
 
 pub struct Env {
@@ -370,6 +372,12 @@ pub struct Env {
     pub(crate) pin_t_port: Option<u32>,
     pub safety_stats: SafetyStats,
     log: Vec<U>,
+    /// Lane tiles known, this step, not to reach any free slot's lane (a
+    /// failed Split or Move search reached them). Valid while `dead[t] ==
+    /// dead_epoch`; the epoch changes at End step and whenever undo gives
+    /// back lanes or slots.
+    dead: Vec<u32>,
+    dead_epoch: u32,
 }
 
 impl Env {
@@ -415,8 +423,13 @@ impl Env {
         for p in &board.outputs {
             is_output_tile[board.idx(*p)] = true;
         }
+        let slots: Vec<u32> = (0..n_tiles)
+            .filter(|&t| board.tiles[t] == Tile::Slot && !is_output_tile[t])
+            .map(|t| t as u32)
+            .collect();
         let geo = Geo {
             w,
+            slots,
             tile: board.tiles.clone(),
             is_output_tile,
             smooth,
@@ -454,6 +467,8 @@ impl Env {
             occ: vec![0; n_tiles],
             lane_used: vec![0; n_tiles],
             slot_freed: vec![0; n_tiles],
+            dead: vec![0; n_tiles],
+            dead_epoch: 1,
             patches: vec![],
             spiders,
             wires: vec![
@@ -633,6 +648,9 @@ impl Env {
             return false;
         }
         while let Some(u) = self.log.pop() {
+            if matches!(u, U::Occ(..) | U::Lane(..) | U::Freed(..) | U::Step(..)) {
+                self.dead_epoch += 1;
+            }
             match u {
                 U::Mark => break,
                 U::Occ(t, v) => self.occ[t as usize] = v,
@@ -742,9 +760,37 @@ impl Env {
 
     /// Slots a patch could be created on this step.
     pub fn free_slots(&self) -> usize {
-        (0..self.geo.tile.len() as u32)
-            .filter(|&t| self.creatable(t))
+        self.geo
+            .slots
+            .iter()
+            .filter(|&&t| self.creatable(t))
             .count()
+    }
+
+    /// Route from free side lanes `side` to any creation lane (Split, Move),
+    /// using and filling the dead-lane cache.
+    fn route_to_new_slot(&mut self, side: Vec<u32>, slot: Option<u32>) -> Result<Route, Refusal> {
+        let ep = self.dead_epoch;
+        if side.iter().all(|&l| self.dead[l as usize] == ep) {
+            return Err(Refusal::Unroutable);
+        }
+        let terms = vec![side, self.creation_lanes(slot)];
+        let r = self.route(&terms);
+        if r.is_err() && slot.is_none() {
+            for &t in &self.router.explored {
+                self.dead[t as usize] = ep;
+            }
+        }
+        r
+    }
+
+    /// Has the patch a free smooth-side lane this step (needed to split from
+    /// it or move it)? A cheap pre-check before routing.
+    pub fn side_free(&self, p: u32) -> bool {
+        let t = self.patches[p as usize].tile;
+        self.geo.smooth[t as usize]
+            .iter()
+            .any(|&l| self.lane_used[l as usize] != self.step)
     }
 
     /// Does an unrealised wire of `s` already have a copy waiting for it?
@@ -756,7 +802,7 @@ impl Env {
     }
 
     fn any_creatable(&self) -> bool {
-        (0..self.geo.tile.len() as u32).any(|t| self.creatable(t))
+        self.geo.slots.iter().any(|&t| self.creatable(t))
     }
 
     fn t_port_ready(&self, i: usize) -> bool {
@@ -1070,7 +1116,7 @@ impl Env {
         let w = self.geo.w as i64;
         let xy = |t: u32| (t as i64 % w, t as i64 / w);
         let mut best: Option<(i64, u32)> = None;
-        for t in 0..self.geo.tile.len() as u32 {
+        for &t in &self.geo.slots {
             if !self.creatable(t) {
                 continue;
             }
@@ -1112,9 +1158,14 @@ impl Env {
             Some(s) => self.contact_lanes(s, Edge::Smooth),
             None => {
                 let mut v = Vec::new();
-                for t in 0..self.geo.tile.len() as u32 {
+                for &t in &self.geo.slots {
                     if self.creatable(t) {
-                        v.extend(self.contact_lanes(t, Edge::Smooth));
+                        v.extend(
+                            self.geo.smooth[t as usize]
+                                .iter()
+                                .copied()
+                                .filter(|&l| self.lane_used[l as usize] != self.step),
+                        );
                     }
                 }
                 v.sort_unstable();
@@ -1177,11 +1228,11 @@ impl Env {
         }
         let h = self.spiders[s as usize].holder;
         let ht = self.patches[h as usize].tile;
-        let terms = vec![
-            self.contact_lanes(ht, Edge::Smooth),
-            self.creation_lanes(slot),
-        ];
-        let route = self.route(&terms)?;
+        let side = self.contact_lanes(ht, Edge::Smooth);
+        if side.is_empty() {
+            return Err(Refusal::Unroutable);
+        }
+        let route = self.route_to_new_slot(side, slot)?;
         let tile = self.slot_for_lane(route.chosen[1], slot);
         let c = self.new_patch(PatchKind::Copy, s, w, NONE, tile);
         self.wire_mut(w).copy = c;
@@ -1232,11 +1283,11 @@ impl Env {
         if let Some(t) = slot {
             self.check_slot(t)?;
         }
-        let terms = vec![
-            self.contact_lanes(pt.tile, Edge::Smooth),
-            self.creation_lanes(slot),
-        ];
-        let route = self.route(&terms)?;
+        let side = self.contact_lanes(pt.tile, Edge::Smooth);
+        if side.is_empty() {
+            return Err(Refusal::Unroutable);
+        }
+        let route = self.route_to_new_slot(side, slot)?;
         let tile = self.slot_for_lane(route.chosen[1], slot);
         let np = self.new_patch(pt.kind, pt.spider, pt.wire, NONE, tile);
         self.touch(p);
@@ -1666,6 +1717,7 @@ impl Env {
         }
         self.push_event(Event::EndStep { step });
         self.log.push(U::Step(step));
+        self.dead_epoch += 1;
         self.step = step + 1;
         // Forced fix merges for last step's T pieces.
         let fixes = std::mem::take(&mut self.t_now);

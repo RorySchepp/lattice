@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # M3 acceptance: viewer pages for many rollouts (random, handed over to the fallback,
-# external fixes, a 60x59 board, a comparison, a tampered schedule) replay
+# external fixes, a 60x59 board, a comparison, M6 heuristic and board search,
+# a tampered schedule) replay
 # in every view without errors, and broken schedules (M5) open at their
 # fault. Needs node with playwright, and the Python package for M5.
 #
@@ -48,6 +49,12 @@ $L rollout "$F/fusion-q4-s0.json" --seed 2 -o "$out/cmp-a.json" >/dev/null 2>&1
 $L rollout "$F/fusion-q4-s0.json" --seed 3 --external-fixes -o "$out/cmp-b.json" >/dev/null 2>&1
 $L viz "$out/cmp-a.json" "$out/cmp-b.json" -o "$out/compare.html" >/dev/null 2>&1
 pages+=("$out/compare.html")
+# M6: board search, the chosen schedule beside the fallback's on its board;
+# and the heuristic on a narrow board.
+$L search "$F/fusion-q5-s2.json" --viz "$out/search.html" >/dev/null 2>&1
+pages+=("$out/search.html")
+$L rollout "$F/bench20-fusion.json" --policy heuristic --viz "$out/heuristic.html" >/dev/null 2>&1
+pages+=("$out/heuristic.html")
 # A tampered schedule: two merges of one step share a lane tile (R2).
 python3 - "$out/cmp-a.json" "$out/tampered.json" <<'PY'
 import json, sys
