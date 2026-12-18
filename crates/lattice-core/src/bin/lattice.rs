@@ -10,6 +10,7 @@
 //! lattice audit SCHEDULE...
 //! lattice stress DIAGRAM... --rollouts 10000
 //! lattice bench DIAGRAM [--board FILE] [--seconds 5]
+//! lattice viz SCHEDULE [SCHEDULE] -o view.html
 //! ```
 
 use std::fs;
@@ -17,7 +18,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
-use lattice_core::audit::{audit, audit_file};
+use lattice_core::audit::{audit, audit_file, Finding};
 use lattice_core::diagram::Diagram;
 use lattice_core::env::{Env, FixHandling, Settings};
 use lattice_core::generate::{self, Factory, FamilySpec, Pattern, Placement};
@@ -46,6 +47,16 @@ enum Cmd {
         /// Write the schedule here.
         #[arg(short, long)]
         output: Option<String>,
+        /// Also write a viewer page for the run here.
+        #[arg(long)]
+        viz: Option<String>,
+    },
+    /// Write a self-contained viewer page (open it in a browser, no server)
+    /// for one schedule, or two side by side, with their audit findings.
+    Viz {
+        files: Vec<String>,
+        #[arg(short, long, default_value = "view.html")]
+        output: String,
     },
     /// Audit schedule files (R1--R11, R13, legs). Exits 1 on any finding.
     Audit { files: Vec<String> },
@@ -110,6 +121,33 @@ impl RunArgs {
     }
 }
 
+const VIZ_TEMPLATE: &str = include_str!("../../viz/viz.html");
+const VIZ_SLOT: &str = r#"<script id="lattice-data" type="application/json">null</script>"#;
+
+/// Fill the viewer page with runs (name, schedule, audit findings).
+fn viz_page(runs: &[(String, Schedule, Vec<Finding>)]) -> Result<String, String> {
+    let runs: Vec<serde_json::Value> = runs
+        .iter()
+        .map(|(name, s, f)| serde_json::json!({ "name": name, "schedule": s, "findings": f }))
+        .collect();
+    let data = serde_json::json!({ "format": "lattice-viz", "version": 1, "runs": runs });
+    // Inside <script>, "<" must not open a tag.
+    let json = serde_json::to_string(&data)
+        .map_err(|e| e.to_string())?
+        .replace('<', "\\u003c");
+    let slot = format!(r#"<script id="lattice-data" type="application/json">{json}</script>"#);
+    if !VIZ_TEMPLATE.contains(VIZ_SLOT) {
+        return Err("viewer template has no data slot".into());
+    }
+    Ok(VIZ_TEMPLATE.replacen(VIZ_SLOT, &slot, 1))
+}
+
+fn write_viz(runs: &[(String, Schedule, Vec<Finding>)], path: &str) -> Result<(), String> {
+    fs::write(path, viz_page(runs)?).map_err(|e| format!("{path}: {e}"))?;
+    eprintln!("viewer written to {path}");
+    Ok(())
+}
+
 fn load_diagram(path: &str) -> Result<(Diagram, String), String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let d = Diagram::from_json(&text).map_err(|e| format!("{path}: {e}"))?;
@@ -123,6 +161,7 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             diagram,
             run,
             output,
+            viz,
         } => {
             let (d, text) = load_diagram(&diagram)?;
             let board = run.board(&d)?;
@@ -153,7 +192,25 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             if let Some(path) = output {
                 fs::write(&path, s.to_json() + "\n").map_err(|e| format!("{path}: {e}"))?;
             }
+            if let Some(path) = viz {
+                write_viz(&[(diagram.clone(), s, findings.clone())], &path)?;
+            }
             Ok(findings.is_empty() && out.illegal.is_empty())
+        }
+        Cmd::Viz { files, output } => {
+            if files.is_empty() || files.len() > 2 {
+                return Err("give one schedule, or two to compare".into());
+            }
+            let mut runs = vec![];
+            for f in &files {
+                let text = fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+                let s = Schedule::from_json(&text).map_err(|e| format!("{f}: {e}"))?;
+                let findings = audit_file(&s).map_err(|e| format!("{f}: {e}"))?;
+                println!("{f}: {} audit findings", findings.len());
+                runs.push((f.clone(), s, findings));
+            }
+            write_viz(&runs, &output)?;
+            Ok(true)
         }
         Cmd::Audit { files } => {
             let mut ok = true;

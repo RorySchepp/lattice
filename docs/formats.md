@@ -131,3 +131,29 @@ and the diagram are embedded, so a schedule file can be checked alone.
   `create`s it. `t_port` and `s_source` index the board's lists. `realises`
   lists the leg items a piece completes: `{"wire": w}`, `{"input": q}` or
   `{"output": q}`.
+
+## Viewer page data (`lattice-viz`, version 1)
+
+`lattice viz` and `lattice rollout --viz` write `viz/viz.html` with this JSON
+in its `<script id="lattice-data">` element (`<` escaped as `\u003c`):
+
+```json
+{
+  "format": "lattice-viz", "version": 1,
+  "runs": [
+    {
+      "name": "schedule.json",
+      "schedule": { "format": "lattice-schedule", ... },
+      "findings": [
+        {"rule": "R2", "message": "merge 1 (step 1, Split of 6): lane tile 75 used twice in the step",
+         "at": {"step": 1, "merge": 1, "spider": 6}}
+      ]
+    }
+  ]
+}
+```
+
+One run, or two shown side by side on one step control. `findings` are the
+audit's; `at` may give any of `step`, `merge` (index into `merges`),
+`patch`, `spider` and `tile` (row-major index). A file of this format can also
+be opened from the page.

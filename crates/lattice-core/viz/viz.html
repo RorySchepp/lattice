@@ -1,0 +1,833 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lattice schedule viewer</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f6f6f4;
+  --surface-1: #ffffff;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --grid: #e4e4e0;
+  --slot: #ecebe6;
+  --lane: #ffffff;
+  --dead: #8f8f8a;
+  --patch: #3d3d3a;
+  --patch-text: #ffffff;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+  --smooth: #008a17;
+  --rough: #dc3c3d;
+  --select: #f47230;
+  --fault: #dc3c3d;
+  --closed: #a7a7a2;
+  --open: #257de0;
+  --border: #d8d8d3;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --patch: #d6d6d2; --patch-text: #191919;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+    --smooth: #0aac23; --rough: #eb6263; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
+    --border: #333331;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-0: #111111; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --patch: #d6d6d2; --patch-text: #191919;
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+  --smooth: #0aac23; --rough: #eb6263; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
+  --border: #333331;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--surface-0); color: var(--text-primary); min-height: 100vh; }
+header { position: sticky; top: 0; z-index: 5; background: var(--surface-1); border-bottom: 1px solid var(--border); padding: 8px 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+header h1 { font-size: 14px; margin: 0 8px 0 0; font-weight: 600; }
+button, input, select { font: inherit; color: inherit; }
+a { color: var(--series-1); }
+button { background: var(--surface-0); border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+button:hover { border-color: var(--text-secondary); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
+#step-slider { width: min(360px, 30vw); }
+#step-num { width: 70px; }
+.muted { color: var(--text-secondary); }
+main { display: grid; gap: 14px; padding: 14px; }
+.run { min-width: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); align-content: start; }
+.wide { grid-column: 1 / -1; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.card h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.card h2 .muted { font-weight: 400; }
+.run-title { font-size: 15px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+canvas { display: block; touch-action: none; }
+.scroll { overflow: auto; max-height: 520px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-secondary); font-size: 12px; margin-top: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 4px; }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.sw.line { height: 3px; border-radius: 2px; width: 14px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--text-secondary); font-weight: 500; }
+td.num { text-align: right; }
+.findings { border-color: var(--fault); }
+.findings li { cursor: pointer; margin: 2px 0; }
+.findings li:hover { text-decoration: underline; }
+.findings li.current { font-weight: 600; }
+.fault-banner { border-left: 4px solid var(--fault); padding: 6px 10px; background: var(--surface-1); border-radius: 6px; }
+.ok-banner { color: var(--text-secondary); }
+#tooltip { position: fixed; pointer-events: none; z-index: 20; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.18); display: none; max-width: 320px; white-space: pre-line; }
+.hist li { cursor: pointer; }
+.hist li:hover { text-decoration: underline; }
+.hist { margin: 4px 0 0; padding-left: 18px; }
+#drop { display: none; position: fixed; inset: 0; background: rgba(37,125,224,.12); border: 3px dashed var(--series-1); z-index: 30; align-items: center; justify-content: center; font-size: 18px; }
+.empty { padding: 40px; text-align: center; color: var(--text-secondary); }
+kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="viz-root" id="root">
+<header>
+  <h1>Lattice schedule viewer</h1>
+  <button id="first" title="First step (Home)">⏮</button>
+  <button id="prev" title="Previous step (←)">◀</button>
+  <button id="play" title="Play / pause (space)">▶</button>
+  <button id="next" title="Next step (→)">▶|</button>
+  <button id="last" title="Last step (End)">⏭</button>
+  <input type="range" id="step-slider" min="1" max="1" value="1" aria-label="Step">
+  <label>Step <input type="number" id="step-num" min="1" value="1"></label>
+  <span id="step-of" class="muted"></span>
+  <span style="flex:1"></span>
+  <span id="sel-info" class="muted"></span>
+  <button id="clear-sel" title="Clear selection (Esc)">Clear selection</button>
+  <label><button id="open-btn">Open schedule…</button><input type="file" id="file" accept=".json,application/json" multiple hidden></label>
+  <button id="theme" title="Switch light / dark">Light / dark</button>
+</header>
+<main id="main"><div class="empty">No schedule loaded. Use <b>Open schedule…</b> or drop schedule files here (two files show side by side).<br><br>
+<span class="muted">Keys: <kbd>←</kbd> <kbd>→</kbd> step, <kbd>Home</kbd> <kbd>End</kbd>, <kbd>space</kbd> play, <kbd>Esc</kbd> clear selection.</span></div></main>
+<div id="tooltip"></div>
+<div id="drop">Drop schedule files to open them</div>
+</div>
+<script id="lattice-data" type="application/json">null</script>
+<script>
+"use strict";
+// ---------------------------------------------------------------- state
+const S = { runs: [], step: 1, maxStep: 1, spider: null, patch: null /* {run, id} */, fault: null /* {run, index} */, playing: null };
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle($("root")).getPropertyValue(name).trim();
+const SERIES = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => "--series-" + i);
+const MERGE_KIND_SLOT = { piece: 1, split: 3, move: 7, fix: 2 };
+
+// ---------------------------------------------------------------- model
+function buildRun(name, sch, findings) {
+  const b = sch.board, d = sch.diagram;
+  const W = b.width, H = b.height, N = sch.steps;
+  const tiles = [];
+  for (const row of b.tiles) for (const ch of row) tiles.push(ch === "S" ? 0 : ch === "." ? 1 : 2);
+  const idx = (p) => p[1] * W + p[0];
+  const outTile = new Set(b.outputs.map(idx));
+  const inTile = new Map(b.inputs.map((p, q) => [idx(p), q]));
+  const tPort = new Map(b.t_ports.map((t, i) => [idx(t.pos), i]));
+  const sSrc = new Map(b.s_sources.map((t, i) => [idx(t.pos), i]));
+  const n = d.spiders.length;
+  const k = d.spiders.map((s) => s.k);
+  const wires = d.wires.map((w) => [w.a, w.b, w.hadamard]);
+  const patches = sch.patches.map((p) => ({ ...p, t: idx(p.tile), events: [] }));
+  const mergesByStep = new Map();
+  const realisedStep = new Array(wires.length).fill(null);
+  const ownerMerges = Array.from({ length: n }, () => []);
+  const tPieces = [], fixes = [];
+  const tUse = b.t_ports.map(() => new Map());
+  sch.merges.forEach((m, i) => {
+    if (!mergesByStep.has(m.step)) mergesByStep.set(m.step, []);
+    const list = mergesByStep.get(m.step);
+    m.index = i;
+    m.slot = list.length % 8;
+    list.push(m);
+    ownerMerges[m.owner].push(i);
+    for (const c of m.contacts) if (patches[c.patch]) patches[c.patch].events.push({ step: m.step, merge: i, effect: c.effect, edge: c.edge });
+    for (const r of m.realises) if ("wire" in r) realisedStep[r.wire] = m.step;
+    if (m.t_port != null) { tPieces.push({ step: m.step, spider: m.owner, port: m.t_port, merge: i }); tUse[m.t_port].set(m.step, (tUse[m.t_port].get(m.step) || 0) + 1); }
+    if (m.kind === "fix") fixes.push({ step: m.step, spider: m.owner, source: m.s_source, merge: i });
+  });
+  const openStep = new Array(n).fill(null), closeStep = new Array(n).fill(null), closePatch = new Array(n).fill(null);
+  for (const o of sch.opens) { openStep[o.spider] = o.step; if (patches[o.patch]) patches[o.patch].events.unshift({ step: o.step, open: true }); }
+  for (const c of sch.closes) { closeStep[c.spider] = c.step; closePatch[c.spider] = c.patch ?? null; if (c.patch != null && patches[c.patch]) patches[c.patch].events.push({ step: c.step, close: true }); }
+  const firstStep = new Array(n).fill(null);
+  for (let v = 0; v < n; v++) {
+    let f = openStep[v];
+    for (const mi of ownerMerges[v]) { const s = sch.merges[mi].step; if (f == null || s < f) f = s; }
+    firstStep[v] = f;
+  }
+  for (let w = 0; w < wires.length; w++) {
+    const s = realisedStep[w];
+    if (s == null) continue;
+    for (const v of wires[w].slice(0, 2)) if (firstStep[v] == null || s < firstStep[v]) firstStep[v] = s;
+  }
+  // Factories: stock and countdown at the start of each step.
+  const factories = b.t_ports.map((tp, i) => {
+    const stock = [], timer = [];
+    let st = tp.initial_stock, tm = tp.rate;
+    for (let s = 1; s <= Math.max(N, 1); s++) {
+      stock[s] = st; timer[s] = tm;
+      st = Math.max(0, st - (tUse[i].get(s) || 0));
+      tm = Math.max(0, tm - 1);
+      if (tm === 0) { st = Math.min(st + 1, tp.storage); tm = tp.rate; }
+    }
+    return { stock, timer, rate: tp.rate, storage: tp.storage };
+  });
+  // Slots in use per step.
+  const slotsUsed = new Array(Math.max(N, 1) + 1).fill(0);
+  for (const p of patches) {
+    const a = Math.max(1, p.created), z = p.removed ?? Math.max(N, 1);
+    for (let s = a; s <= z && s <= N; s++) slotsUsed[s]++;
+  }
+  // Measures.
+  const nT = k.filter((x) => x % 2 === 1).length;
+  let tFloor = 0;
+  if (nT > 0 && b.t_ports.length > 0) {
+    const st = b.t_ports.map((t) => t.initial_stock), tm = b.t_ports.map((t) => t.rate);
+    let got = 0;
+    while (got < nT && tFloor < 1e7) {
+      tFloor++;
+      for (let i = 0; i < st.length; i++) {
+        if (st[i] > 0 && got < nT) { st[i]--; got++; }
+        tm[i] = Math.max(0, tm[i] - 1);
+        if (tm[i] === 0) { st[i] = Math.min(st[i] + 1, b.t_ports[i].storage); tm[i] = b.t_ports[i].rate; }
+      }
+    }
+  }
+  const kinds = { piece: 0, split: 0, move: 0, fix: 0 };
+  for (const m of sch.merges) kinds[m.kind]++;
+  const freeMagic = b.t_ports.every((t) => t.rate === 1 && t.storage === 1 && t.initial_stock === 1);
+  // Spacetime rows: slots that ever hold a patch, in row-major order.
+  const usedTiles = new Set(patches.map((p) => p.t));
+  const slotTiles = [];
+  let nSlots = 0;
+  tiles.forEach((t, i) => { if (t === 0) { nSlots++; if (usedTiles.has(i)) slotTiles.push(i); } });
+  const slotRow = new Map(slotTiles.map((t, r) => [t, r]));
+  const run = {
+    name, sch, findings: findings || null, W, H, N, tiles, outTile, inTile, tPort, sSrc, n, k, wires, patches, mergesByStep,
+    realisedStep, ownerMerges, tPieces, fixes, openStep, closeStep, closePatch, firstStep, factories, slotsUsed, slotTiles, slotRow,
+    measures: {
+      V: sch.volume, W, H, N, merges: sch.merges.length, ...kinds, peak: Math.max(0, ...slotsUsed.slice(1)), slots: nSlots, slotsEverUsed: slotTiles.length,
+      rho: b.t_ports.length && N ? b.t_ports.length / (2 * (W + H) * N) : 0, nT, tPorts: b.t_ports.length, sSources: b.s_sources.length,
+      tFloor, ratio: tFloor ? N / tFloor : null, freeMagic, fixes: sch.fixes, complete: sch.complete,
+    },
+  };
+  run.layout = layoutDiagram(run, d);
+  return run;
+}
+
+function spiderStatus(r, v, step) {
+  const c = r.closeStep[v];
+  if (c != null && c < step) return "closed";
+  if (c != null && c === step) return "closing";
+  if (r.firstStep[v] != null && r.firstStep[v] <= step) return "open";
+  return "new";
+}
+
+// Layered layout: columns by graph distance from the inputs, order by barycentre sweeps.
+function layoutDiagram(r, d) {
+  const n = r.n, adj = Array.from({ length: n }, () => []);
+  for (const [a, b] of r.wires) { adj[a].push(b); adj[b].push(a); }
+  const col = new Array(n).fill(-1);
+  let queue = [...new Set(d.inputs.map((x) => x.spider))];
+  for (const v of queue) col[v] = 0;
+  const bfs = (q) => { for (let i = 0; i < q.length; i++) for (const w of adj[q[i]]) if (col[w] < 0) { col[w] = col[q[i]] + 1; q.push(w); } };
+  bfs(queue);
+  for (let v = 0; v < n; v++) if (col[v] < 0) { col[v] = 0; bfs([v]); }
+  let maxCol = Math.max(0, ...col);
+  const outs = new Set(d.outputs.map((x) => x.spider));
+  if (outs.size) { maxCol += 1; for (const v of outs) col[v] = maxCol; }
+  const cols = Array.from({ length: maxCol + 1 }, () => []);
+  for (let v = 0; v < n; v++) cols[col[v]].push(v);
+  const qIn = new Map(d.inputs.map((x) => [x.spider, x.qubit])), qOut = new Map(d.outputs.map((x) => [x.spider, x.qubit]));
+  const y = new Float64Array(n);
+  for (const c of cols) {
+    c.sort((a, b) => (qIn.get(a) ?? qOut.get(a) ?? a) - (qIn.get(b) ?? qOut.get(b) ?? b) || a - b);
+    c.forEach((v, i) => (y[v] = (i + 0.5) / c.length));
+  }
+  for (let it = 0; it < 8; it++) {
+    const order = it % 2 ? [...cols].reverse() : cols;
+    for (const c of order) {
+      if (c.length < 2) continue;
+      const key = new Map(c.map((v) => [v, adj[v].length ? adj[v].reduce((s, w) => s + y[w], 0) / adj[v].length : y[v]]));
+      if (c.every((v) => qIn.has(v) || qOut.has(v))) continue; // keep qubit order at the boundaries
+      c.sort((a, b) => key.get(a) - key.get(b));
+      c.forEach((v, i) => (y[v] = (i + 0.5) / c.length));
+    }
+  }
+  const x = col.map((c) => (maxCol ? c / maxCol : 0.5));
+  return { x, y: Array.from(y), maxColSize: Math.max(1, ...cols.map((c) => c.length)), cols: maxCol + 1 };
+}
+
+// ---------------------------------------------------------------- canvas helpers
+function setupCanvas(cv, w, h) {
+  const dpr = window.devicePixelRatio || 1;
+  w = Math.max(1, Math.floor(w)); h = Math.max(1, Math.floor(h));
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    cv.style.width = w + "px"; cv.style.height = h + "px";
+  }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  return g;
+}
+function roundRect(g, x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
+const tip = $("tooltip");
+function showTip(e, text) { if (!text) return hideTip(); tip.textContent = text; tip.style.display = "block"; const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8); tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px"; }
+function hideTip() { tip.style.display = "none"; }
+function mergeLabel(r, m) {
+  const parts = [`merge ${m.index}: ${m.kind} of spider ${m.owner}`, `region ${m.region.length} lane tile${m.region.length === 1 ? "" : "s"}`];
+  if (m.t_port != null) parts.push(`T state from port ${m.t_port}`);
+  if (m.s_source != null) parts.push(`S state from source ${m.s_source}`);
+  if (m.realises.length) parts.push("realises " + m.realises.map((x) => Object.entries(x).map(([a, b]) => a + " " + b)[0]).join(", "));
+  for (const c of m.contacts) { const p = r.patches[c.patch]; parts.push(`  ${c.effect} ${p ? p.kind : "?"} ${c.patch} (${c.edge})`); }
+  return parts.join("\n");
+}
+function patchLabel(r, p) {
+  let s = `patch ${p.id}: ${p.kind} of spider ${p.spider}`;
+  if (p.wire != null) s += `, wire ${p.wire}`;
+  if (p.qubit != null) s += `, qubit ${p.qubit}`;
+  s += `\ntile (${p.tile[0]}, ${p.tile[1]}); steps ${Math.max(1, p.created)}–${p.removed ?? "end"}`;
+  return s;
+}
+function faultLoc() { if (!S.fault) return null; const r = S.runs[S.fault.run]; return { r, f: r.findings[S.fault.index] }; }
+
+// ---------------------------------------------------------------- views
+function aliveAt(p, step) { return p.created <= step && (p.removed == null || p.removed >= step); }
+
+function drawBoard(r, view) {
+  const cv = view.board, wrap = cv.parentElement;
+  const avail = wrap.clientWidth;
+  const ts = Math.max(5, Math.min(34, Math.floor(avail / r.W)));
+  const w = ts * r.W, h = ts * r.H;
+  const g = setupCanvas(cv, w, h);
+  view.ts = ts;
+  const step = S.step, W = r.W;
+  const col = { slot: css("--slot"), lane: css("--lane"), dead: css("--dead"), grid: css("--grid"), patch: css("--patch"), ptext: css("--patch-text"), sel: css("--select"), fault: css("--fault"), smooth: css("--smooth"), rough: css("--rough"), text: css("--text-secondary") };
+  const series = SERIES.map(css);
+  // Tiles.
+  for (let i = 0; i < r.tiles.length; i++) {
+    const x = (i % W) * ts, y = Math.floor(i / W) * ts, t = r.tiles[i];
+    g.fillStyle = t === 0 ? col.slot : t === 1 ? col.lane : col.dead;
+    g.fillRect(x, y, ts, ts);
+  }
+  g.strokeStyle = col.grid; g.lineWidth = 1;
+  g.beginPath();
+  for (let x = 0; x <= r.W; x++) { g.moveTo(x * ts + 0.5, 0); g.lineTo(x * ts + 0.5, h); }
+  for (let y = 0; y <= r.H; y++) { g.moveTo(0, y * ts + 0.5); g.lineTo(w, y * ts + 0.5); }
+  g.stroke();
+  // Reserved output tiles.
+  g.setLineDash([3, 2]); g.strokeStyle = col.text; g.lineWidth = 1;
+  for (const t of r.outTile) g.strokeRect((t % W) * ts + 1.5, Math.floor(t / W) * ts + 1.5, ts - 3, ts - 3);
+  g.setLineDash([]);
+  // Merge regions.
+  const merges = r.mergesByStep.get(step) || [];
+  for (const m of merges) {
+    const c = series[m.slot];
+    g.globalAlpha = m.kind === "fix" ? 0.28 : 0.55;
+    g.fillStyle = c;
+    for (const t of m.region) g.fillRect((t % W) * ts + 1, Math.floor(t / W) * ts + 1, ts - 1, ts - 1);
+    g.globalAlpha = 1;
+    if (m.kind === "fix") {
+      g.setLineDash([4, 3]); g.strokeStyle = c; g.lineWidth = 2;
+      for (const t of m.region) g.strokeRect((t % W) * ts + 2, Math.floor(t / W) * ts + 2, ts - 4, ts - 4);
+      g.setLineDash([]);
+    }
+    if (S.spider === m.owner) {
+      g.strokeStyle = col.sel; g.lineWidth = 2;
+      for (const t of m.region) g.strokeRect((t % W) * ts + 1, Math.floor(t / W) * ts + 1, ts - 2, ts - 2);
+    }
+  }
+  // Ports.
+  g.textAlign = "center"; g.textBaseline = "middle";
+  const fs = Math.max(7, Math.floor(ts * 0.42));
+  for (const [t, i] of r.tPort) {
+    const x = (t % W) * ts, y = Math.floor(t / W) * ts, f = r.factories[i];
+    g.fillStyle = css("--text-primary"); g.font = `600 ${fs}px system-ui`;
+    g.fillText("T", x + ts / 2, y + ts * (ts >= 18 ? 0.35 : 0.5));
+    if (ts >= 18) { g.font = `${Math.max(7, fs - 3)}px system-ui`; g.fillStyle = col.text; g.fillText(`${f.stock[step] ?? 0}·${f.timer[step] ?? 0}`, x + ts / 2, y + ts * 0.75); }
+  }
+  for (const [t] of r.sSrc) { const x = (t % W) * ts, y = Math.floor(t / W) * ts; g.fillStyle = css("--text-primary"); g.font = `600 ${fs}px system-ui`; g.fillText("S", x + ts / 2, y + ts / 2); }
+  // Patches.
+  const pad = Math.max(1, Math.round(ts * 0.12));
+  const createdNow = new Set(), usedNow = new Set();
+  for (const m of merges) for (const c of m.contacts) (c.effect === "create" ? createdNow : c.effect === "consume" ? usedNow : new Set()).add(c.patch);
+  for (const p of r.patches) {
+    if (!aliveAt(p, step)) continue;
+    const x = p.tile[0] * ts + pad, y = p.tile[1] * ts + pad, s = ts - 2 * pad;
+    const gone = p.removed === step;
+    g.globalAlpha = gone ? 0.45 : 1;
+    g.lineWidth = Math.max(1.5, ts * 0.08);
+    if (p.kind === "holder" || p.kind === "input") { g.fillStyle = col.patch; roundRect(g, x, y, s, s, Math.max(2, s * 0.18)); g.fill(); }
+    else { g.fillStyle = css("--surface-1"); roundRect(g, x, y, s, s, Math.max(2, s * 0.18)); g.fill(); g.strokeStyle = col.patch; g.stroke(); }
+    if (p.kind === "output") { g.strokeStyle = col.patch; g.lineWidth = 1; roundRect(g, x + 3, y + 3, s - 6, s - 6, 2); g.stroke(); }
+    if (p.kind === "input") { g.fillStyle = col.ptext; g.beginPath(); g.moveTo(x + s * 0.3, y + s * 0.2); g.lineTo(x + s * 0.3, y + s * 0.8); g.lineTo(x + s * 0.55, y + s * 0.5); g.fill(); }
+    if (ts >= 16) {
+      g.font = `600 ${Math.max(7, Math.floor(s * 0.42))}px system-ui`;
+      g.fillStyle = p.kind === "holder" ? col.ptext : css("--text-primary");
+      const label = p.kind === "input" ? "" : p.kind === "output" ? "o" + p.qubit : String(p.spider);
+      if (label) g.fillText(label, x + s / 2 + (p.kind === "input" ? s * 0.15 : 0), y + s / 2);
+    }
+    g.globalAlpha = 1;
+    if (S.spider === p.spider || (S.patch && S.patch.run === view.ri && S.patch.id === p.id)) {
+      g.strokeStyle = col.sel; g.lineWidth = S.patch && S.patch.id === p.id && S.patch.run === view.ri ? 3 : 2;
+      roundRect(g, x - pad + 1, y - pad + 1, ts - 2, ts - 2, 3); g.stroke();
+    }
+    if (createdNow.has(p.id) && ts >= 12) { g.fillStyle = col.sel; g.font = `700 ${Math.max(8, ts * 0.38)}px system-ui`; g.fillText("+", x + s - 1, y + 3); }
+    if (gone && ts >= 10) { g.strokeStyle = css("--text-primary"); g.lineWidth = 1.5; g.beginPath(); g.moveTo(x + 2, y + 2); g.lineTo(x + s - 2, y + s - 2); g.moveTo(x + s - 2, y + 2); g.lineTo(x + 2, y + s - 2); g.stroke(); }
+  }
+  // Contacts: a mark on the patch edge the region touches.
+  g.lineCap = "round";
+  for (const m of merges) {
+    const reg = new Set(m.region);
+    for (const c of m.contacts) {
+      const p = r.patches[c.patch]; if (!p) continue;
+      const [px, py] = p.tile;
+      const dirs = c.edge === "smooth" ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]];
+      g.strokeStyle = c.edge === "smooth" ? col.smooth : col.rough; g.lineWidth = Math.max(2, ts * 0.12);
+      for (const [dx, dy] of dirs) {
+        const nx = px + dx, ny = py + dy;
+        if (nx < 0 || ny < 0 || nx >= r.W || ny >= r.H || !reg.has(ny * W + nx)) continue;
+        const cx = px * ts + ts / 2, cy = py * ts + ts / 2, hh = ts / 2 - pad / 2, len = ts * 0.32;
+        g.beginPath();
+        if (dy) { g.moveTo(cx - len, cy + dy * hh); g.lineTo(cx + len, cy + dy * hh); } else { g.moveTo(cx + dx * hh, cy - len); g.lineTo(cx + dx * hh, cy + len); }
+        g.stroke();
+      }
+    }
+  }
+  g.lineCap = "butt";
+  // Fault highlight.
+  const fl = faultLoc();
+  if (fl && fl.r === r && fl.f.at.step === step) {
+    g.strokeStyle = col.fault; g.lineWidth = 3;
+    const mark = (t) => g.strokeRect((t % W) * ts + 1.5, Math.floor(t / W) * ts + 1.5, ts - 3, ts - 3);
+    const at = fl.f.at;
+    if (at.merge != null && r.sch.merges[at.merge]) for (const t of r.sch.merges[at.merge].region) mark(t);
+    if (at.patch != null && r.patches[at.patch]) mark(r.patches[at.patch].t);
+    if (at.tile != null) mark(at.tile);
+  }
+}
+
+function boardHit(r, view, e) {
+  const rect = view.board.getBoundingClientRect(), ts = view.ts;
+  const x = Math.floor((e.clientX - rect.left) / ts), y = Math.floor((e.clientY - rect.top) / ts);
+  if (x < 0 || y < 0 || x >= r.W || y >= r.H) return null;
+  const t = y * r.W + x;
+  const patch = r.patches.find((p) => p.t === t && aliveAt(p, S.step));
+  const merge = (r.mergesByStep.get(S.step) || []).find((m) => m.region.includes(t));
+  return { x, y, t, patch, merge };
+}
+function boardTip(r, h) {
+  const kind = ["slot", "lane", "dead"][r.tiles[h.t]];
+  const lines = [`tile (${h.x}, ${h.y}) ${kind}${r.outTile.has(h.t) ? ", reserved output" : ""}`];
+  if (r.tPort.has(h.t)) { const i = r.tPort.get(h.t), f = r.factories[i]; lines.push(`T port ${i}: stock ${f.stock[S.step] ?? 0} of ${f.storage}, next in ${f.timer[S.step] ?? 0} (rate ${f.rate})`); }
+  if (r.sSrc.has(h.t)) lines.push(`S source ${r.sSrc.get(h.t)}`);
+  if (h.patch) lines.push(patchLabel(r, h.patch));
+  if (h.merge) lines.push(mergeLabel(r, h.merge));
+  return lines.join("\n");
+}
+
+function drawDiagram(r, view) {
+  const cv = view.diagram, w = cv.parentElement.clientWidth;
+  const h = Math.max(220, Math.min(620, r.layout.maxColSize * 16 + 40));
+  const g = setupCanvas(cv, w, h);
+  const m = 28, L = r.layout;
+  const X = (v) => m + L.x[v] * (w - 2 * m), Y = (v) => m + L.y[v] * (h - 2 * m);
+  view.diagPos = { X, Y };
+  const step = S.step;
+  const active = new Map();
+  for (const mg of r.mergesByStep.get(step) || []) active.set(mg.owner, mg.slot);
+  const series = SERIES.map(css);
+  const rad = Math.max(3, Math.min(8, (h - 2 * m) / L.maxColSize / 2.6));
+  view.diagRad = rad;
+  // Wires.
+  for (let i = 0; i < r.wires.length; i++) {
+    const [a, b, had] = r.wires[i];
+    const rs = r.realisedStep[i];
+    const done = rs != null && rs <= step, now = rs === step;
+    const sel = S.spider === a || S.spider === b;
+    g.strokeStyle = sel ? css("--select") : done ? css("--text-primary") : css("--closed");
+    g.globalAlpha = done || sel ? 0.85 : 0.5;
+    g.lineWidth = now ? 3 : sel ? 2 : 1;
+    g.setLineDash(done ? [] : [3, 3]);
+    g.beginPath(); g.moveTo(X(a), Y(a)); g.lineTo(X(b), Y(b)); g.stroke();
+    if (had && rad >= 4) { const mx = (X(a) + X(b)) / 2, my = (Y(a) + Y(b)) / 2; g.setLineDash([]); g.globalAlpha = 1; g.fillStyle = css("--series-1"); g.fillRect(mx - 2.5, my - 2.5, 5, 5); }
+  }
+  g.setLineDash([]); g.globalAlpha = 1;
+  // Boundaries.
+  g.fillStyle = css("--text-secondary"); g.font = "10px system-ui"; g.textBaseline = "middle";
+  for (const x of r.sch.diagram.inputs) { g.textAlign = "right"; g.fillText("q" + x.qubit, X(x.spider) - rad - 3, Y(x.spider)); }
+  for (const x of r.sch.diagram.outputs) { g.textAlign = "left"; g.fillText("q" + x.qubit, X(x.spider) + rad + 3, Y(x.spider)); }
+  // Spiders.
+  g.textAlign = "center";
+  for (let v = 0; v < r.n; v++) {
+    const st = spiderStatus(r, v, step);
+    g.beginPath(); g.arc(X(v), Y(v), rad, 0, 2 * Math.PI);
+    g.fillStyle = st === "closed" ? css("--closed") : st === "new" ? css("--surface-1") : css("--open");
+    g.fill();
+    g.lineWidth = 1.2; g.strokeStyle = st === "new" ? css("--text-secondary") : st === "closing" ? css("--text-primary") : g.fillStyle; g.stroke();
+    if (r.k[v] % 2 === 1 && rad >= 4) { g.fillStyle = st === "new" ? css("--text-primary") : css("--surface-1"); g.font = `700 ${Math.round(rad * 1.2)}px system-ui`; g.fillText("T", X(v), Y(v) + 0.5); }
+    else if ((r.k[v] === 2 || r.k[v] === 6) && rad >= 4) { g.fillStyle = st === "new" ? css("--text-primary") : css("--surface-1"); g.font = `700 ${Math.round(rad * 1.2)}px system-ui`; g.fillText("S", X(v), Y(v) + 0.5); }
+    if (active.has(v)) { g.strokeStyle = series[active.get(v)]; g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 3, 0, 2 * Math.PI); g.stroke(); }
+    if (S.spider === v) { g.strokeStyle = css("--select"); g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 6, 0, 2 * Math.PI); g.stroke(); }
+  }
+}
+function diagramHit(r, view, e) {
+  const rect = view.diagram.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  let best = null, bd = Infinity;
+  for (let v = 0; v < r.n; v++) { const d = (view.diagPos.X(v) - x) ** 2 + (view.diagPos.Y(v) - y) ** 2; if (d < bd) { bd = d; best = v; } }
+  return bd <= (view.diagRad + 6) ** 2 ? best : null;
+}
+function spiderTip(r, v) {
+  const lines = [`spider ${v}: phase ${r.k[v]}π/4 (${spiderStatus(r, v, S.step)})`];
+  if (r.openStep[v] != null) lines.push(`opened in step ${r.openStep[v]}`);
+  if (r.closeStep[v] != null) lines.push(`closed in step ${r.closeStep[v]}`);
+  lines.push(`${r.ownerMerges[v].length} merges as owner`);
+  return lines.join("\n");
+}
+
+function drawSpacetime(r, view) {
+  const cv = view.st, w = cv.parentElement.clientWidth - 2;
+  const rows = r.slotTiles.length, N = Math.max(r.N, 1);
+  const rowH = Math.max(3, Math.min(10, Math.floor(420 / Math.max(rows, 1))));
+  const left = 34, top = 6, bottom = 20;
+  const h = top + rows * rowH + bottom;
+  const g = setupCanvas(cv, w, h);
+  const sx = (w - left - 6) / N;
+  const X = (s) => left + (s - 1) * sx, Y = (row) => top + row * rowH;
+  view.stGeo = { left, top, rowH, sx, rows, N };
+  view.sthead.textContent = `${rows} slots ever used (of ${r.measures.slots}) × ${r.N} steps`;
+  const kindCol = { input: css("--series-1"), holder: css("--patch"), copy: css("--series-3"), output: css("--series-7") };
+  g.fillStyle = css("--grid");
+  for (let i = 0; i < rows; i += 2) g.fillRect(left, Y(i), w - left - 6, rowH);
+  for (const p of r.patches) {
+    const row = r.slotRow.get(p.t); if (row == null) continue;
+    const a = Math.max(1, p.created), z = Math.min(p.removed ?? N, N);
+    const sel = S.spider === p.spider || (S.patch && S.patch.run === view.ri && S.patch.id === p.id);
+    g.globalAlpha = S.spider != null && !sel ? 0.35 : 1;
+    g.fillStyle = sel ? css("--select") : kindCol[p.kind];
+    g.fillRect(X(a), Y(row) + 0.5, Math.max(1, (z - a + 1) * sx - 0.5), Math.max(1, rowH - 1));
+  }
+  g.globalAlpha = 1;
+  // Pieces: a tick on every patch a merge touches.
+  g.fillStyle = css("--text-primary");
+  if (sx >= 1.5) for (const m of r.sch.merges) {
+    if (S.spider != null && m.owner !== S.spider) continue;
+    for (const c of m.contacts) { const p = r.patches[c.patch]; const row = p && r.slotRow.get(p.t); if (row == null) continue; g.fillRect(X(m.step) + sx / 2 - 1, Y(row), 2, rowH); }
+  }
+  // Axis.
+  g.fillStyle = css("--text-secondary"); g.font = "10px system-ui"; g.textAlign = "center"; g.textBaseline = "top";
+  const tickEvery = niceStep(N / Math.max(2, Math.floor((w - left) / 70)));
+  for (let s = tickEvery; s <= N; s += tickEvery) g.fillText(s, X(s) + sx / 2, top + rows * rowH + 4);
+  g.save(); g.translate(10, top + rows * rowH / 2); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.fillText("slots", 0, 0); g.restore();
+  // Current step.
+  g.strokeStyle = css("--select"); g.lineWidth = 2;
+  g.strokeRect(X(S.step) + 0.5, top - 3, Math.max(2, sx - 1), rows * rowH + 6);
+  const fl = faultLoc();
+  if (fl && fl.r === r && fl.f.at.step) { g.strokeStyle = css("--fault"); g.setLineDash([3, 2]); g.beginPath(); g.moveTo(X(fl.f.at.step) + sx / 2, top); g.lineTo(X(fl.f.at.step) + sx / 2, top + rows * rowH); g.stroke(); g.setLineDash([]); }
+}
+function niceStep(x) { const p = 10 ** Math.floor(Math.log10(Math.max(x, 1))); for (const m of [1, 2, 5, 10]) if (m * p >= x) return m * p; return 10 * p; }
+function spacetimeHit(r, view, e) {
+  const G = view.stGeo; if (!G) return null;
+  const rect = view.st.getBoundingClientRect();
+  const s = Math.floor((e.clientX - rect.left - G.left) / G.sx) + 1, row = Math.floor((e.clientY - rect.top - G.top) / G.rowH);
+  if (s < 1 || s > G.N || row < 0 || row >= G.rows) return { step: Math.max(1, Math.min(G.N, s)) };
+  const t = r.slotTiles[row];
+  const patch = r.patches.find((p) => p.t === t && Math.max(1, p.created) <= s && (p.removed ?? G.N) >= s);
+  return { step: s, patch, t };
+}
+
+function drawTimeline(r, view) {
+  const cv = view.tl, w = cv.parentElement.clientWidth - 2;
+  const ports = r.factories.length, N = Math.max(r.N, 1);
+  const bandH = 46, left = 34, top = 8;
+  const h = top + Math.max(1, ports) * (bandH + 10) + 26 + 20;
+  const g = setupCanvas(cv, w, h);
+  const sx = (w - left - 6) / N, X = (s) => left + (s - 1) * sx;
+  view.tlGeo = { left, top, bandH, sx, N, ports };
+  g.font = "10px system-ui"; g.textBaseline = "middle";
+  for (let i = 0; i < ports; i++) {
+    const f = r.factories[i], y0 = top + i * (bandH + 10), maxS = Math.max(1, f.storage);
+    const Y = (v) => y0 + bandH - (v / maxS) * (bandH - 12);
+    g.strokeStyle = css("--grid"); g.lineWidth = 1; g.beginPath(); g.moveTo(left, Y(0) + 0.5); g.lineTo(w - 6, Y(0) + 0.5); g.stroke();
+    g.fillStyle = css("--series-1"); g.globalAlpha = 0.25;
+    for (let s = 1; s <= N; s++) { const v = f.stock[s] ?? 0; g.fillRect(X(s), Y(v), sx, Y(0) - Y(v)); }
+    g.globalAlpha = 1; g.strokeStyle = css("--series-1"); g.lineWidth = 2; g.beginPath();
+    for (let s = 1; s <= N; s++) { const v = f.stock[s] ?? 0; if (s === 1) g.moveTo(X(s), Y(v)); else g.lineTo(X(s), Y(v)); g.lineTo(X(s) + sx, Y(v)); }
+    g.stroke();
+    g.fillStyle = css("--text-secondary"); g.textAlign = "right"; g.fillText("T" + i, left - 6, y0 + bandH / 2);
+    for (const tp of r.tPieces) {
+      if (tp.port !== i) continue;
+      const sel = S.spider === tp.spider;
+      g.fillStyle = sel ? css("--select") : css("--text-primary");
+      g.beginPath(); g.arc(X(tp.step) + sx / 2, y0 + 5, sel ? 5 : 4, 0, 2 * Math.PI); g.fill();
+    }
+  }
+  // Fix steps row.
+  const fy = top + Math.max(1, ports) * (bandH + 10) + 6;
+  g.fillStyle = css("--text-secondary"); g.textAlign = "right"; g.fillText("fix", left - 6, fy + 6);
+  for (const fx of r.fixes) { g.fillStyle = S.spider === fx.spider ? css("--select") : css("--series-2"); g.fillRect(X(fx.step) + Math.max(0, sx / 2 - 1.5), fy, 3, 12); }
+  view.tlGeo.fy = fy;
+  g.textAlign = "center"; g.fillStyle = css("--text-secondary"); g.textBaseline = "top";
+  const tickEvery = niceStep(N / Math.max(2, Math.floor((w - left) / 70)));
+  for (let s = tickEvery; s <= N; s += tickEvery) g.fillText(s, X(s) + sx / 2, fy + 18);
+  g.strokeStyle = css("--select"); g.lineWidth = 2; g.beginPath(); g.moveTo(X(S.step) + sx / 2, top - 4); g.lineTo(X(S.step) + sx / 2, fy + 14); g.stroke();
+}
+function timelineHit(r, view, e) {
+  const G = view.tlGeo, rect = view.tl.getBoundingClientRect();
+  const x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const s = Math.max(1, Math.min(G.N, Math.floor((x - G.left) / G.sx) + 1));
+  const near = (st) => Math.abs((G.left + (st - 0.5) * G.sx) - x) <= Math.max(5, G.sx / 2);
+  for (const tp of r.tPieces) { const y0 = G.top + tp.port * (G.bandH + 10) + 5; if (near(tp.step) && Math.abs(y - y0) <= 7) return { step: s, t: tp }; }
+  for (const fx of r.fixes) if (near(fx.step) && y >= G.fy - 3 && y <= G.fy + 15) return { step: s, fix: fx };
+  return { step: s };
+}
+
+function drawMeasures(r, view) {
+  const M = r.measures, f = (x, d = 0) => (x == null ? "–" : Number(x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d }));
+  const rows = [
+    ["Volume V = W·H·N", f(M.V)], ["Board W × H", `${M.W} × ${M.H}`], ["Time steps N", f(M.N) + (M.complete ? "" : " (partial run)")],
+    ["Merges (pieces · splits · moves · fixes)", `${f(M.merges)} (${M.piece} · ${M.split} · ${M.move} · ${M.fix})`],
+    ["Slots in use: peak / ever used / total", `${M.peak} / ${M.slotsEverUsed} / ${M.slots}`], ["Slots in use at this step", f(r.slotsUsed[S.step] ?? 0)],
+    ["T states · T ports · S sources", `${M.nT} · ${M.tPorts} · ${M.sSources}`], ["T-port density ρT = NT / (2(W+H)N)", M.rho ? M.rho.toExponential(3) : "–"],
+    ["T floor · N / T floor", `${f(M.tFloor)} · ${M.ratio == null ? "–" : f(M.ratio, 2)}`],
+    ["Settings", `${M.freeMagic ? "free magic" : "factory rates"}, ${M.fixes} fixes`],
+  ];
+  view.measures.innerHTML = "<table><tbody>" + rows.map(([a, b]) => `<tr><th scope="row">${a}</th><td class="num">${b}</td></tr>`).join("") + "</tbody></table>";
+  // Slots in use over time.
+  const cv = view.slots, w = cv.parentElement.clientWidth - 2, h = 90, N = Math.max(r.N, 1), left = 34, top = 6, bottom = 18;
+  const g = setupCanvas(cv, w, h), maxV = Math.max(1, M.slots);
+  const X = (s) => left + ((s - 1) / Math.max(1, N - 1)) * (w - left - 8), Y = (v) => top + (1 - v / maxV) * (h - top - bottom);
+  view.slotsGeo = { left, w, N, X, Y };
+  g.strokeStyle = css("--grid"); g.lineWidth = 1;
+  for (const v of [0, maxV]) { g.beginPath(); g.moveTo(left, Y(v) + 0.5); g.lineTo(w - 8, Y(v) + 0.5); g.stroke(); }
+  g.fillStyle = css("--text-secondary"); g.font = "10px system-ui"; g.textAlign = "right"; g.textBaseline = "middle";
+  g.fillText(maxV, left - 5, Y(maxV)); g.fillText(0, left - 5, Y(0));
+  g.strokeStyle = css("--series-1"); g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+  for (let s = 1; s <= N; s++) { const v = r.slotsUsed[s] ?? 0; s === 1 ? g.moveTo(X(s), Y(v)) : g.lineTo(X(s), Y(v)); }
+  g.stroke();
+  g.strokeStyle = css("--select"); g.lineWidth = 1.5; g.beginPath(); g.moveTo(X(S.step), top); g.lineTo(X(S.step), h - bottom); g.stroke();
+  g.fillStyle = css("--select"); g.beginPath(); g.arc(X(S.step), Y(r.slotsUsed[S.step] ?? 0), 4, 0, 2 * Math.PI); g.fill();
+}
+
+function drawStepTable(r, view) {
+  const ms = r.mergesByStep.get(S.step) || [];
+  const series = SERIES.map(css);
+  if (!ms.length) { view.stepTable.innerHTML = `<p class="muted">No merges in step ${S.step}.</p>`; return; }
+  view.stepTable.innerHTML = `<table><thead><tr><th></th><th>#</th><th>kind</th><th>owner</th><th>tiles</th><th>contacts</th><th>magic</th><th>realises</th></tr></thead><tbody>` +
+    ms.map((m) => `<tr data-spider="${m.owner}"><td><span class="sw" style="background:${series[m.slot]}"></span></td><td>${m.index}</td><td>${m.kind}</td><td><a href="#" data-spider="${m.owner}">${m.owner}</a></td><td class="num">${m.region.length}</td><td>${m.contacts.map((c) => `<a href="#" data-patch="${c.patch}">${c.effect} ${c.patch}</a> <span style="color:${c.edge === "smooth" ? "var(--smooth)" : "var(--rough)"}">${c.edge === "smooth" ? "Z" : "X"}</span>`).join(", ")}</td><td>${[m.t_port != null ? "T" + m.t_port : "", m.s_source != null ? "S" + m.s_source : ""].filter(Boolean).join(" ")}</td><td>${m.realises.map((x) => Object.entries(x).map(([a, b]) => a + " " + b)[0]).join(", ")}</td></tr>`).join("") + "</tbody></table>";
+}
+
+function drawSelection(r, view) {
+  const el = view.selection;
+  const lines = [];
+  if (S.patch && S.patch.run === view.ri) {
+    const p = r.patches[S.patch.id];
+    if (p) {
+      lines.push(`<b>Patch ${p.id}</b>: ${p.kind} of spider <a href="#" data-spider="${p.spider}">${p.spider}</a>${p.wire != null ? `, tagged wire ${p.wire}` : ""}${p.qubit != null ? `, qubit ${p.qubit}` : ""} at (${p.tile[0]}, ${p.tile[1]})`);
+      const hist = [];
+      hist.push({ step: Math.max(1, p.created), text: p.kind === "input" ? "on the board from the start" : "" });
+      for (const ev of p.events) {
+        if (ev.open) { hist[0].text = "opened in |+⟩ (Open)"; continue; }
+        if (ev.close) { hist.push({ step: ev.step, text: "measured out at the end of the step (Close)" }); continue; }
+        const m = r.sch.merges[ev.merge];
+        if (ev.effect === "create" && !hist[0].text) hist[0].text = `created by merge ${m.index} (${m.kind} of ${m.owner})`;
+        else hist.push({ step: ev.step, text: `${ev.effect === "touch" ? "touched" : ev.effect === "consume" ? "used up" : "created"} by merge ${m.index} (${m.kind} of ${m.owner}), ${ev.edge} edge` });
+      }
+      if (p.removed == null) hist.push({ step: Math.max(r.N, 1), text: "still on the board at the end" });
+      lines.push(`<ol class="hist">${hist.map((h) => `<li data-step="${h.step}">step ${h.step}: ${h.text || "created"}</li>`).join("")}</ol>`);
+    }
+  }
+  if (S.spider != null && S.spider < r.n) {
+    const v = S.spider;
+    const ms = r.ownerMerges[v].map((i) => r.sch.merges[i]);
+    const holders = r.patches.filter((p) => p.spider === v && p.kind === "holder");
+    const copies = r.patches.filter((p) => p.spider === v && p.kind === "copy");
+    const t = r.tPieces.find((x) => x.spider === v), fx = r.fixes.find((x) => x.spider === v);
+    lines.push(`<b>Spider ${v}</b>: phase ${r.k[v]}π/4, ${spiderStatus(r, v, S.step)}; ${r.openStep[v] != null ? `opened in step <a href="#" data-step="${r.openStep[v]}">${r.openStep[v]}</a>` : "never opened"}, ${r.closeStep[v] != null ? `closed in step <a href="#" data-step="${r.closeStep[v]}">${r.closeStep[v]}</a>` : "not closed"}${t ? `; T piece in step <a href="#" data-step="${t.step}">${t.step}</a>` : ""}${fx ? `, fix in step <a href="#" data-step="${fx.step}">${fx.step}</a>` : ""}.`);
+    lines.push(`Merges as owner: ${ms.length ? ms.map((m) => `<a href="#" data-step="${m.step}">${m.kind}@${m.step}</a>`).join(" ") : "none"}`);
+    lines.push(`Holders: ${holders.map((p) => `<a href="#" data-patch="${p.id}">${p.id}</a>`).join(" ") || "none"} · Copies: ${copies.map((p) => `<a href="#" data-patch="${p.id}">${p.id}</a> (wire ${p.wire})`).join(" ") || "none"}`);
+  }
+  el.innerHTML = lines.length ? lines.map((l) => (l.startsWith("<ol") ? l : `<p style="margin:4px 0">${l}</p>`)).join("") : `<p class="muted">Click a patch, a spider or a T marker to follow it across steps and views.</p>`;
+}
+
+function drawFindings(r, view) {
+  const el = view.findings;
+  if (r.findings == null) { el.style.display = "none"; return; }
+  el.style.display = "";
+  if (!r.findings.length) { el.className = "card wide"; el.innerHTML = `<p class="ok-banner">Audit: no findings.</p>`; return; }
+  el.className = "card wide findings";
+  const fl = faultLoc();
+  el.innerHTML = `<h2>Audit findings <span class="muted">${r.findings.length}</span></h2>` +
+    (fl && fl.r === r ? `<div class="fault-banner"><b>${fl.f.rule}</b>: ${escapeHtml(fl.f.message)}</div>` : "") +
+    `<ol>${r.findings.map((f, i) => `<li data-finding="${i}" class="${fl && fl.r === r && S.fault.index === i ? "current" : ""}"><b>${f.rule}</b>${f.at.step != null ? ` (step ${f.at.step})` : ""}: ${escapeHtml(f.message)}</li>`).join("")}</ol>`;
+}
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+
+// ---------------------------------------------------------------- layout and wiring
+const views = [];
+function buildViews() {
+  const main = $("main");
+  main.innerHTML = "";
+  views.length = 0;
+  main.style.gridTemplateColumns = `repeat(${Math.max(1, S.runs.length)}, minmax(0, 1fr))`;
+  S.runs.forEach((r, ri) => {
+    const col = document.createElement("section");
+    col.className = "run";
+    col.innerHTML = `
+      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps${r.sch.complete ? "" : " (partial)"}</span></div>
+      <div class="card wide" data-k="findings"></div>
+      <div class="card wide"><h2>Board <span class="muted">step <span data-k="bstep"></span></span></h2><div style="overflow:auto"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
+        <div class="legend"><span><i class="sw" style="background:var(--patch)"></i>holder (owner)</span><span><i class="sw" style="border:2px solid var(--patch)"></i>copy (owner)</span><span>▶ input</span><span>o output</span><span><i class="sw line" style="background:var(--smooth)"></i>smooth (Z) contact</span><span><i class="sw line" style="background:var(--rough)"></i>rough (X) contact</span><span>shaded: merge regions, dashed: fix</span><span>+ created, × used up</span><span>T port stock·countdown</span></div>
+        <div data-k="steptable" style="margin-top:8px"></div></div>
+      <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
+      <div class="card"><h2>Diagram <span class="muted">open · closed · not started</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
+        <div class="legend"><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>not started</span><span><i class="sw" style="background:var(--open);border-radius:50%"></i>open</span><span><i class="sw" style="background:var(--closed);border-radius:50%"></i>closed</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire realised</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard</span><span>ring: owner of a merge this step</span></div></div>
+      <div class="card wide"><h2>Spacetime <span class="muted" data-k="sthead">slots × steps</span></h2><div class="scroll"><canvas data-k="st" aria-label="Slot occupancy over time"></canvas></div>
+        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>input</span><span><i class="sw" style="background:var(--patch)"></i>holder</span><span><i class="sw" style="background:var(--series-3)"></i>copy</span><span><i class="sw" style="background:var(--series-7)"></i>output</span><span>ticks: merges touching the patch</span></div></div>
+      <div class="card"><h2>T timeline <span class="muted">stock at the start of each step</span></h2><div><canvas data-k="tl" aria-label="T factory stock, T pieces and fixes"></canvas></div>
+        <div class="legend"><span><i class="sw line" style="background:var(--series-1)"></i>stock</span><span>● T piece</span><span><i class="sw" style="background:var(--series-2);width:4px"></i>fix merge</span></div></div>
+      <div class="card"><h2>Measures</h2><div data-k="measures"></div><div style="margin-top:6px"><span class="muted">Slots in use per step</span><canvas data-k="slots" aria-label="Slots in use per step"></canvas></div></div>`;
+    main.appendChild(col);
+    const q = (k) => col.querySelector(`[data-k="${k}"]`);
+    const view = { sthead: q("sthead"), ri, col, board: q("board"), diagram: q("diagram"), st: q("st"), tl: q("tl"), slots: q("slots"), measures: q("measures"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep") };
+    views.push(view);
+    wireView(r, view);
+  });
+}
+
+function wireView(r, view) {
+  const pickPatch = (p) => { S.patch = p ? { run: view.ri, id: p.id } : null; if (p) S.spider = p.spider; render(); };
+  view.board.addEventListener("mousemove", (e) => { const h = boardHit(r, view, e); showTip(e, h && boardTip(r, h)); });
+  view.board.addEventListener("mouseleave", hideTip);
+  view.board.addEventListener("click", (e) => { const h = boardHit(r, view, e); if (!h) return; if (h.patch) pickPatch(h.patch); else if (h.merge) { S.patch = null; S.spider = h.merge.owner; render(); } });
+  view.diagram.addEventListener("mousemove", (e) => { const v = diagramHit(r, view, e); showTip(e, v != null && spiderTip(r, v)); });
+  view.diagram.addEventListener("mouseleave", hideTip);
+  view.diagram.addEventListener("click", (e) => { const v = diagramHit(r, view, e); S.patch = null; S.spider = v; render(); });
+  view.st.addEventListener("mousemove", (e) => { const h = spacetimeHit(r, view, e); showTip(e, h && h.patch ? `step ${h.step}\n` + patchLabel(r, h.patch) : h && `step ${h.step}`); });
+  view.st.addEventListener("mouseleave", hideTip);
+  view.st.addEventListener("click", (e) => { const h = spacetimeHit(r, view, e); if (!h) return; S.step = h.step; if (h.patch) pickPatch(h.patch); else render(); });
+  view.tl.addEventListener("mousemove", (e) => { const h = timelineHit(r, view, e); showTip(e, h.t ? `T piece of spider ${h.t.spider}, step ${h.t.step}, port ${h.t.port}` : h.fix ? `fix of spider ${h.fix.spider}, step ${h.fix.step}` : `step ${h.step}: ` + r.factories.map((f, i) => `T${i} stock ${f.stock[h.step] ?? 0}`).join(", ")); });
+  view.tl.addEventListener("mouseleave", hideTip);
+  view.tl.addEventListener("click", (e) => { const h = timelineHit(r, view, e); S.step = h.step; if (h.t || h.fix) { S.spider = (h.t || h.fix).spider; S.patch = null; } render(); });
+  view.slots.addEventListener("mousemove", (e) => { const G = view.slotsGeo, x = e.clientX - view.slots.getBoundingClientRect().left; const s = Math.max(1, Math.min(G.N, Math.round(1 + ((x - G.left) / (G.w - G.left - 8)) * (G.N - 1)))); showTip(e, `step ${s}: ${r.slotsUsed[s] ?? 0} slots in use`); });
+  view.slots.addEventListener("mouseleave", hideTip);
+  view.slots.addEventListener("click", (e) => { const G = view.slotsGeo, x = e.clientX - view.slots.getBoundingClientRect().left; S.step = Math.max(1, Math.min(G.N, Math.round(1 + ((x - G.left) / (G.w - G.left - 8)) * (G.N - 1)))); render(); });
+  view.col.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-spider],[data-patch],[data-step],[data-finding]");
+    if (!a || a.tagName === "TR") return;
+    e.preventDefault();
+    if (a.dataset.finding != null) return gotoFinding(view.ri, +a.dataset.finding);
+    if (a.dataset.step != null) S.step = +a.dataset.step;
+    if (a.dataset.spider != null) { S.spider = +a.dataset.spider; S.patch = null; }
+    if (a.dataset.patch != null) { const p = r.patches[+a.dataset.patch]; S.patch = { run: view.ri, id: p.id }; S.spider = p.spider; if (!aliveAt(p, S.step)) S.step = Math.max(1, p.created); }
+    render();
+  });
+}
+
+function gotoFinding(ri, i) {
+  const r = S.runs[ri], f = r.findings[i];
+  S.fault = { run: ri, index: i };
+  if (f.at.step != null) S.step = Math.max(1, Math.min(S.maxStep, f.at.step));
+  if (f.at.spider != null) S.spider = f.at.spider;
+  S.patch = f.at.patch != null ? { run: ri, id: f.at.patch } : null;
+  render();
+}
+
+let frame = 0;
+function render() {
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(renderNow);
+}
+function renderNow() {
+  S.step = Math.max(1, Math.min(S.maxStep, S.step | 0));
+  $("step-slider").max = S.maxStep; $("step-slider").value = S.step;
+  $("step-num").max = S.maxStep; $("step-num").value = S.step;
+  $("step-of").textContent = `of ${S.maxStep}`;
+  $("sel-info").textContent = S.spider != null ? `spider ${S.spider}${S.patch ? `, patch ${S.patch.id}` : ""} selected` : "";
+  S.runs.forEach((r, i) => {
+    const v = views[i];
+    if (!v) return;
+    v.bstep.textContent = S.step > r.N && r.N > 0 ? `${S.step} (after the end of this run)` : S.step;
+    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawSelection(r, v); drawDiagram(r, v); drawSpacetime(r, v); drawTimeline(r, v); drawMeasures(r, v);
+  });
+}
+
+function setRuns(list) {
+  S.runs = list.map((x) => buildRun(x.name, x.schedule, x.findings));
+  S.maxStep = Math.max(1, ...S.runs.map((r) => r.N));
+  S.step = 1; S.spider = null; S.patch = null; S.fault = null;
+  buildViews();
+  const ri = S.runs.findIndex((r) => r.findings && r.findings.length);
+  if (ri >= 0) gotoFinding(ri, 0); else render();
+}
+
+function loadFiles(files) {
+  Promise.all([...files].map((f) => f.text().then((t) => ({ name: f.name, t })))).then((list) => {
+    const runs = [];
+    for (const { name, t } of list) {
+      try {
+        const j = JSON.parse(t);
+        if (j.format === "lattice-viz") runs.push(...j.runs);
+        else if (j.format === "lattice-schedule") runs.push({ name, schedule: j, findings: null });
+        else throw new Error("not a lattice-schedule file");
+      } catch (e) { alert(`${name}: ${e.message}`); }
+    }
+    if (runs.length) setRuns(runs.slice(0, 2));
+  });
+}
+
+// Controls.
+$("first").onclick = () => { S.step = 1; render(); };
+$("last").onclick = () => { S.step = S.maxStep; render(); };
+$("prev").onclick = () => { S.step--; render(); };
+$("next").onclick = () => { S.step++; render(); };
+$("step-slider").oninput = (e) => { S.step = +e.target.value; render(); };
+$("step-num").onchange = (e) => { S.step = +e.target.value; render(); };
+$("clear-sel").onclick = () => { S.spider = null; S.patch = null; S.fault = null; render(); };
+function togglePlay() {
+  if (S.playing) { clearInterval(S.playing); S.playing = null; $("play").textContent = "▶"; return; }
+  if (S.step >= S.maxStep) S.step = 1;
+  $("play").textContent = "⏸";
+  S.playing = setInterval(() => { if (S.step >= S.maxStep) return togglePlay(); S.step++; render(); }, 220);
+}
+$("play").onclick = togglePlay;
+$("open-btn").onclick = () => $("file").click();
+$("file").onchange = (e) => loadFiles(e.target.files);
+$("theme").onclick = () => {
+  const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+  render();
+};
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
+  const k = e.key;
+  if (k === "ArrowRight") S.step++; else if (k === "ArrowLeft") S.step--;
+  else if (k === "Home") S.step = 1; else if (k === "End") S.step = S.maxStep;
+  else if (k === "Escape") { S.spider = null; S.patch = null; S.fault = null; }
+  else if (k === " ") { togglePlay(); } else return;
+  e.preventDefault(); render();
+});
+addEventListener("resize", render);
+addEventListener("dragover", (e) => { e.preventDefault(); $("drop").style.display = "flex"; });
+addEventListener("dragleave", (e) => { if (e.target === $("drop")) $("drop").style.display = "none"; });
+addEventListener("drop", (e) => { e.preventDefault(); $("drop").style.display = "none"; loadFiles(e.dataTransfer.files); });
+
+// Embedded data from `lattice viz`.
+const embedded = JSON.parse($("lattice-data").textContent);
+if (embedded && embedded.runs && embedded.runs.length) setRuns(embedded.runs);
+window.__lattice = { S, render: renderNow, gotoFinding };
+</script>
+</body>
+</html>

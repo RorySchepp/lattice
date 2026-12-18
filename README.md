@@ -15,7 +15,8 @@ correct.
 | M0 front end (circuit → graph-like diagram + XY gflow) | done |
 | M1 board format, checks B1–B4, generators | done |
 | M2 environment core (state, actions, R1–R11 and R13, undo, router, audit) | done |
-| M3 | next |
+| M3 visualizer (single offline page: board, diagram, spacetime, T timeline, measures) | done |
+| M4 fallback, feasibility check (R12), frame tracking | next |
 
 ## Layout
 
@@ -32,6 +33,8 @@ crates/lattice-core/         Rust core
   src/audit.rs               M2: independent check of a schedule
   src/rollout.rs             M2: random legal rollouts
   src/bin/lattice.rs         command-line tool
+  viz/viz.html               M3: the viewer page (`lattice viz` fills it in)
+  viz/check-all.sh           M3: headless replay check of viewer pages
   tests/fixtures/diagrams/   diagrams from the front end for tests and benchmarks
 ```
 
@@ -63,6 +66,17 @@ cargo run --release --bin lattice -- rollout diagram.json --board board.json -o 
 cargo run --release --bin lattice -- audit schedule.json
 ```
 
+A viewer page for one schedule, or two side by side, with the audit's
+findings (open the HTML file in a browser; no server). Pages with findings
+open at the first fault:
+
+```bash
+cargo run --release --bin lattice -- viz schedule.json [other.json] -o view.html
+```
+
+`lattice rollout … --viz view.html` writes one straight from a rollout. The
+page can also open schedule files itself (button or drag and drop).
+
 The M2 acceptance run (10,000 audited rollouts on random boards) and the
 benchmark:
 
@@ -82,4 +96,10 @@ cargo test
 
 ```bash
 python -m pytest
+```
+
+Viewer pages replay in headless Chromium (needs Node with Playwright):
+
+```bash
+crates/lattice-core/viz/check-all.sh
 ```

@@ -7,15 +7,34 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::Serialize;
+
 use crate::board::{Board, Pos, Tile};
 use crate::diagram::Diagram;
 use crate::env::{Edge, Effect, MergeKind, PatchKind, Realise};
 use crate::schedule::{SPatch, Schedule};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Where a finding is: any of the step, merge (index into `merges`), patch,
+/// spider and tile (row-major index) it concerns, so a viewer can open there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Loc {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patch: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spider: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tile: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Finding {
     pub rule: &'static str,
     pub message: String,
+    pub at: Loc,
 }
 
 impl std::fmt::Display for Finding {
@@ -33,12 +52,18 @@ pub fn audit_file(s: &Schedule) -> Result<Vec<Finding>, String> {
 
 struct A {
     out: Vec<Finding>,
+    /// Location attached to the findings reported now.
+    at: Loc,
 }
 
 impl A {
     fn bad(&mut self, rule: &'static str, message: String) {
         if self.out.len() < 200 {
-            self.out.push(Finding { rule, message });
+            self.out.push(Finding {
+                rule,
+                message,
+                at: self.at,
+            });
         }
     }
 }
@@ -71,7 +96,10 @@ fn edge_of(h: bool) -> Edge {
 }
 
 pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
-    let mut a = A { out: vec![] };
+    let mut a = A {
+        out: vec![],
+        at: Loc::default(),
+    };
     let n = d.n();
     let w = b.width;
     let n_steps = s.steps;
@@ -87,6 +115,12 @@ pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
     let p: &[SPatch] = &s.patches;
     let mut tile_of = vec![0usize; p.len()];
     for (i, pt) in p.iter().enumerate() {
+        a.at = Loc {
+            step: Some(pt.created),
+            patch: Some(i as u32),
+            spider: Some(pt.spider),
+            ..Loc::default()
+        };
         if pt.id as usize != i {
             a.bad("Format", format!("patch {i} has id {}", pt.id));
         }
@@ -170,6 +204,12 @@ pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
         v.sort_by_key(|&i| (p[i].created, p[i].id));
         for pair in v.windows(2) {
             let (x, y) = (&p[pair[0]], &p[pair[1]]);
+            a.at = Loc {
+                step: Some(y.created),
+                patch: Some(y.id),
+                tile: Some(t as u32),
+                ..Loc::default()
+            };
             match x.removed {
                 None => a.bad(
                     "R1",
@@ -224,6 +264,12 @@ pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
     let mut close_patch: Vec<Option<u32>> = vec![None; n];
     for c in &s.closes {
         let v = c.spider as usize;
+        a.at = Loc {
+            step: Some(c.step),
+            spider: Some(c.spider),
+            patch: c.patch,
+            ..Loc::default()
+        };
         if v >= n {
             a.bad("Format", format!("close of spider {v}"));
             continue;
@@ -272,6 +318,12 @@ pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
     for (mi, m) in s.merges.iter().enumerate() {
         let step = m.step;
         let owner = m.owner as usize;
+        a.at = Loc {
+            step: Some(step),
+            merge: Some(mi as u32),
+            spider: Some(m.owner),
+            ..Loc::default()
+        };
         let tag = format!("merge {mi} (step {step}, {:?} of {})", m.kind, m.owner);
         if step < prev_step || step == 0 || step > n_steps {
             a.bad("Format", format!("{tag}: step out of order or range"));
@@ -322,6 +374,7 @@ pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
         let mut created = vec![];
         for c in &m.contacts {
             let i = c.patch as usize;
+            a.at.patch = Some(c.patch);
             if i >= p.len() {
                 a.bad("Format", format!("{tag}: no patch {i}"));
                 continue;
@@ -376,6 +429,7 @@ pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
                 }
             }
         }
+        a.at.patch = None;
         // Ports.
         if let Some(tp) = m.t_port {
             let tp = tp as usize;
@@ -616,6 +670,11 @@ pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
     for (tp, port) in b.t_ports.iter().enumerate() {
         let (mut stock, mut timer) = (port.initial_stock, port.rate);
         for step in 1..=n_steps {
+            a.at = Loc {
+                step: Some(step),
+                tile: Some(b.idx(port.pos) as u32),
+                ..Loc::default()
+            };
             let used = t_by_step.get(&(step, tp as u32)).copied().unwrap_or(0);
             if used > 1 {
                 a.bad(
@@ -636,13 +695,20 @@ pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
     }
 
     // Patch creation accounting.
+    a.at = Loc::default();
     for (i, &c) in created_by.iter().enumerate() {
         if c != 1 {
+            a.at = Loc {
+                step: Some(p[i].created),
+                patch: Some(i as u32),
+                ..Loc::default()
+            };
             a.bad("Format", format!("patch {i} created {c} times"));
         }
     }
 
     // Completeness and per-spider rules.
+    a.at = Loc::default();
     if s.complete {
         for (wi, &c) in wire_done.iter().enumerate() {
             if c != 1 {
@@ -668,6 +734,11 @@ pub fn audit(b: &Board, d: &Diagram, s: &Schedule) -> Vec<Finding> {
     }
     for v in 0..n {
         let vs = v as u32;
+        a.at = Loc {
+            step: close_step[v],
+            spider: Some(vs),
+            ..Loc::default()
+        };
         if t_step[v].len() > 1 || s_count[v] > 1 {
             a.bad("R11", format!("spider {v} has more than one T or S state"));
         }

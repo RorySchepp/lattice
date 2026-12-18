@@ -15,6 +15,16 @@ jobs:
       - run: cargo test
       - run: cargo run --release --bin lattice -- stress crates/lattice-core/tests/fixtures/diagrams/*.json --rollouts 10000
       - run: cargo run --release --bin lattice -- bench crates/lattice-core/tests/fixtures/diagrams/bench20-clifford.json --seconds 3
+  viz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-save playwright@1 && npx playwright install --with-deps chromium
+      - run: crates/lattice-core/viz/check-all.sh
   python:
     runs-on: ubuntu-latest
     steps:
