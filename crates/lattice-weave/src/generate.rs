@@ -268,5 +268,4 @@ mod tests {
         assert!(family(&spec(Pattern::Single, Pattern::Paired, 2, 3, 1)).is_err());
         assert!(family(&spec(Pattern::Single, Pattern::Single, 1, 2, 1)).is_err());
     }
-
 }

@@ -16,12 +16,8 @@
   --lane: #ffffff;
   --dead: #8f8f8a;
   --factory: #e9dcc0;
-  --patch: #3b3950;
-  --patch-text: #ffffff;
   --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
   --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
-  --plain: #4338ca;
-  --hadamard: #00b894;
   --select: #f47230;
   --fault: #dc3c3d;
   --closed: #a7a7a2;
@@ -32,20 +28,20 @@
   :root:where(:not([data-theme="light"])) .viz-root {
     color-scheme: dark;
     --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
-    --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --factory: #3b3426; --patch: #d6d6d2; --patch-text: #191919;
+    --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --factory: #3b3426;
     --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
     --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
-    --plain: #818cf8; --hadamard: #00a888; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
+    --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
     --border: #333331;
   }
 }
 :root[data-theme="dark"] .viz-root {
   color-scheme: dark;
   --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
-  --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --factory: #3b3426; --patch: #d6d6d2; --patch-text: #191919;
+  --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --factory: #3b3426;
   --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
   --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
-  --plain: #818cf8; --hadamard: #00a888; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
+  --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
   --border: #333331;
 }
 * { box-sizing: border-box; }
@@ -318,7 +314,7 @@ function drawBoard(r, view) {
   const W = r.W, w = ts * W, h = ts * r.H, step = S.step;
   const g = setupCanvas(cv, w, h);
   view.ts = ts;
-  const col = { S: css("--slot"), ".": css("--lane"), "#": css("--dead"), F: css("--factory"), grid: css("--grid"), sel: css("--select"), fault: css("--fault"), plain: css("--plain"), hadamard: css("--hadamard"), text: css("--text-secondary"), ink: css("--text-primary") };
+  const col = { S: css("--slot"), ".": css("--lane"), "#": css("--dead"), F: css("--factory"), grid: css("--grid"), sel: css("--select"), fault: css("--fault"), text: css("--text-secondary"), ink: css("--text-primary") };
   const X = (t) => (t % W) * ts, Y = (t) => Math.floor(t / W) * ts;
   for (let i = 0; i < r.tiles.length; i++) { g.fillStyle = col[r.tiles[i]] || col["#"]; g.fillRect(X(i), Y(i), ts, ts); }
   g.strokeStyle = col.grid; g.lineWidth = 1; g.beginPath();

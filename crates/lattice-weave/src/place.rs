@@ -563,9 +563,7 @@ impl<'a> Vol<'a> {
                 }
             }
         }
-        let is_lane = |s: &Self, i: usize| {
-            matches!(s.cls[i], Class::Lane | Class::Port(_))
-        };
+        let is_lane = |s: &Self, i: usize| matches!(s.cls[i], Class::Lane | Class::Port(_));
         let nbs = |i: usize| {
             let (x, y) = (i % w, i / w);
             let mut out = Vec::with_capacity(4);
@@ -1484,7 +1482,11 @@ impl<'a> Vol<'a> {
             if goals.is_empty() {
                 break;
             }
-            let gs: Vec<Goal> = goals.iter().copied().filter(|g| !(defer && state(g))).collect();
+            let gs: Vec<Goal> = goals
+                .iter()
+                .copied()
+                .filter(|g| !(defer && state(g)))
+                .collect();
             let hit = self.search(v, &[], tmin, |s, c, inf, fr| {
                 gs.iter().any(|&o| {
                     let (ps, k) = s.partners(v, c, o, lb_of(o, fix_lb));

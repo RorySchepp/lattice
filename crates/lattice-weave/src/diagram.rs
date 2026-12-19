@@ -95,12 +95,6 @@ impl Diagram {
         }
     }
 
-    /// All legs of a spider: wires, inputs and outputs.
-    pub fn legs(&self, s: u32) -> usize {
-        let s = s as usize;
-        self.spider_wires[s].len() + self.spider_inputs[s].len() + self.spider_outputs[s].len()
-    }
-
     pub fn from_json(text: &str) -> Result<Diagram, String> {
         let f: File = serde_json::from_str(text).map_err(|e| format!("not a diagram file: {e}"))?;
         if f.format != FORMAT || f.version != VERSION {

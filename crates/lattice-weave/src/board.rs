@@ -152,12 +152,6 @@ impl Board {
         self.tiles.iter().filter(|&&x| x == t).count()
     }
 
-    /// Bounding-box area W x H, the factor of the volume that the board fixes.
-    pub fn area(&self) -> usize {
-        self.width * self.height
-    }
-
-    /// Slots that are not reserved output tiles: `S` in the reserve test.
     /// Check B1--B3 (and that the board is well formed). Empty means valid.
     pub fn validate(&self) -> Vec<Violation> {
         let mut v = Vec::new();

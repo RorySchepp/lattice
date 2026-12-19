@@ -104,11 +104,7 @@ fn random_board(rng: &mut Rng, n_in: usize, n_out: usize) -> Board {
             continue;
         }
         if rng.range(0, 1) == 0 {
-            let ports: HashSet<Pos> = b
-                .t_ports
-                .iter()
-                .map(|t| t.pos)
-                .collect();
+            let ports: HashSet<Pos> = b.t_ports.iter().map(|t| t.pos).collect();
             let mut lanes: Vec<Pos> = (0..b.height)
                 .flat_map(|y| (0..b.width).map(move |x| Pos(x as u32, y as u32)))
                 .filter(|p| b.tile(*p) == Tile::Lane && !ports.contains(p))
@@ -184,4 +180,3 @@ fn placement_is_deterministic() {
         assert_eq!(at(given), at(Order::Index), "{name}");
     }
 }
-
