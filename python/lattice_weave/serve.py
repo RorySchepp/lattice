@@ -170,6 +170,7 @@ class App:
         e = self.get_diagram(a)
         b = a.get("board") or {}
         key = json.dumps([e["id"], b, bool(a.get("external_fixes"))], sort_keys=True)
+        t_choices = [int(t) for t in b.get("t_choices") or [] if int(t) > 0] or None
         with self.lock:
             if key in self.searched:
                 return self.searched[key], 0.0
@@ -178,7 +179,8 @@ class App:
         if b.get("kind") == "model":
             from .board_model.picker import search_with
             picker = self.picker(str(b.get("model") or self.model or ""), max(1, int(b.get("top_k", 3))))
-            r = search_with(e["json"], picker, external_fixes=bool(a.get("external_fixes")), **opts)
+            r = search_with(e["json"], picker, external_fixes=bool(a.get("external_fixes")),
+                            t_choices=t_choices, **opts)
             with self.lock:
                 self.searched[key] = r
             return r, time.time() - t0

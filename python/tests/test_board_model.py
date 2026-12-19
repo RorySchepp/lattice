@@ -115,7 +115,8 @@ def test_pack_top_packs_only_the_models_boards(tmp_path):
     model.save(m, tmp_path / "m.pt", meta={"held_out": []})
     p = ModelPicker(tmp_path / "m.pt")
     r = pack_top(diagram(), p, 2, threads=2)
-    assert r["picker"]["proposed"] == p.propose(diagram(), 2, 10)[:2]
+    keys = [{k: x[k] for k in ("cols", "rows", "c", "r")} for x in r["picker"]["proposed"]]
+    assert keys == p.propose(diagram(), 2, 10)[:2]
     if not r["picker"]["fell_back"]:
         assert r["picker"]["packed"] == 2 * len(core.portfolio())
         assert len(r["summary"]["candidates"]) == 2
@@ -123,6 +124,42 @@ def test_pack_top_packs_only_the_models_boards(tmp_path):
         assert r["summary"]["volume"] == min(vols) == r["schedule"]["volume"]
     assert check_volume(r["schedule"]) == []
     assert replay(r["schedule"])[0] != "differs"
+
+
+def test_picker_chooses_the_t_factory_count(tmp_path):
+    pytest.importorskip("torch")
+    import torch
+
+    from lattice_weave.board_model import features, model
+    from lattice_weave.board_model.picker import ModelPicker, pack_top, search_with
+    from lattice_weave.volume_check import check_volume
+    n = len(features.DIAGRAM_FEATURES) + len(features.BOARD_FEATURES)
+    m = model.BoardScorer(n, hidden=8, layers=1)
+    m.set_scaling(torch.randn(16, n))
+    model.save(m, tmp_path / "m.pt", meta={"held_out": [], "t_factories_seen": [1, 2, 4]})
+    p = ModelPicker(tmp_path / "m.pt", top_k=2)
+    d = diagram()
+    ranked = p.scores_over(d, [1, 2, 4], 10)
+    assert {k["t_factories"] for _, k in ranked} == {1, 2, 4}
+    t = p.choose_t(d, [1, 2, 4], 10)
+    assert t == ranked[0][1]["t_factories"]
+    r = search_with(d, p, t_choices=[1, 2, 4])
+    assert r["picker"]["t_factories"] == t
+    assert check_volume(r["schedule"]) == []
+    top = pack_top(d, p, 3, t_choices=[1, 2, 4], threads=2)
+    if not top["picker"]["fell_back"]:
+        want = [k["t_factories"] for _, k in ranked[:3]]
+        assert [x["t_factories"] for x in top["picker"]["proposed"]] == want
+        assert check_volume(top["schedule"]) == []
+    with pytest.warns(UserWarning, match="not \\[8\\]"):
+        p.scores_over(d, [2, 8], 10)
+    # The GUI passes the choices through.
+    from lattice_weave import serve
+    app = serve.App(FIXTURES)
+    e = app.fixture({"name": "clifford-q4-s1"})
+    board = {"kind": "model", "model": str(tmp_path / "m.pt"), "top_k": 2, "t_factories": 2,
+             "period": 10, "t_choices": [1, 2, 4]}
+    assert app.board({"diagram": e["id"], "board": board})["picker"]["t_factories"] == t
 
 
 def test_failed_boards_are_learned_and_ranked_last(tmp_path):

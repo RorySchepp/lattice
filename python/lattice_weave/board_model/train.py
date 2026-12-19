@@ -167,7 +167,8 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     model.save(m, out, meta={"args": {k: v for k, v in vars(a).items()},
-                             "held_out": sorted(val_names), "report": report})
+                             "held_out": sorted(val_names), "report": report,
+                             "t_factories_seen": sorted({r["t_factories"] for r in train_recs})})
     print(f"wrote {out}", file=sys.stderr)
     return 0
 

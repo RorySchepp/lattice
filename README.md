@@ -182,9 +182,23 @@ The extra table gives each k's volume against the built-in search and
 against the model plus the walk, how many came within 1% of the latter,
 how often it fell back, and the time.
 
+The model's volume counts the factories' tiles, so it can also choose the
+T factory count: `search_with(diagram, picker, t_choices=[1, 2, 4, 8])`
+(and `pack_top(..., t_choices=...)`) score the boards of every count
+together and use the count of the best one. Train on data with several
+counts (`weave-board-data --t-factories N`, one run per count); the
+checkpoint records the counts it saw and warns about others. `--oracle`
+runs the built-in search at every count, to see how often the model
+chose the best one:
+
+```bash
+weave-board-eval models/board-fail.pt --set scale --t-choices 1,2,4,8 --oracle --no-walk 3
+```
+
 In the GUI, pick **Learned board picker** under Board and give the model
 file (or start with `weave serve --model models/board.pt` to fill it in);
-the board panel shows the boards the model proposed.
+**Choose T factories from** (e.g. `1,2,4,8`) lets it pick the count. The
+board panel shows the boards the model proposed.
 
 ### Learned placement order
 

@@ -159,6 +159,7 @@ h q[2];
         <div><label>Boards proposed</label><input type="number" id="m-k" value="3" min="1" max="20"></div>
         <div><label>Max width</label><input type="number" id="m-w" min="3" placeholder="none"></div>
       </div>
+      <div><label>Choose T factories from</label><input type="text" id="m-t" placeholder="e.g. 1,2,4,8 (blank: the count above)" title="The model picks the T factory count of its best board among these."></div>
     </div>
     <div class="pane" id="b-family">
       <div class="row">
@@ -315,6 +316,8 @@ function boardArgs() {
     b.model = $("m-path").value.trim();
     b.top_k = Math.max(1, +$("m-k").value || 3);
     if ($("m-w").value !== "") b.max_width = +$("m-w").value;
+    const ts = $("m-t").value.split(",").map((x) => parseInt(x, 10)).filter((x) => x > 0);
+    if (ts.length) b.t_choices = ts;
   }
   return b;
 }
@@ -329,6 +332,7 @@ function showBoard(r) {
   if (r.picker) {
     const keys = r.picker.proposed.map((k) => `${k.cols[0]}/${k.rows[0]} ${k.c}×${k.r}`).join(", ") || "none";
     msg += `<br>Learned picker proposed: <b>${esc(keys)}</b>` +
+      (r.picker.t_factories != null ? ` with <b>${r.picker.t_factories}</b> T factories` : "") +
       (r.picker.fell_back ? ` · <span class="err">no proposal made a valid board; the search used its own start boards</span>` : "");
   }
   if (r.problems.length) msg += ` · <span class="err">invalid: ${esc(r.problems[0])}</span>`;
