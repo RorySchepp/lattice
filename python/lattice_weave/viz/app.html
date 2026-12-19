@@ -142,6 +142,7 @@ h q[2];
     <h2><span class="n">2</span>Board</h2>
     <select id="b-kind" aria-label="Board">
       <option value="search" selected>Board search (smallest packed volume)</option>
+      <option value="model">Learned board picker (trained model)</option>
       <option value="family">Fixed board</option>
     </select>
     <div class="pane" id="b-search">
@@ -149,6 +150,14 @@ h q[2];
       <div class="row">
         <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
         <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
+      </div>
+    </div>
+    <div class="pane" id="b-model">
+      <div class="info">A trained model (<code>weave-board-train</code>) scores every board from the diagram and proposes the best few; the board search starts from those instead of its own small boards, then walks and packs as usual. Needs PyTorch on this machine.</div>
+      <div><label>Model file</label><input type="text" id="m-path" placeholder="models/board.pt" title="A checkpoint on the machine running weave serve."></div>
+      <div class="row">
+        <div><label>Boards proposed</label><input type="number" id="m-k" value="3" min="1" max="20"></div>
+        <div><label>Max width</label><input type="number" id="m-w" min="3" placeholder="none"></div>
       </div>
     </div>
     <div class="pane" id="b-family">
@@ -243,6 +252,7 @@ $("compile-opts").style.display = "none";
 // ---------------------------------------------------------------- state
 async function refresh() {
   S = { ...S, ...(await api("state")) };
+  if (S.model && !$("m-path").value) $("m-path").value = S.model;
   const f = $("fixture");
   if (!f.options.length) {
     f.innerHTML = S.fixtures.map((n) => `<option>${esc(n)}</option>`).join("");
@@ -292,16 +302,26 @@ function boardArgs() {
     if ($("s-w").value !== "") b.max_width = +$("s-w").value;
     if ($("s-h").value !== "") b.max_height = +$("s-h").value;
   }
+  if (kind === "model") {
+    b.model = $("m-path").value.trim();
+    b.top_k = Math.max(1, +$("m-k").value || 3);
+    if ($("m-w").value !== "") b.max_width = +$("m-w").value;
+  }
   return b;
 }
 function showKind() {
   const k = $("b-kind").value;
-  ["family", "search"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
+  ["family", "search", "model"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
   clearBoard();
 }
 $("b-kind").onchange = showKind; showKind();
 function showBoard(r) {
   let msg = (r.label ? `Board search: <b>${esc(r.label)}</b>` : `<b>${r.width}×${r.height}</b>`) + ` · ${r.slots} slots`;
+  if (r.picker) {
+    const keys = r.picker.proposed.map((k) => `${k.cols[0]}/${k.rows[0]} ${k.c}×${k.r}`).join(", ") || "none";
+    msg += `<br>Learned picker proposed: <b>${esc(keys)}</b>` +
+      (r.picker.fell_back ? ` · <span class="err">no proposal made a valid board; the search used its own start boards</span>` : "");
+  }
   if (r.problems.length) msg += ` · <span class="err">invalid: ${esc(r.problems[0])}</span>`;
   if (r.search) msg += ` · best packing <b>${r.search.steps}</b> layers, volume <b>${r.search.volume}</b>` + (r.seconds ? ` (${r.seconds.toFixed(1)} s)` : "");
   $("board-info").innerHTML = msg;
@@ -322,7 +342,7 @@ $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   status("Compiling the circuit…", false, true);
   const d = await circuitDiagram();
   showDiagram(d);
-  status($("b-kind").value === "search" ? "Searching boards and packing…" : "Packing…", false, true);
+  status({ search: "Searching boards and packing…", model: "Proposing boards with the model, then searching and packing…" }[$("b-kind").value] || "Packing…", false, true);
   const order = $("order").value === "shuffled" ? `shuffled-${Math.max(1, +$("seed").value)}` : $("order").value;
   const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked };
   const r = await api("run", { ...args, order });

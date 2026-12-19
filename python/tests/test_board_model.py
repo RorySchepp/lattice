@@ -98,3 +98,36 @@ def test_model_picker_round_trip(tmp_path):
     keys = p.propose(diagram(), 2, 10)
     assert len(keys) == 2 and set(keys[0]) == {"cols", "rows", "c", "r"}
     assert search_with(diagram(), p, instructions=False)["summary"]["volume"] > 0
+
+
+def test_gui_board_from_a_picker(monkeypatch, tmp_path):
+    from lattice_weave import serve
+
+    class Fixed:
+        def propose(self, d, t, period):
+            return [{"cols": "single", "rows": "single", "c": 5, "r": 5}]
+
+    app = serve.App(FIXTURES, model=str(tmp_path / "board.pt"))
+    assert app.state({})["model"] == str(tmp_path / "board.pt")
+    d = app.fixture({"name": "clifford-q4-s1"})
+    board = {"kind": "model", "model": "", "top_k": 2, "t_factories": 2, "period": 10}
+    # No file at the default path: a clear error, not a crash.
+    with pytest.raises(serve.ApiError, match="no board model"):
+        app.board({"diagram": d["id"], "board": board})
+    monkeypatch.setattr(serve.App, "picker", lambda self, path, k: Fixed())
+    r = app.board({"diagram": d["id"], "board": board})
+    assert r["picker"]["proposed"] == Fixed().propose(None, 2, 10) and not r["picker"]["fell_back"]
+    first = r["search"]["candidates"][0]
+    assert (first["cols"], first["rows"], first["c"], first["r"]) == ("single", "single", 5, 5)
+    run = app.run({"diagram": d["id"], "board": board, "order": "all"})
+    assert run["volume"] == r["search"]["volume"]
+
+
+def test_gui_model_needs_torch_message(tmp_path):
+    from lattice_weave import serve
+    if importlib.util.find_spec("torch") is not None:
+        pytest.skip("PyTorch is installed: the missing-PyTorch message cannot show")
+    (tmp_path / "m.pt").write_bytes(b"not a model")
+    app = serve.App(FIXTURES)
+    with pytest.raises(serve.ApiError, match="PyTorch"):
+        app.picker(str(tmp_path / "m.pt"), 3)

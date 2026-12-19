@@ -24,8 +24,10 @@ class ApiError(Exception):
 
 
 class App:
-    def __init__(self, fixtures: Path | None):
+    def __init__(self, fixtures: Path | None, model: str | None = None):
         self.fixtures = fixtures
+        self.model = model               # the board model's default path, if given
+        self.pickers: dict[tuple, Any] = {}
         self.lock = threading.Lock()
         self.diagrams: list[dict] = []   # {id, name, text, json}
         self.runs: list[dict] = []       # {id, name, file, check, replay, info}
@@ -57,7 +59,7 @@ class App:
         names = sorted(p.stem for p in self.fixtures.glob("*.json")) if self.fixtures else []
         with self.lock:
             return {"fixtures": names, "diagrams": [self.diagram_info(e) for e in self.diagrams],
-                    "runs": [self.run_info(r) for r in self.runs]}
+                    "runs": [self.run_info(r) for r in self.runs], "model": self.model}
 
     def add_diagram(self, name: str, text: str) -> dict:
         j = json.loads(text)
@@ -124,6 +126,27 @@ class App:
         info["message"] = msg
         return info
 
+    def picker(self, path: str, top_k: int) -> Any:
+        """The learned board picker for a checkpoint (loaded once per file
+        and version on disk)."""
+        p = Path(path).expanduser()
+        if not p.is_file():
+            raise ApiError(f"no board model at {p}")
+        key = (str(p.resolve()), p.stat().st_mtime, top_k)
+        with self.lock:
+            if key in self.pickers:
+                return self.pickers[key]
+        try:
+            from .board_model.picker import ModelPicker
+            picker = ModelPicker(p, top_k=top_k)
+        except ImportError as e:
+            raise ApiError(f"the board model needs PyTorch ({e}): pip install -e '.[ml]'") from None
+        except Exception as e:  # noqa: BLE001 - a bad checkpoint is the user's to fix
+            raise ApiError(f"cannot load the board model {p}: {e}") from None
+        with self.lock:
+            self.pickers[key] = picker
+        return picker
+
     def searched_board(self, a: dict) -> tuple[dict, float]:
         e = self.get_diagram(a)
         b = a.get("board") or {}
@@ -133,6 +156,13 @@ class App:
                 return self.searched[key], 0.0
         opts = {k: b[k] for k in ("t_factories", "period", "max_width", "max_height") if k in b}
         t0 = time.time()
+        if b.get("kind") == "model":
+            from .board_model.picker import search_with
+            picker = self.picker(str(b.get("model") or self.model or ""), max(1, int(b.get("top_k", 3))))
+            r = search_with(e["json"], picker, external_fixes=bool(a.get("external_fixes")), **opts)
+            with self.lock:
+                self.searched[key] = r
+            return r, time.time() - t0
         r = core.search(e["text"], external_fixes=bool(a.get("external_fixes")), **opts)
         with self.lock:
             self.searched[key] = r
@@ -146,7 +176,9 @@ class App:
 
     @staticmethod
     def is_search(a: dict) -> bool:
-        return (a.get("board") or {}).get("kind", "search") == "search"
+        """The board search picks the board: from its own start boards
+        (``search``) or from a learned picker's (``model``)."""
+        return (a.get("board") or {}).get("kind", "search") in ("search", "model")
 
     def board(self, a: dict) -> dict:
         extra: dict[str, Any] = {}
@@ -154,6 +186,8 @@ class App:
             r, secs = self.searched_board(a)
             b = r["board"]
             extra = {"search": r["summary"], "label": r["summary"]["label"], "seconds": secs}
+            if "picker" in r:
+                extra["picker"] = r["picker"]
         else:
             b = self.fixed_board(a)
         text = json.dumps(b)
@@ -286,14 +320,17 @@ def handler(app: App):
     return H
 
 
-def serve(port: int = 8765, examples: str | None = None, open_browser: bool = False) -> None:
+def serve(port: int = 8765, examples: str | None = None, open_browser: bool = False,
+          model: str | None = None) -> None:
     fixtures = Path(examples) if examples else (REPO_FIXTURES if REPO_FIXTURES.is_dir() else None)
-    app = App(fixtures)
+    app = App(fixtures, model)
     srv = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
     url = f"http://127.0.0.1:{port}/"
     print(f"GUI at {url}  (Ctrl-C to stop)")
     if fixtures:
         print(f"  example diagrams: {fixtures}")
+    if model:
+        print(f"  board model: {model}")
     if open_browser:
         webbrowser.open(url)
     try:

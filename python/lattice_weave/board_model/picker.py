@@ -69,9 +69,21 @@ def search_with(diagram: Json | str, picker: BoardPicker, instructions: bool = T
     seeds = picker.propose(d, t, options.get("period", 10))
     if seeds:
         try:
-            return core.search(d, instructions=instructions, **{**options, "seeds": seeds})
+            r = core.search(d, instructions=instructions, **{**options, "seeds": seeds})
+            r["picker"] = {"proposed": seeds, "fell_back": _fell_back(r, seeds)}
+            return r
         except ValueError as e:
             # No proposed board could be packed: the built-in seeds instead.
             if "no board could be packed" not in str(e):
                 raise
-    return core.search(d, instructions=instructions, **options)
+    r = core.search(d, instructions=instructions, **options)
+    r["picker"] = {"proposed": seeds, "fell_back": bool(seeds)}
+    return r
+
+
+def _fell_back(r: Json, seeds: list[Json]) -> bool:
+    """Did the search start from its built-in seeds (no proposal made a
+    valid board)? The walk packs its start boards first."""
+    want = {(s["cols"], s["rows"], s["c"], s["r"]) for s in seeds}
+    first = r["summary"]["candidates"][0]
+    return (first["cols"], first["rows"], first["c"], first["r"]) not in want
