@@ -114,6 +114,58 @@ embedded, so a volume file can be checked alone.
 meaning (the volume read as a ZX diagram equals the input diagram). With
 `--json` it prints `{"file": ..., "findings": [{"rule", "message", "at"}]}`.
 
+## Schedule (LS instructions)
+
+Written by `weave-schedule volume.json -o schedule.lli`
+(`python/lattice_weave/schedule.py`), replayed by `weave-replay schedule.lli
+circuit.qasm` (`python/lattice_weave/schedule_replay.py`, which shares no code
+with the writer). Plain text in the LS-instruction style of liblsqecc, the
+compiler behind latticesurgery.com: one instruction per line, `#` starts a
+comment.
+
+```text
+Step 1
+Input 0 1
+HGate 1
+Init 2 +
+Init 3 +
+MultiBodyMeasure 2:Z,3:Z
+MultiBodyMeasure 1:Z,2:Z
+MeasureSinglePatch 2 X
+...
+RequestMagicState 37 37
+# spider 3: phase 1*pi/4
+Init 40 +  # fix slot of spider 3: RequestYState instead if its T measurement asks
+...
+Output 0 46
+```
+
+| Instruction | Meaning |
+|---|---|
+| `Step t` | The volume's step `t` starts (ours). |
+| `Input q p`, `Output q p` | Circuit qubit `q` enters as patch `p` / leaves as patch `p` (ours). |
+| `Init p 0\|+` | New patch in \|0> or \|+>. |
+| `RequestMagicState p p`, `RequestYState p p` | New patch in \|T> or \|Y>. |
+| `MultiBodyMeasure p:P,q:Q` | Measure the Pauli product. |
+| `MeasureSinglePatch p P` | Measure `P` on `p`; the patch ends. |
+| `HGate p`, `SGate p`, `LogicalPauli p Z` | The gate on `p` (`LogicalPauli` is a Pauli-frame correction). |
+
+How a volume becomes a schedule: each block is a spider of its majority
+letter (as the checker reads it). A link from the step below brings its
+patch in and a link to the step above carries one out; a link within a step
+(plain or Hadamard pipe) is a Bell pair; an injection is a T or Y state patch
+carrying the spider's phase, and a reserved fix slot is a \|+> patch (a Y
+state when the T measurement asks for the S correction; leaving it out is
+wrong whenever the slot feeds an X block). The spider fuses its incoming
+patches two at a time (measure `P⊗P`, then the second patch in the other
+basis) and fans out to its outgoing ones, or is measured out.
+
+Every measurement is meant with outcome +1. `weave-replay` runs the schedule
+on a state vector with every outcome post-selected to +1 and compares the
+map with the circuit's unitary up to a scalar (`--max-patches`, default 22,
+bounds the patches alive at once). Not covered yet: other outcomes and their
+Pauli-frame corrections, and patch positions on the board.
+
 ## Viewer page data (`lattice-viz`, version 2)
 
 `weave viz --layers` writes `viz/viz.html` with this JSON in its

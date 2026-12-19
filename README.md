@@ -17,6 +17,8 @@ input.
 python/lattice_weave/frontend.py      circuit -> diagram JSON (PyZX), with gflow orders
 python/lattice_weave/volume_check.py  the checker: block rules, order, meaning
 python/lattice_weave/readers.py       board and diagram readers for the checker
+python/lattice_weave/schedule.py      volume -> step-by-step schedule (LS instructions)
+python/lattice_weave/schedule_replay.py  replays a schedule and compares it with the circuit
 crates/lattice-weave/                 Rust core
   src/board.rs        board format and checks B1-B4
   src/generate.rs     board families, column layout, random boards
@@ -65,6 +67,16 @@ cargo run --release --bin weave -- place diagram.json -o volume.json --viz volum
 
 ```bash
 weave-check volume.json
+```
+
+As a step-by-step schedule of lattice-surgery operations (the LS-instruction
+style of latticesurgery.com), replayed on a state vector and compared with
+the source circuit by a checker that shares no code with the writer:
+
+```bash
+weave-schedule volume.json -o schedule.lli
+python -c "import json; print(json.load(open('volume.json'))['diagram']['source']['qasm'])" > circuit.qasm
+weave-replay schedule.lli circuit.qasm
 ```
 
 ```bash

@@ -15,6 +15,8 @@ dev = ["pytest"]
 [project.scripts]
 weave-frontend = "lattice_weave.frontend:main"
 weave-check = "lattice_weave.volume_check:main"
+weave-schedule = "lattice_weave.schedule:main"
+weave-replay = "lattice_weave.schedule_replay:main"
 
 [tool.setuptools.packages.find]
 where = ["python"]
