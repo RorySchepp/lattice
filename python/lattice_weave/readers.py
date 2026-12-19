@@ -8,8 +8,8 @@ from typing import Any
 
 class Board:
     def __init__(self, b: dict[str, Any]):
-        if b.get("format") != "lattice-board" or b.get("version") != 1:
-            raise ValueError("not a lattice-board version 1")
+        if b.get("format") != "lattice-board" or b.get("version") != 2:
+            raise ValueError("not a lattice-board version 2")
         self.w = int(b["width"])
         self.h = int(b["height"])
         rows = b["tiles"]
@@ -18,8 +18,10 @@ class Board:
         self.tiles = "".join(rows)
         self.inputs = [self.idx(p) for p in b["inputs"]]
         self.outputs = [self.idx(p) for p in b["outputs"]]
+        # (port tile, period, factory tiles): a factory holds one T state,
+        # empty at the start and full `period` steps after it was emptied.
         self.t_ports = [
-            (self.idx(t["pos"]), int(t["rate"]), int(t["storage"]), int(t["initial_stock"])) for t in b["t_ports"]
+            (self.idx(t["pos"]), int(t["period"]), [self.idx(f) for f in t.get("factory", [])]) for t in b["t_ports"]
         ]
         self.s_sources = [self.idx(s["pos"]) for s in b["s_sources"]]
 
@@ -42,7 +44,7 @@ class Board:
                 yield (y + dy) * self.w + x + dx
 
     def validity(self) -> list[str]:
-        """B1--B4."""
+        """B1--B3 (as the Rust board checker; connectedness of a factory is not checked)."""
         errs = []
         lanes = [i for i, c in enumerate(self.tiles) if c == "."]
         if lanes:
@@ -55,23 +57,25 @@ class Board:
                         todo.append(j)
             if len(seen) != len(lanes):
                 errs.append("B1: lanes are not connected")
-        for i, c in enumerate(self.tiles):
-            if c == "S":
-                x, y = self.xy(i)
-                vert = any(0 <= y + d < self.h and self.tiles[(y + d) * self.w + x] == "." for d in (-1, 1))
-                horiz = any(0 <= x + d < self.w and self.tiles[y * self.w + x + d] == "." for d in (-1, 1))
-                if not (vert and horiz):
-                    errs.append(f"B2: slot {self.xy(i)} lacks a lane on one edge type")
-        for p, *_ in self.t_ports:
-            x, y = self.xy(p)
-            if self.tiles[p] != "." or not (x in (0, self.w - 1) or y in (0, self.h - 1)):
-                errs.append(f"B3: T port {self.xy(p)} is not an edge lane")
+        owned: set[int] = set()
+        for p, period, fac in self.t_ports:
+            if self.tiles[p] != ".":
+                errs.append(f"B2: T port {self.xy(p)} is not a lane")
+            if period < 1:
+                errs.append(f"B2: T port {self.xy(p)} has period {period}")
+            if any(self.tiles[f] != "F" for f in fac) or owned & set(fac):
+                errs.append(f"B2: T port {self.xy(p)} has a factory tile that is not its own F tile")
+            if fac and not any(q in fac for q in self.neighbours(p)):
+                errs.append(f"B2: T port {self.xy(p)} does not touch its factory")
+            owned |= set(fac)
+        if any(c == "F" and i not in owned for i, c in enumerate(self.tiles)):
+            errs.append("B2: an F tile belongs to no T port")
         for p in self.s_sources:
             if self.tiles[p] != ".":
-                errs.append(f"B3: S source {self.xy(p)} is not a lane")
+                errs.append(f"B2: S source {self.xy(p)} is not a lane")
         io = self.inputs + self.outputs
         if any(self.tiles[p] != "S" for p in io) or len(set(io)) != len(io):
-            errs.append("B4: input and output tiles must be distinct slots")
+            errs.append("B3: input and output tiles must be distinct slots")
         return errs
 
 

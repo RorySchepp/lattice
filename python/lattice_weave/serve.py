@@ -1,0 +1,304 @@
+"""The GUI server (``weave serve``): the page ``viz/app.html`` and a small
+JSON API over the core, the front end, the checker and the replay, all in
+this process. State (diagrams, runs) lives in memory."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from . import core
+from .pages import layers_page, page, volume_page
+
+REPO_FIXTURES = Path(__file__).resolve().parents[2] / "crates/lattice-weave/tests/fixtures/diagrams"
+
+
+class ApiError(Exception):
+    pass
+
+
+class App:
+    def __init__(self, fixtures: Path | None):
+        self.fixtures = fixtures
+        self.lock = threading.Lock()
+        self.diagrams: list[dict] = []   # {id, name, text, json}
+        self.runs: list[dict] = []       # {id, name, file, check, replay, info}
+        self.searched: dict[str, dict] = {}
+
+    # ------------------------------------------------------------ state
+    @staticmethod
+    def diagram_info(e: dict) -> dict:
+        v = e["json"]
+        src = v.get("source") or {}
+        return {"id": e["id"], "name": e["name"], "level": v.get("level"), "stats": v.get("stats"),
+                "source": {k: src.get(k) for k in ("name", "qubits", "gates", "t_count")},
+                "spiders": len(v.get("spiders", [])), "inputs": len(v.get("inputs", [])),
+                "outputs": len(v.get("outputs", []))}
+
+    @staticmethod
+    def run_info(r: dict) -> dict:
+        f = r["file"]
+        v = dict(r["info"], id=r["id"], name=r["name"])
+        for k in ("steps", "volume", "fixes", "cells_used", "splits", "order", "operations"):
+            v[k] = f.get(k)
+        v["width"], v["height"] = f["board"]["width"], f["board"]["height"]
+        v["check"] = None if r["check"] is None else {"findings": len(r["check"]),
+                                                      "first": r["check"][0] if r["check"] else None}
+        v["replay"] = r["replay"]
+        return v
+
+    def state(self, a: dict) -> dict:
+        names = sorted(p.stem for p in self.fixtures.glob("*.json")) if self.fixtures else []
+        with self.lock:
+            return {"fixtures": names, "diagrams": [self.diagram_info(e) for e in self.diagrams],
+                    "runs": [self.run_info(r) for r in self.runs]}
+
+    def add_diagram(self, name: str, text: str) -> dict:
+        j = json.loads(text)
+        if j.get("format") != "lattice-diagram":
+            raise ApiError("not a lattice-diagram file")
+        with self.lock:
+            e = {"id": len(self.diagrams), "name": name, "text": text, "json": j}
+            self.diagrams.append(e)
+            return self.diagram_info(e)
+
+    def get_diagram(self, a: dict) -> dict:
+        with self.lock:
+            try:
+                return self.diagrams[int(a["diagram"])]
+            except (KeyError, IndexError, ValueError, TypeError):
+                raise ApiError("no such diagram") from None
+
+    def add_run(self, name: str, file: dict, info: dict) -> dict:
+        with self.lock:
+            rid = max((r["id"] + 1 for r in self.runs), default=0)
+            r = {"id": rid, "name": name, "file": file, "check": None, "replay": None, "info": info}
+            self.runs.append(r)
+            return self.run_info(r)
+
+    def get_run(self, rid: int) -> dict:
+        for r in self.runs:
+            if r["id"] == rid:
+                return r
+        raise ApiError("no such run")
+
+    # ------------------------------------------------------------ requests
+    def fixture(self, a: dict) -> dict:
+        name = str(a.get("name", ""))
+        if not self.fixtures or "/" in name or ".." in name:
+            raise ApiError("bad name")
+        return self.add_diagram(name, (self.fixtures / f"{name}.json").read_text())
+
+    def diagram(self, a: dict) -> dict:
+        return self.add_diagram(a.get("name") or "uploaded", a["text"])
+
+    def compile(self, a: dict) -> dict:
+        from . import frontend
+        level = a.get("level", "fusion")
+        if level not in ("fusion", "clifford"):
+            raise ApiError("level is fusion or clifford")
+        if a.get("random"):
+            q, depth, seed = (int(x) for x in a["random"])
+            name = f"random-{q}q-{depth}d-s{seed}"
+            circ = frontend.random_clifford_t(q, depth, seed)
+        else:
+            name = a.get("name") or "circuit"
+            circ = frontend.circuit_from_qasm(a["qasm"])
+        try:
+            d = frontend.circuit_to_diagram(circ, level, name)
+        except frontend.FrontendError as e:
+            raise ApiError(f"front end failed: {e}") from None
+        st = d["stats"]
+        msg = f"{name}: {st['spiders']} spiders, {st['wires']} wires, {st['t_spiders']} T, level {d['level']}"
+        if d.get("fallback"):
+            msg += f" ({d['fallback']})"
+        if a.get("check_matrix") and circ.qubits <= 8 and not frontend.matches_circuit(d, circ):
+            raise ApiError("front end: the diagram does not match the circuit's matrix")
+        info = self.add_diagram(name, json.dumps(d))
+        info["message"] = msg
+        return info
+
+    def searched_board(self, a: dict) -> tuple[dict, float]:
+        e = self.get_diagram(a)
+        b = a.get("board") or {}
+        key = json.dumps([e["id"], b, bool(a.get("external_fixes"))], sort_keys=True)
+        with self.lock:
+            if key in self.searched:
+                return self.searched[key], 0.0
+        opts = {k: b[k] for k in ("factory", "max_t", "max_s", "max_width", "max_height") if k in b}
+        t0 = time.time()
+        r = core.search(e["text"], external_fixes=bool(a.get("external_fixes")), **opts)
+        with self.lock:
+            self.searched[key] = r
+        return r, time.time() - t0
+
+    def fixed_board(self, a: dict) -> dict:
+        e = self.get_diagram(a)
+        b = a.get("board") or {}
+        spec = {k: b[k] for k in ("cols", "rows", "c", "r", "t_factories", "s_sources", "factory") if k in b}
+        return core.board_family(inputs=len(e["json"]["inputs"]), outputs=len(e["json"]["outputs"]), **spec)
+
+    @staticmethod
+    def is_search(a: dict) -> bool:
+        return (a.get("board") or {}).get("kind", "search") == "search"
+
+    def board(self, a: dict) -> dict:
+        extra: dict[str, Any] = {}
+        if self.is_search(a):
+            r, secs = self.searched_board(a)
+            b = r["board"]
+            extra = {"search": r["summary"], "label": r["summary"]["label"], "seconds": secs}
+        else:
+            b = self.fixed_board(a)
+        text = json.dumps(b)
+        return {"board": b, "text": core.board_render(text), "width": b["width"], "height": b["height"],
+                "slots": sum(row.count("S") for row in b["tiles"]), "problems": core.board_check(text), **extra}
+
+    def run(self, a: dict) -> dict:
+        e = self.get_diagram(a)
+        order = a.get("order", "all")
+        ext = bool(a.get("external_fixes"))
+        t0 = time.time()
+        label = None
+        if self.is_search(a) and order == "all":
+            r, _ = self.searched_board(a)
+            sch, label = r["schedule"], r["summary"]["label"]
+        else:
+            b = self.searched_board(a)[0]["board"] if self.is_search(a) else self.fixed_board(a)
+            problems = core.board_check(b)
+            if problems:
+                raise ApiError(f"the board is invalid: {problems[0]}")
+            sch = core.place(e["text"], b, order, None, ext)
+        info = {"mode": "placement", "diagram": e["name"], "board": label, "seconds": time.time() - t0,
+                "orders": sch.get("orders", [])}
+        name = a.get("name") or (e["name"] if order == "all" else f"{e['name']} · {order}")
+        return self.add_run(name, sch, info)
+
+    def open(self, a: dict) -> dict:
+        f = json.loads(a["text"])
+        if f.get("format") != "lattice-schedule" or not isinstance(f.get("spiders"), list):
+            raise ApiError("not a schedule (lattice-schedule version 3) file")
+        if "instructions" not in f:
+            from .schedule import schedule_file
+            f = schedule_file(f)
+        return self.add_run(a.get("name") or "opened", f, {"mode": "opened"})
+
+    def check(self, a: dict) -> dict:
+        from .schedule_replay import check
+        from .volume_check import check_volume
+        with self.lock:
+            r = self.get_run(int(a["run"]))
+        findings = check_volume(r["file"])
+        status, message = check(r["file"])
+        with self.lock:
+            r["check"] = findings
+            r["replay"] = {"status": status, "message": message}
+            return self.run_info(r)
+
+    def delete(self, a: dict) -> dict:
+        with self.lock:
+            self.runs = [r for r in self.runs if r["id"] != int(a["run"])]
+        return self.state(a)
+
+    # ------------------------------------------------------------ pages
+    def view(self, q: dict) -> str:
+        ids = [int(x) for x in q.get("runs", [""])[0].split(",") if x.strip().isdigit()]
+        with self.lock:
+            runs = [(r["name"], r["file"]) for r in (self.get_run(i) for i in ids[:2])]
+        if q.get("mode", [""])[0] == "layers":
+            return layers_page(runs) if runs else page("viz.html")
+        return volume_page(runs[-1][1] if runs else None)
+
+    def download(self, what: str) -> tuple[str, str, str]:
+        rid, _, ext = what.partition(".")
+        with self.lock:
+            r = self.get_run(int(rid))
+        if ext == "lli":
+            return f"schedule-{rid}.lli", "\n".join(r["file"]["instructions"]) + "\n", "text/plain; charset=utf-8"
+        if ext == "json":
+            return f"schedule-{rid}.json", json.dumps(r["file"]) + "\n", "application/json"
+        raise ApiError("bad download")
+
+
+API = {"state", "fixture", "diagram", "compile", "board", "run", "open", "check", "delete"}
+
+
+def handler(app: App):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:
+            pass
+
+        def send(self, code: int, body: str, mime: str, extra: dict | None = None) -> None:
+            data = body.encode()
+            self.send_response(code)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self) -> None:
+            u = urlparse(self.path)
+            try:
+                if u.path == "/":
+                    self.send(200, page("app.html"), "text/html; charset=utf-8")
+                elif u.path == "/view":
+                    self.send(200, app.view(parse_qs(u.query)), "text/html; charset=utf-8")
+                elif u.path.startswith("/download/"):
+                    name, text, mime = app.download(u.path[len("/download/"):])
+                    self.send(200, text, mime, {"Content-Disposition": f'attachment; filename="{name}"'})
+                elif u.path.startswith("/api/"):
+                    self.api(u.path[5:], {})
+                else:
+                    self.send(404, "not found", "text/plain")
+            except (ApiError, ValueError) as e:
+                self.send(404, str(e), "text/plain")
+
+        def do_POST(self) -> None:
+            u = urlparse(self.path)
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(n).decode() if n else ""
+            try:
+                args = json.loads(body) if body.strip() else {}
+            except json.JSONDecodeError:
+                args = {}
+            if u.path.startswith("/api/"):
+                self.api(u.path[5:], args)
+            else:
+                self.send(404, "not found", "text/plain")
+
+        def api(self, what: str, args: dict) -> None:
+            if what not in API:
+                self.send(400, json.dumps({"error": f"unknown request {what}"}), "application/json")
+                return
+            try:
+                out = getattr(app, what)(args)
+                self.send(200, json.dumps(out), "application/json")
+            except (ApiError, ValueError, KeyError, OSError) as e:
+                msg = str(e) if not isinstance(e, KeyError) else f"missing {e}"
+                self.send(400, json.dumps({"error": msg}), "application/json")
+
+    return H
+
+
+def serve(port: int = 8765, examples: str | None = None, open_browser: bool = False) -> None:
+    fixtures = Path(examples) if examples else (REPO_FIXTURES if REPO_FIXTURES.is_dir() else None)
+    app = App(fixtures)
+    srv = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
+    url = f"http://127.0.0.1:{port}/"
+    print(f"GUI at {url}  (Ctrl-C to stop)")
+    if fixtures:
+        print(f"  example diagrams: {fixtures}")
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass

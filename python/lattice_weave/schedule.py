@@ -1,4 +1,4 @@
-"""Schedule writer: a ``lattice-volume`` file as a step-by-step list of
+"""Schedule writer: a packed volume (the packer's output) as a step-by-step list of
 lattice-surgery operations, in the LS-instruction style of liblsqecc (the
 compiler behind latticesurgery.com).
 
@@ -46,8 +46,8 @@ Cell = tuple[int, int, int]
 
 def write_schedule(f: dict[str, Any]) -> list[str]:
     """The schedule of a volume file, as lines."""
-    if (f.get("format"), f.get("version")) not in (("lattice-volume", 1), ("lattice-schedule", 3)):
-        raise ValueError("not a lattice-volume version 1 or lattice-schedule version 3 file")
+    if (f.get("format"), f.get("version")) != ("lattice-schedule", 3):
+        raise ValueError("not a lattice-schedule version 3 file")
     b, d = f["board"], f["diagram"]
     width, steps = b["width"], f["steps"]
     orient = tuple(f.get("patches", "XZ"))

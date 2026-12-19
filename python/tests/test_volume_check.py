@@ -1,13 +1,13 @@
 """Spider placement (first version): every placement passes the volume
 checker, and the checker catches each kind of broken volume.
 
-Volumes are made with the Rust tool (`target/release/weave place`); the
-tests are skipped if it has not been built (`cargo build --release`).
+Volumes are made by the Rust core (``lattice_weave._core``); the tests are
+skipped if it has not been built (``pip install -e .``).
 """
 
 import copy
 import json
-import subprocess
+import importlib.util
 from pathlib import Path
 
 import pytest
@@ -16,26 +16,25 @@ from lattice_weave.readers import Diagram
 from lattice_weave.volume_check import check_volume
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOL = ROOT / "target/release/weave"
 FIXTURES = ROOT / "crates/lattice-weave/tests/fixtures/diagrams"
+EXT = "clifford-q5-s1"  # also packed with external fixes
+HAS_CORE = importlib.util.find_spec("lattice_weave._core") is not None
 
-pytestmark = pytest.mark.skipif(not TOOL.exists(), reason="build the Rust tool first: cargo build --release")
+pytestmark = pytest.mark.skipif(not HAS_CORE, reason="build the Rust core first: pip install -e .")
 
 
 @pytest.fixture(scope="module")
-def volumes(tmp_path_factory) -> dict[str, dict]:
-    tmp = tmp_path_factory.mktemp("volumes")
+def volumes() -> dict[str, dict]:
+    """The board search's packing of every fixture, as a schedule without
+    its instructions (the packer's own output)."""
+    from lattice_weave import core
     out = {}
     for d in sorted(FIXTURES.glob("*.json")):
         if d.stem.startswith("bench"):
             continue
-        p = tmp / f"{d.stem}.vol.json"
-        subprocess.run([str(TOOL), "place", str(d), "-o", str(p)], check=True, capture_output=True)
-        out[d.stem] = json.loads(p.read_text())
-    ext = tmp / "ext.vol.json"
-    subprocess.run([str(TOOL), "place", str(FIXTURES / "clifford-q5-s1.json"), "--external-fixes", "-o", str(ext)],
-                   check=True, capture_output=True)
-    out["clifford-q5-s1-ext"] = json.loads(ext.read_text())
+        out[d.stem] = core.search(d.read_text(), instructions=False)["schedule"]
+    out[EXT + "-ext"] = core.search((FIXTURES / f"{EXT}.json").read_text(), instructions=False,
+                                    external_fixes=True)["schedule"]
     return out
 
 

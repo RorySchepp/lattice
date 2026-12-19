@@ -7,3 +7,4 @@ __pycache__/
 .pytest_cache/
 target/
 node_modules/
+python/lattice_weave/*.so

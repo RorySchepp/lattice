@@ -1,13 +1,13 @@
 """Schedules: every placement's schedule, replayed by the separate replay
 checker, is the source circuit; the replay notices broken schedules.
 
-Volumes are made with the Rust tool (`target/release/weave place`); those
-tests are skipped if it has not been built (`cargo build --release`).
+Volumes are made by the Rust core (``lattice_weave._core``); those tests
+are skipped if it has not been built (``pip install -e .``).
 """
 
 import copy
 import json
-import subprocess
+import importlib.util
 from pathlib import Path
 
 import numpy as np
@@ -17,26 +17,25 @@ from lattice_weave.schedule import write_schedule
 from lattice_weave.schedule_replay import overlap, qasm_unitary, replay
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOL = ROOT / "target/release/weave"
 FIXTURES = ROOT / "crates/lattice-weave/tests/fixtures/diagrams"
+EXT = "clifford-q3-s1"  # also packed with external fixes
+HAS_CORE = importlib.util.find_spec("lattice_weave._core") is not None
 MAX_PATCHES = 22  # state vectors of 2^22 amplitudes: a second or two each
-needs_tool = pytest.mark.skipif(not TOOL.exists(), reason="build the Rust tool first: cargo build --release")
+needs_tool = pytest.mark.skipif(not HAS_CORE, reason="build the Rust core first: pip install -e .")
 
 
 @pytest.fixture(scope="module")
-def volumes(tmp_path_factory) -> dict[str, dict]:
-    tmp = tmp_path_factory.mktemp("volumes")
+def volumes() -> dict[str, dict]:
+    """The board search's packing of every fixture, as a schedule without
+    its instructions (the packer's own output)."""
+    from lattice_weave import core
     out = {}
     for d in sorted(FIXTURES.glob("*.json")):
         if d.stem.startswith("bench"):
             continue
-        p = tmp / f"{d.stem}.vol.json"
-        subprocess.run([str(TOOL), "place", str(d), "-o", str(p)], check=True, capture_output=True)
-        out[d.stem] = json.loads(p.read_text())
-    ext = tmp / "ext.vol.json"
-    subprocess.run([str(TOOL), "place", str(FIXTURES / "clifford-q3-s1.json"), "--external-fixes", "-o", str(ext)],
-                   check=True, capture_output=True)
-    out["clifford-q3-s1-ext"] = json.loads(ext.read_text())
+        out[d.stem] = core.search(d.read_text(), instructions=False)["schedule"]
+    out[EXT + "-ext"] = core.search((FIXTURES / f"{EXT}.json").read_text(), instructions=False,
+                                    external_fixes=True)["schedule"]
     return out
 
 

@@ -2334,7 +2334,8 @@ impl Placed {
         [xy % self.width as u32, xy / self.width as u32, c / a + 1]
     }
 
-    /// The `lattice-volume` file: board, diagram, every spider's cells and
+    /// The packed volume as a `lattice-schedule` file without its instructions
+    /// (the Python schedule writer adds them): board, diagram, every spider's cells and
     /// pipes, the Hadamard pipe of each wire, the injections.
     pub fn to_json(
         &self,
@@ -2378,8 +2379,8 @@ impl Placed {
             })
             .collect();
         Ok(json!({
-            "format": "lattice-volume",
-            "version": 1,
+            "format": "lattice-schedule",
+            "version": 3,
             "fixes": if fixes_external { "external" } else { "reserved" },
             "blocks": "letters per cell for its x, y, t boundaries; qubit patches at inputs and outputs have X boundaries on their x faces",
             "order": self.order,

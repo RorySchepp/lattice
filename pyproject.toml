@@ -1,11 +1,11 @@
 [build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
 
 [project]
 name = "lattice-weave"
 version = "0.1.0"
-description = "Lattice Weave: a lattice-surgery spider compiler (Python side)"
+description = "Lattice Weave: a lattice-surgery spider compiler"
 requires-python = ">=3.11"
 dependencies = ["pyzx>=0.10", "numpy"]
 
@@ -13,13 +13,18 @@ dependencies = ["pyzx>=0.10", "numpy"]
 dev = ["pytest"]
 
 [project.scripts]
+weave = "lattice_weave.cli:main"
 weave-frontend = "lattice_weave.frontend:main"
 weave-check = "lattice_weave.volume_check:main"
-weave-schedule = "lattice_weave.schedule:main"
 weave-replay = "lattice_weave.schedule_replay:main"
 
-[tool.setuptools.packages.find]
-where = ["python"]
+[tool.maturin]
+# The Rust core (crates/lattice-weave) through its bindings
+# (crates/weave-py), as lattice_weave._core.
+manifest-path = "crates/weave-py/Cargo.toml"
+python-source = "python"
+module-name = "lattice_weave._core"
+features = ["pyo3/extension-module"]
 
 [tool.pytest.ini_options]
 testpaths = ["python/tests"]

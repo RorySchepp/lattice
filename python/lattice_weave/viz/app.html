@@ -142,23 +142,19 @@ h q[2];
     <h2><span class="n">2</span>Board</h2>
     <select id="b-kind" aria-label="Board">
       <option value="search" selected>Board search (smallest packed volume)</option>
-      <option value="family">Board family</option>
-      <option value="column">Column layout</option>
-      <option value="random">Random board</option>
+      <option value="family">Fixed board</option>
     </select>
     <div class="pane" id="b-search">
-      <div class="info">Packs every candidate board of the family once (greedy order), then the best three with every order, and keeps the smallest volume.</div>
+      <div class="info">Walks board sizes, patterns and the number of T factories and S sources from small boards, packing each greedily, then gives the best three every order and keeps the smallest volume.</div>
       <div class="row">
-        <div><label>T ports</label><input type="number" id="s-t" value="2" min="0"></div>
-        <div><label>S sources</label><input type="number" id="s-s" value="1" min="0"></div>
+        <div><label>Most T factories</label><input type="number" id="s-t" value="6" min="1"></div>
+        <div><label>Most S sources</label><input type="number" id="s-s" value="3" min="1"></div>
       </div>
       <div class="row">
         <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
         <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
       </div>
-      <label class="check"><input type="checkbox" id="s-full"> Full search (every board; slower)</label>
     </div>
-    <div class="pane" id="b-column"><label>Slot columns</label><input type="number" id="b-columns" value="20" min="2"></div>
     <div class="pane" id="b-family">
       <div class="row">
         <div><label>Columns</label><select id="b-cols"><option>single</option><option>paired</option></select></div>
@@ -169,15 +165,12 @@ h q[2];
         <div><label>Slot rows</label><input type="number" id="b-r" value="4" min="1"></div>
       </div>
       <div class="row">
-        <div><label>T ports</label><input type="number" id="b-t" value="2" min="0"></div>
+        <div><label>T factories</label><input type="number" id="b-t" value="2" min="0"></div>
         <div><label>S sources</label><input type="number" id="b-s" value="1" min="0"></div>
-        <div><label>Port layout</label><select id="b-place"><option>spread</option><option>top-bottom</option><option>near-inputs</option></select></div>
       </div>
     </div>
-    <div class="pane" id="b-random"><label>Seed</label><input type="number" id="b-seed" value="1" min="0"></div>
     <div class="row" id="b-factory">
-      <div><label>Factory rate</label><input type="number" id="b-rate" value="1" min="1"></div>
-      <div><label>Storage</label><input type="number" id="b-storage" value="1" min="1"></div>
+      <div><label>Steps per T state</label><input type="number" id="b-period" value="10" min="1" title="A T factory (5×3 tiles) holds one state; it is full this many steps after it was last used."></div>
     </div>
     <label class="check"><input type="checkbox" id="external"> External fixes (for comparison only)</label>
     <div class="info" id="board-info"></div>
@@ -274,7 +267,6 @@ function showDiagram(x) {
     `${x.inputs} in / ${x.outputs} out · ${esc(x.level ?? "")}` + (x.source?.gates ? ` · circuit: ${x.source.qubits} qubits, ${x.source.gates} gates` : "");
 }
 function clearBoard() { $("board-info").textContent = ""; $("board-text").hidden = true; $("search-table").innerHTML = ""; }
-$("b-columns").addEventListener("input", () => ($("b-columns").dataset.touched = "1"));
 
 // ---------------------------------------------------------------- circuit
 let diagramFile = null;  // {name, text} from the Diagram file tab
@@ -305,23 +297,19 @@ async function circuitDiagram() {
 // ---------------------------------------------------------------- board
 function boardArgs() {
   const kind = $("b-kind").value;
-  const b = { kind, rate: +$("b-rate").value, storage: +$("b-storage").value };
-  if (kind === "column") b.columns = +$("b-columns").value;
+  const b = { kind, factory: { period: Math.max(1, +$("b-period").value) } };
   if (kind === "family") Object.assign(b, { cols: $("b-cols").value, rows: $("b-rows").value, c: +$("b-c").value, r: +$("b-r").value,
-    t_ports: +$("b-t").value, s_sources: +$("b-s").value, placement: $("b-place").value });
-  if (kind === "random") b.seed = +$("b-seed").value;
+    t_factories: +$("b-t").value, s_sources: +$("b-s").value });
   if (kind === "search") {
-    Object.assign(b, { t_ports: +$("s-t").value, s_sources: +$("s-s").value });
+    Object.assign(b, { max_t: +$("s-t").value, max_s: +$("s-s").value });
     if ($("s-w").value !== "") b.max_width = +$("s-w").value;
     if ($("s-h").value !== "") b.max_height = +$("s-h").value;
-    if ($("s-full").checked) b.full = true;
   }
   return b;
 }
 function showKind() {
   const k = $("b-kind").value;
-  ["column", "family", "random", "search"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
-  $("b-factory").style.display = k === "random" ? "none" : "";
+  ["family", "search"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
   clearBoard();
 }
 $("b-kind").onchange = showKind; showKind();
@@ -334,8 +322,8 @@ function showBoard(r) {
   if (!r.search) { $("search-table").innerHTML = ""; return; }
   const sm = r.search, top = sm.candidates.slice().sort((a, b) => a.volume - b.volume || a.index - b.index).slice(0, 8);
   $("search-table").innerHTML = `<table class="cands"><tr><th>Board</th><th>Size</th><th class="n">Greedy</th><th class="n">Best</th><th>Order</th></tr>` +
-    top.map((c) => `<tr class="${c.index === sm.best ? "best" : ""}" title="${esc(`${c.cols}/${c.rows}, ${c.c}×${c.r} slots, ${c.placement}, slack ${c.sigma}`)}">` +
-      `<td>${c.cols[0]}/${c.rows[0]} ${c.c}×${c.r} ${esc(c.placement)}</td><td>${c.width}×${c.height}</td>` +
+    top.map((c) => `<tr class="${c.index === sm.best ? "best" : ""}" title="${esc(`${c.cols}/${c.rows}, ${c.c}×${c.r} slots, ${c.t_factories} T factories, ${c.s_sources} S sources`)}">` +
+      `<td>${c.cols[0]}/${c.rows[0]} ${c.c}×${c.r} T${c.t_factories} S${c.s_sources}</td><td>${c.width}×${c.height}</td>` +
       `<td class="n">${c.screen_volume}</td><td class="n">${c.finalist ? c.volume : ""}</td><td>${c.finalist ? esc(c.order) : ""}</td></tr>`).join("") +
     `</table><div class="info">${sm.candidates.length} boards packed; the 8 smallest by volume. Finalists got every order; the chosen board is highlighted.</div>`;
 }
@@ -347,9 +335,8 @@ $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   status("Compiling the circuit…", false, true);
   const d = await circuitDiagram();
   showDiagram(d);
-  if ($("b-kind").value === "column" && !$("b-columns").dataset.touched) $("b-columns").value = d.spiders + 8;
   status($("b-kind").value === "search" ? "Searching boards and packing…" : "Packing…", false, true);
-  const order = $("order").value === "shuffled" ? String(Math.max(1, +$("seed").value)) : $("order").value;
+  const order = $("order").value === "shuffled" ? `shuffled-${Math.max(1, +$("seed").value)}` : $("order").value;
   const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked };
   const r = await api("run", { ...args, order });
   S.selected = [r.id];

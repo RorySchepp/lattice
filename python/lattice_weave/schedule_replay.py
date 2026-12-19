@@ -207,6 +207,24 @@ def overlap(a: np.ndarray, b: np.ndarray) -> float:
     return float(abs(np.vdot(a, b)) / (np.linalg.norm(a) * np.linalg.norm(b)))
 
 
+def check(schedule: dict, max_patches: int = 22) -> tuple[str, str]:
+    """Replay a schedule's instructions against the circuit it carries:
+    (status, message), status one of equal, differs, too large, no circuit."""
+    qasm = ((schedule.get("diagram") or {}).get("source") or {}).get("qasm")
+    if qasm is None:
+        return "no circuit", "no circuit to compare with"
+    try:
+        m, peak = replay(list(schedule["instructions"]), max_patches)
+    except MemoryError as e:
+        return "too large", f"too large to replay ({e})"
+    except ValueError as e:
+        return "differs", f"FAILS ({e})"
+    ov = overlap(qasm_unitary(qasm), m)
+    ok = ov > 1 - 1e-9
+    return ("equal" if ok else "differs"), (f"{'equals the circuit' if ok else 'DIFFERS from the circuit'} "
+                                            f"(overlap {ov:.9f}, at most {peak} patches at once)")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="weave-replay", description=__doc__.split("\n\n")[0])
     ap.add_argument("schedule", help="a lattice-schedule JSON file, or an instruction list as text")

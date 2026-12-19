@@ -1,8 +1,7 @@
-"""Checker for the spider-placement compiler's volume files (first version).
-It also reads schedule files (``lattice-schedule`` version 3), which hold
-the whole volume.
+"""Checker for the spider-placement compiler's schedule files
+(``lattice-schedule`` version 3), on the volume they hold.
 
-A ``lattice-volume`` file gives, per spider, the spacetime cells it owns and
+A schedule file gives, per spider, the spacetime cells it owns and
 the pipes between them, one Hadamard pipe per diagram wire, and the T/S
 injections. This checker shares no code with the compiler; it reuses only
 the board and diagram readers (readers.py). It checks:
@@ -15,7 +14,8 @@ the board and diagram readers (readers.py). It checks:
 - Phases: a T spider has one T injection and (with reserved fixes) one fix
   from an S source in a later step; an S spider has one S injection; others
   have none. Injection cells are the spider's own and touch the source tile.
-  T port stock (rate and storage) and one S state per source per step.
+  T factories (one state, full `period` steps after it was last taken)
+  and one S state per source per step.
 - Boundaries: an input spider owns its input tile at step 1, an output
   spider its output tile at the last step.
 - Flow: a T is injected after every R10 predecessor's region has ended; a
@@ -80,8 +80,8 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
         if len(out) < 200:
             out.append({"rule": rule, "message": msg, "at": at})
 
-    if (f.get("format"), f.get("version")) not in (("lattice-volume", 1), ("lattice-schedule", 3)):
-        bad("Format", "not a lattice-volume version 1 or lattice-schedule version 3 file")
+    if (f.get("format"), f.get("version")) != ("lattice-schedule", 3):
+        bad("Format", "not a lattice-schedule version 3 file")
         return out
     b = Board(f["board"])
     d = Diagram(f["diagram"])
@@ -210,17 +210,18 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
     for (src, step), k in src_takes.items():
         if k > 1:
             bad("Phases", f"S source {src} gives {k} states in step {step}")
-    for pi, (_, rate, storage, init) in enumerate(b.t_ports):
-        stock, timer = init, rate
+    for pi, (_, period, _) in enumerate(b.t_ports):
+        full, timer = False, period
         for step in range(1, n_steps + 1):
             k = port_takes.get((pi, step), 0)
-            if k > stock:
-                bad("Phases", f"T port {pi} gives {k} T states in step {step} with {stock} in stock")
-            stock -= min(k, stock)
-            timer = max(timer - 1, 0)
-            if timer == 0:
-                stock = min(stock + 1, storage)
-                timer = rate
+            if k > int(full):
+                bad("Phases", f"T port {pi} gives {k} T states in step {step} with {int(full)} ready")
+            if k:
+                full, timer = False, period
+            if not full:
+                timer -= 1
+                if timer == 0:
+                    full = True
 
     # Boundaries.
     for q, (s, _) in enumerate(d.inputs):
