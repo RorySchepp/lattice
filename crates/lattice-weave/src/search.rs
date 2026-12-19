@@ -49,6 +49,9 @@ pub struct SearchOptions {
     /// The router's height weight for every pack (see
     /// [`PlaceOptions::height_weight`]; `None`: breadth-first).
     pub height_weight: Option<f64>,
+    /// Learned router costs for every pack (see
+    /// [`PlaceOptions::route_costs`]).
+    pub route_costs: Option<Vec<f64>>,
 }
 
 impl Default for SearchOptions {
@@ -63,6 +66,7 @@ impl Default for SearchOptions {
             threads: 0,
             seeds: Vec::new(),
             height_weight: None,
+            route_costs: None,
         }
     }
 }
@@ -262,6 +266,7 @@ fn screen(
                             max_steps: 0,
                             beat: Some(beat.clone()),
                             height_weight: o.height_weight,
+                            route_costs: o.route_costs.clone(),
                         };
                         let r = place::place(d, b, &po).ok();
                         if let Some(p) = &r {
@@ -396,6 +401,7 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
                             max_steps: 0,
                             beat: Some(beat.clone()),
                             height_weight: o.height_weight,
+                            route_costs: o.route_costs.clone(),
                         };
                         let r = place::place(d, b, &po);
                         if let Ok(p) = &r {

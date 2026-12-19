@@ -42,6 +42,9 @@ def _search_options(a: argparse.Namespace) -> dict:
         o["max_height"] = a.max_height
     if getattr(a, "height_weight", None) is not None:
         o["height_weight"] = a.height_weight
+    if getattr(a, "route_costs", None):
+        from .route_model.costs import load
+        o["route_costs"] = load(a.route_costs)
     return o
 
 
@@ -53,12 +56,12 @@ def cmd_place(a: argparse.Namespace) -> int:
     if a.board:
         board = json.loads(_read(a.board))
         sch = core.place(diagram, board, a.order, given, a.external_fixes,
-                         height_weight=a.height_weight)
+                         **_route_options(a))
     elif a.order != "all" or given:
         r = core.search(diagram, instructions=False, **_search_options(a))
         board, summary = r["board"], r["summary"]
         sch = core.place(diagram, board, a.order, given, a.external_fixes,
-                         height_weight=a.height_weight)
+                         **_route_options(a))
     else:
         r = core.search(diagram, **_search_options(a))
         board, sch, summary = r["board"], r["schedule"], r["summary"]
@@ -136,6 +139,12 @@ def cmd_serve(a: argparse.Namespace) -> int:
     return 0
 
 
+def _route_options(a: argparse.Namespace) -> dict:
+    """The router options of ``place``: a height weight or learned costs."""
+    o = _search_options(a)
+    return {k: o[k] for k in ("height_weight", "route_costs") if k in o}
+
+
 def cmd_bench(a: argparse.Namespace) -> int:
     from .bench import main as bench_main
     return bench_main(a)
@@ -161,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--height-weight", type=float,
                    help="weighted routing: a cell costs 1 + W per layer above the oldest the router "
                         "sees, new layers only as a last resort (default: breadth-first)")
+    p.add_argument("--route-costs", metavar="FILE",
+                   help="weighted routing with learned cell costs (a weave-route-tune file)")
     p.add_argument("-o", "--output", help="write the schedule (JSON) here")
     p.add_argument("--lli", help="write the instruction list (text) here")
     p.add_argument("--board-out", help="write the board here")
@@ -193,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--only", help="only diagrams whose name contains this")
     p.add_argument("--no-check", action="store_true", help="skip the checker and the replay")
     p.add_argument("--height-weight", type=float, help="weighted routing (as for place)")
+    p.add_argument("--route-costs", metavar="FILE", help="learned router costs (as for place)")
     p.add_argument("-o", "--output", help="write the results (JSON) here")
     p.set_defaults(fn=cmd_bench)
 

@@ -34,6 +34,7 @@ python/lattice_weave/
   bench.py                `weave bench`
   board_model/            learned board picker: features, data set, PyTorch model
   order_model/            learned placement order: graph network policy, imitation + REINFORCE
+  route_model/            learned router costs: cell features, CMA-ES tuning
   viz/                    GUI page and the viewer (board by step, 3D volume)
 bench/diagrams/           scale circuits (8-32 qubits) for `weave bench`
 tools/                    viewer acceptance (check-all.sh, check.js)
@@ -195,6 +196,31 @@ draws orders from the policy, packs them in parallel threads, and rewards
 ModelOrder(path, samples=8))` packs with the policy's orders and keeps the
 best. In the GUI, choose **Learned order** under Packing (or start with
 `weave serve --order-model models/order.pt`).
+
+### Learned router costs
+
+`lattice_weave.route_model` tunes the router's cell prices. With
+`route_costs` (one weight per `core.route_features()`: height in the
+window, top layer, slot, port, beside a port, crowding in the layer and
+above/below), the router finds paths by Dijkstra, a cell of the built
+volume costing `max(0.05, 1 + Σ θᵢ·fᵢ)` and new layers only as a last
+resort (as with `--height-weight`). All zeros prices every cell alike.
+There are only seven weights, and the packer is not differentiable, so
+CMA-ES tunes them on packed volumes (numpy, no PyTorch):
+
+```bash
+weave-order-data -o data/orders.jsonl --circuits 2000 --shuffles 0   # circuits and boards
+weave-route-tune -o models/route.json --data data/orders.jsonl --generations 60
+weave-route-eval models/route.json --data data/orders.jsonl          # its held-out circuits
+weave-route-eval models/route.json --set scale --orders portfolio --height-weight 0
+weave place circuit.json --route-costs models/route.json
+```
+
+Each generation packs `--batch` training circuits with every candidate
+and scores `log(volume / breadth-first volume)`, the same circuits for all
+candidates. `--orders portfolio` tunes for the best of every order (slower
+than the default, greedy). The router still checks every rule, so the
+weights can cost volume but never give a wrong layout.
 
 ### Benchmark
 

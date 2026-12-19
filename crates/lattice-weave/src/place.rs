@@ -150,6 +150,38 @@ pub struct PlaceOptions {
     /// whole window, cells in the new layers priced above any path that
     /// avoids them (see [`Vol::cell_cost`]).
     pub height_weight: Option<f64>,
+    /// Learned router costs: one weight per [`ROUTE_FEATURES`] entry
+    /// (`θ`). `Some`: the weighted search of `height_weight` (which it
+    /// replaces), a cell of the built volume costing
+    /// `max(0.05, 1 + Σ θᵢ·fᵢ)` with its features `fᵢ` in `0..=1`. All
+    /// zeros prices every cell at 1, as `height_weight = 0` does.
+    pub route_costs: Option<Vec<f64>>,
+}
+
+/// The cell features the router's learned costs weigh
+/// ([`PlaceOptions::route_costs`]), each in `0..=1`:
+/// - `height`: height above the oldest layer the search sees, as a share
+///   of the window's built layers;
+/// - `top_layer`: in the top built layer (where columns start);
+/// - `slot`, `port`: the tile's class (else a lane);
+/// - `beside_port`: next to a T port tile;
+/// - `crowd_plane`: share of the 4 neighbours in its layer that are owned;
+/// - `crowd_vertical`: share of the cells above and below that are owned.
+pub const ROUTE_FEATURES: [&str; 7] = [
+    "height",
+    "top_layer",
+    "slot",
+    "port",
+    "beside_port",
+    "crowd_plane",
+    "crowd_vertical",
+];
+
+impl PlaceOptions {
+    /// Does the router price cells (Dijkstra) instead of counting them?
+    pub fn weighted(&self) -> bool {
+        self.height_weight.is_some() || self.route_costs.is_some()
+    }
 }
 
 impl Default for PlaceOptions {
@@ -160,6 +192,7 @@ impl Default for PlaceOptions {
             max_steps: 0,
             beat: None,
             height_weight: None,
+            route_costs: None,
         }
     }
 }
@@ -1087,7 +1120,8 @@ impl<'a> Vol<'a> {
         let mut stop = |s: &Self, c: u32, inf: u8, fr: u8| {
             (all || s.tstamp[c as usize] == tg) && stop(s, c, inf, fr)
         };
-        if let Some(w) = self.o.height_weight {
+        if self.o.weighted() {
+            let w = self.o.height_weight.unwrap_or(0.0);
             return self.search_weighted(v, seeds, tmin, w, stop);
         }
         self.gen += 1;
@@ -1179,9 +1213,42 @@ impl<'a> Vol<'a> {
         let t = self.t_of(c);
         if t >= self.fresh_from {
             fresh
+        } else if let Some(th) = &self.o.route_costs {
+            let f = self.route_features(c, tmin);
+            let x: f64 = th.iter().zip(f).map(|(a, b)| a * b).sum();
+            (1.0 + x).max(MIN_COST)
         } else {
             1.0 + w * f64::from(t - tmin)
         }
+    }
+
+    /// The top layer of the built volume (below the new layers, if any).
+    fn built_top(&self) -> u32 {
+        if self.fresh_from == NONE {
+            self.top
+        } else {
+            (self.fresh_from - 1).min(self.top)
+        }
+    }
+
+    /// [`ROUTE_FEATURES`] of cell `c` for a search over `tmin..`.
+    fn route_features(&self, c: u32, tmin: u32) -> [f64; 7] {
+        let t = self.t_of(c);
+        let bt = self.built_top();
+        let xy = self.xy_of(c) as usize;
+        let owned = |n: Option<u32>| n.is_some_and(|n| self.owner[n as usize] != NONE);
+        let plane = (0..4u8).filter(|&f| owned(self.nb(c, f))).count();
+        let vert = (4..6u8).filter(|&f| owned(self.nb(c, f))).count();
+        let b = |x: bool| if x { 1.0 } else { 0.0 };
+        [
+            f64::from(t.saturating_sub(tmin)) / f64::from(bt.saturating_sub(tmin).max(1)),
+            b(t == bt),
+            b(self.cls[xy] == Class::Slot),
+            b(matches!(self.cls[xy], Class::Port(_))),
+            b(self.near[xy] & 1 != 0),
+            plane as f64 / 4.0,
+            vert as f64 / 2.0,
+        ]
     }
 
     /// The price of one new-layer cell (see [`Self::cell_cost`]).
@@ -1189,12 +1256,16 @@ impl<'a> Vol<'a> {
         if self.fresh_from == NONE {
             return 0.0;
         }
-        let built_top = (self.fresh_from - 1).min(self.top);
+        let built_top = self.built_top();
         if built_top < tmin {
             return 1.0;
         }
         let cells = f64::from(built_top - tmin + 1) * self.a as f64;
-        let max_cost = 1.0 + w * f64::from(built_top - tmin);
+        let max_cost = match &self.o.route_costs {
+            // Features are at most 1: only positive weights can add.
+            Some(th) => (1.0 + th.iter().map(|x| x.max(0.0)).sum::<f64>()).max(MIN_COST),
+            None => 1.0 + w * f64::from(built_top - tmin),
+        };
         cells * max_cost + 1.0
     }
 
@@ -2135,7 +2206,7 @@ impl<'a> Vol<'a> {
             // Weighted router: the whole window, the new layers priced as a
             // last resort, so only what the built volume cannot hold goes
             // up; failing that, the plain retry below.
-            if self.o.height_weight.is_some() {
+            if self.o.weighted() {
                 self.fresh_from = frontier + 1;
                 let r = self.grow_in(v, self.tmin(), tries > 1);
                 self.fresh_from = NONE;
@@ -2724,6 +2795,10 @@ impl Placed {
 
 /// The multiplier for [`fdiv`] by `d` (Lemire, Kaser and Kurz, "Faster
 /// remainder by direct computation", 2019): exact for every `u32` dividend.
+/// The lowest price of a built cell under learned costs (Dijkstra needs
+/// positive costs; negative weights could otherwise reach zero).
+const MIN_COST: f64 = 0.05;
+
 fn fdiv_magic(d: u32) -> u64 {
     assert!(d >= 2, "fdiv needs a divisor of 2 or more");
     u64::MAX / u64::from(d) + 1

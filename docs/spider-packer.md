@@ -86,6 +86,11 @@ and reads off each block's letters, so that every spider keeps a Z block.
   (the window's cells times the highest built price), so a new cell is
   used only where the built volume has no way through; failing that, the
   plain retry in the fresh layers.
+- **Learned router costs** (`route_costs`, `--route-costs FILE`): the
+  same weighted search, a built cell costing `max(0.05, 1 + Σ θᵢ·fᵢ)`
+  over the features in `ROUTE_FEATURES` (each `0..=1`), and a new-layer
+  cell the window's cells times the highest possible built price, plus
+  one. The weights come from `weave-route-tune` (README).
 - Closing a spider trims its column down to the latest end of its R13
   predecessors; a neighbour whose last wire a job makes closes in that job,
   freeing its column tile.

@@ -1,0 +1,80 @@
+"""``weave-route-eval``: tuned router costs against breadth-first routing
+and uniform costs (every cell 1; the same as ``height_weight=0``).
+
+For each circuit, on its board: the volume with breadth-first routing, with
+uniform costs, with the tuned weights, and with each ``--height-weight``.
+Prints the geometric-mean volume of each against breadth-first, how many
+did not fit, and the time.
+
+    weave-route-eval models/route.json --data data/orders.jsonl   # its held-out circuits
+    weave-route-eval models/route.json --set scale --orders portfolio
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import multiprocessing
+import os
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from typing import Any
+
+from .tune import _init, pack, parse_orders
+
+Json = dict[str, Any]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="weave-route-eval", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("weights", help="weights file from weave-route-tune")
+    ap.add_argument("--data", action="append", default=[],
+                    help="weave-order-data file: its circuits the tuning held out; repeatable")
+    ap.add_argument("--set", action="append", default=[], choices=["fixtures", "scale"],
+                    help="the repository's diagrams (all of them); repeatable")
+    ap.add_argument("--orders", default="greedy", help="comma-separated, or 'portfolio' (default greedy)")
+    ap.add_argument("--height-weight", type=float, action="append", default=[],
+                    help="also compare this height weight; repeatable")
+    ap.add_argument("--t-factories", type=int, default=2)
+    ap.add_argument("--period", type=int, default=10)
+    ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
+    ap.add_argument("--json", action="store_true", help="print every row as JSON")
+    a = ap.parse_args(argv)
+
+    from . import costs
+
+    theta = costs.load(a.weights)
+    held = set(costs.meta(a.weights).get("held_out", []))
+    items = [it for it in costs.items(a.data, [], a.t_factories, a.period) if it["name"] in held]
+    items += costs.items([], a.set, a.t_factories, a.period)
+    if not items:
+        ap.error("no circuits: give --data (with the tuning's held-out circuits) or --set")
+    orders = parse_orders(a.orders)
+    modes: list[tuple[str, Any]] = [("breadth-first", None), ("uniform", "uniform"), ("tuned", theta)]
+    modes += [(f"height {w:g}", ("height", w)) for w in a.height_weight]
+
+    rows: dict[str, list] = {}
+    ctx = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=a.workers, mp_context=ctx, initializer=_init,
+                             initargs=(items,)) as ex:
+        for label, m in modes:
+            jobs = [(i, m, orders, 0) for i in range(len(items))]
+            rows[label] = list(ex.map(pack, jobs, chunksize=2))
+    base = rows["breadth-first"]
+    if a.json:
+        for i, it in enumerate(items):
+            print(json.dumps({"name": it["name"], **{k: v[i][0] for k, v in rows.items()}}))
+    print(f"{len(items)} circuits, orders {orders}")
+    print(f"{'routing':16} {'vs breadth-first':>17} {'did not fit':>12} {'time':>9}")
+    for label, r in rows.items():
+        both = [(x[0], b[0]) for x, b in zip(r, base) if x[0] is not None and b[0] is not None]
+        g = math.exp(sum(math.log(x / b) for x, b in both) / len(both)) if both else float("nan")
+        fails = sum(x[0] is None for x in r)
+        print(f"{label:16} {g:17.4f} {fails:12d} {sum(x[2] for x in r):8.1f}s")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

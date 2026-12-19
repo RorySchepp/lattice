@@ -25,6 +25,8 @@ weave-board-eval = "lattice_weave.board_model.evaluate:main"
 weave-order-data = "lattice_weave.order_model.data:main"
 weave-order-train = "lattice_weave.order_model.train:main"
 weave-order-eval = "lattice_weave.order_model.evaluate:main"
+weave-route-tune = "lattice_weave.route_model.tune:main"
+weave-route-eval = "lattice_weave.route_model.evaluate:main"
 
 [tool.maturin]
 # The Rust core (crates/lattice-weave) through its bindings

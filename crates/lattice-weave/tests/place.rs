@@ -268,3 +268,43 @@ fn weighted_routing_places_soundly_and_deterministically() {
         }
     }
 }
+
+#[test]
+fn learned_route_costs_of_zero_match_uniform_costs() {
+    // All-zero weights price every built cell at 1, as height weight 0 does.
+    for name in ["clifford-q4-s2", "fusion-q4-s1", "fusion-q6-s1"] {
+        let text = fs::read_to_string(format!("tests/fixtures/diagrams/{name}.json")).unwrap();
+        let d = Diagram::from_json(&text).unwrap();
+        let b = search::search(&d, &SearchOptions::default())
+            .unwrap()
+            .board()
+            .clone();
+        let uniform = PlaceOptions {
+            height_weight: Some(0.0),
+            ..PlaceOptions::default()
+        };
+        let zero = PlaceOptions {
+            route_costs: Some(vec![0.0; place::ROUTE_FEATURES.len()]),
+            ..PlaceOptions::default()
+        };
+        let json = |o: &PlaceOptions| {
+            place::place(&d, &b, o)
+                .ok()
+                .map(|p| p.to_json(&b.to_json(), &text, false).unwrap())
+        };
+        assert_eq!(json(&uniform), json(&zero), "{name}");
+        // Other weights, negative ones included, still give a whole layout.
+        let tuned = PlaceOptions {
+            route_costs: Some(vec![1.0, -0.5, 0.5, -2.0, 0.3, 0.8, -0.4]),
+            ..PlaceOptions::default()
+        };
+        if let Ok(p) = place::place(&d, &b, &tuned) {
+            let f = p.to_json(&b.to_json(), &text, false).unwrap();
+            assert_eq!(
+                f["wires"].as_array().unwrap().len(),
+                d.wires.len(),
+                "{name}"
+            );
+        }
+    }
+}

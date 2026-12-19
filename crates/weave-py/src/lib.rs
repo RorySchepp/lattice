@@ -107,10 +107,12 @@ fn portfolio() -> Vec<String> {
 /// Pack a diagram on a board. `order` is "all" (the portfolio; the best
 /// volume wins), greedy, frontier, index or shuffled-SEED; `given`, a
 /// priority list of spider ids, overrides it. `height_weight` switches the
-/// router to a weighted search (see `PlaceOptions::height_weight`). Returns JSON:
+/// router to a weighted search (see `PlaceOptions::height_weight`);
+/// `route_costs`, one weight per `route_features()`, prices cells by their
+/// features instead (see `PlaceOptions::route_costs`). Returns JSON:
 /// `{"volume": <lattice-schedule without instructions> or null, "log": [...]}`.
 #[pyfunction]
-#[pyo3(signature = (diagram, board, order="all", given=None, external_fixes=false, max_steps=0, height_weight=None))]
+#[pyo3(signature = (diagram, board, order="all", given=None, external_fixes=false, max_steps=0, height_weight=None, route_costs=None))]
 // The Python keyword arguments, one each.
 #[allow(clippy::too_many_arguments)]
 fn place(
@@ -122,6 +124,7 @@ fn place(
     external_fixes: bool,
     max_steps: u32,
     height_weight: Option<f64>,
+    route_costs: Option<Vec<f64>>,
 ) -> PyResult<String> {
     let d = Diagram::from_json(diagram).map_err(err)?;
     let b = Board::from_json(board).map_err(err)?;
@@ -133,6 +136,7 @@ fn place(
         external_fixes,
         max_steps,
         height_weight: check_weight(height_weight)?,
+        route_costs: check_costs(route_costs, height_weight)?,
         ..PlaceOptions::default()
     };
     let (best, log) = py.detach(|| match order {
@@ -166,6 +170,33 @@ fn check_weight(w: Option<f64>) -> PyResult<Option<f64>> {
         ))),
         w => Ok(w),
     }
+}
+
+/// Learned router costs: one finite weight per feature, and not with a
+/// height weight.
+fn check_costs(c: Option<Vec<f64>>, w: Option<f64>) -> PyResult<Option<Vec<f64>>> {
+    let Some(c) = c else { return Ok(None) };
+    if w.is_some() {
+        return Err(err("give height_weight or route_costs, not both"));
+    }
+    let n = packer::ROUTE_FEATURES.len();
+    if c.len() != n {
+        return Err(err(format!(
+            "route_costs needs {n} weights ({}), not {}",
+            packer::ROUTE_FEATURES.join(", "),
+            c.len()
+        )));
+    }
+    if let Some(x) = c.iter().find(|x| !x.is_finite()) {
+        return Err(err(format!("route_costs must be finite numbers, not {x}")));
+    }
+    Ok(Some(c))
+}
+
+/// The names of the cell features `route_costs` weighs, in order.
+#[pyfunction]
+fn route_features() -> Vec<&'static str> {
+    packer::ROUTE_FEATURES.to_vec()
 }
 
 /// Start boards for the search: `seeds`, a list of `{cols, rows, c, r}`.
@@ -216,6 +247,14 @@ fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
         threads: uo(&v, "threads", 0) as usize,
         seeds: seeds(&v)?,
         height_weight: check_weight(v["height_weight"].as_f64())?,
+        route_costs: match v.get("route_costs") {
+            None | Some(Value::Null) => None,
+            Some(x) => {
+                let c: Vec<f64> = serde_json::from_value(x.clone())
+                    .map_err(|_| err("route_costs: expected a list of numbers"))?;
+                check_costs(Some(c), v["height_weight"].as_f64())?
+            }
+        },
     };
     let r = py.detach(|| board_search::search(&d, &o)).map_err(err)?;
     let bj = r.board().to_json();
@@ -240,5 +279,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(portfolio, m)?)?;
     m.add_function(wrap_pyfunction!(place, m)?)?;
     m.add_function(wrap_pyfunction!(search, m)?)?;
+    m.add_function(wrap_pyfunction!(route_features, m)?)?;
     Ok(())
 }
