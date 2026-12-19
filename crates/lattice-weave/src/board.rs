@@ -1,4 +1,4 @@
-//! Boards: the file format and the validity checks B1--B4 (spec, Section "Board").
+//! Boards: the file format and the validity checks B1--B3.
 //!
 //! Coordinates are `(x, y)` with `x` to the right and `y` counted downward,
 //! tiles stored row-major. A board file is JSON; see `docs/formats.md`.
@@ -9,13 +9,15 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub const FORMAT: &str = "lattice-board";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tile {
     Slot,
     Lane,
     Dead,
+    /// Part of a T factory's footprint: no spider may use it.
+    Factory,
 }
 
 impl Tile {
@@ -24,6 +26,7 @@ impl Tile {
             Tile::Slot => 'S',
             Tile::Lane => '.',
             Tile::Dead => '#',
+            Tile::Factory => 'F',
         }
     }
 
@@ -32,6 +35,7 @@ impl Tile {
             'S' => Some(Tile::Slot),
             '.' => Some(Tile::Lane),
             '#' => Some(Tile::Dead),
+            'F' => Some(Tile::Factory),
             _ => None,
         }
     }
@@ -56,27 +60,20 @@ impl fmt::Display for Pos {
     }
 }
 
-/// A T port: a lane tile on the board's edge where a factory outside the board
-/// delivers T states. One state every `rate` steps, at most `storage` held.
+/// A T port: the lane tile where a T factory hands over its states. The
+/// factory occupies `factory` (tiles of type `F`, part of the board and so of
+/// the volume) and makes one T state every `period` steps, holding at most
+/// one: the first is ready after `period` steps, the next `period` steps
+/// after the factory was last emptied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TPort {
     pub pos: Pos,
-    pub rate: u32,
-    pub storage: u32,
-    pub initial_stock: u32,
+    pub period: u32,
+    pub factory: Vec<Pos>,
 }
 
-impl TPort {
-    /// Free magic: one T state per step.
-    pub fn free_magic(pos: Pos) -> TPort {
-        TPort {
-            pos,
-            rate: 1,
-            storage: 1,
-            initial_stock: 1,
-        }
-    }
-}
+/// Default steps between T states of a factory.
+pub const FACTORY_PERIOD: u32 = 10;
 
 /// An S source: one S state per step through its port (a lane tile).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +100,6 @@ pub enum Rule {
     B1,
     B2,
     B3,
-    B4,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,10 +156,6 @@ impl Board {
         self.get(x, y) == Some(Tile::Lane)
     }
 
-    pub fn on_edge(&self, p: Pos) -> bool {
-        p.x() == 0 || p.y() == 0 || p.x() + 1 == self.width || p.y() + 1 == self.height
-    }
-
     pub fn count(&self, t: Tile) -> usize {
         self.tiles.iter().filter(|&&x| x == t).count()
     }
@@ -174,15 +166,7 @@ impl Board {
     }
 
     /// Slots that are not reserved output tiles: `S` in the reserve test.
-    pub fn free_slot_capacity(&self) -> usize {
-        let outs: HashSet<Pos> = self.outputs.iter().copied().collect();
-        (0..self.height)
-            .flat_map(|y| (0..self.width).map(move |x| Pos(x as u32, y as u32)))
-            .filter(|p| self.tile(*p) == Tile::Slot && !outs.contains(p))
-            .count()
-    }
-
-    /// Check B1--B4 (and that the board is well formed). Empty means valid.
+    /// Check B1--B3 (and that the board is well formed). Empty means valid.
     pub fn validate(&self) -> Vec<Violation> {
         let mut v = Vec::new();
         let mut bad = |rule, message: String| v.push(Violation { rule, message });
@@ -220,23 +204,6 @@ impl Board {
                     ),
                 );
                 oob = true;
-            }
-        }
-        for (i, t) in self.t_ports.iter().enumerate() {
-            if t.rate == 0 || t.storage == 0 {
-                bad(
-                    Rule::Format,
-                    format!("T port {i}: rate and storage must be at least 1"),
-                );
-            }
-            if t.initial_stock > t.storage {
-                bad(
-                    Rule::Format,
-                    format!(
-                        "T port {i}: initial stock {} exceeds storage {}",
-                        t.initial_stock, t.storage
-                    ),
-                );
             }
         }
         if oob {
@@ -283,67 +250,103 @@ impl Board {
             }
         }
 
-        // B2: every slot has a lane above or below, and a lane left or right.
-        for y in 0..self.height as i64 {
-            for x in 0..self.width as i64 {
-                if self.get(x, y) != Some(Tile::Slot) {
-                    continue;
-                }
-                let vert = self.is_lane(x, y - 1) || self.is_lane(x, y + 1);
-                let horiz = self.is_lane(x - 1, y) || self.is_lane(x + 1, y);
-                if !vert {
-                    bad(
-                        Rule::B2,
-                        format!(
-                            "slot ({x}, {y}) has no lane above or below (smooth edges unreachable)"
-                        ),
-                    );
-                }
-                if !horiz {
-                    bad(
-                        Rule::B2,
-                        format!(
-                            "slot ({x}, {y}) has no lane left or right (rough edges unreachable)"
-                        ),
-                    );
-                }
-            }
-        }
-
-        // B3: ports are lane tiles; T ports on the edge.
+        // B2: ports are lane tiles; each T port touches its factory, whose
+        // tiles are factory tiles, connected, and no other port's.
+        let mut owned = vec![false; self.tiles.len()];
         for (i, t) in self.t_ports.iter().enumerate() {
             if self.tile(t.pos) != Tile::Lane {
                 bad(
-                    Rule::B3,
+                    Rule::B2,
                     format!("T port {i} at {} is not a lane tile", t.pos),
                 );
             }
-            if !self.on_edge(t.pos) {
+            if t.period == 0 {
                 bad(
-                    Rule::B3,
-                    format!("T port {i} at {} is not on the board's edge", t.pos),
+                    Rule::Format,
+                    format!("T port {i}: period must be at least 1"),
+                );
+            }
+            if t.factory.is_empty() {
+                bad(Rule::B2, format!("T port {i} has no factory tiles"));
+                continue;
+            }
+            let fac: HashSet<Pos> = t.factory.iter().copied().collect();
+            for &p in &t.factory {
+                if p.x() >= self.width || p.y() >= self.height || self.tile(p) != Tile::Factory {
+                    bad(
+                        Rule::B2,
+                        format!("T port {i}: factory tile {p} is not an F tile"),
+                    );
+                    continue;
+                }
+                let k = self.idx(p);
+                if owned[k] {
+                    bad(Rule::B2, format!("factory tile {p} belongs to two T ports"));
+                }
+                owned[k] = true;
+            }
+            let touches = |p: Pos| {
+                [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)]
+                    .iter()
+                    .any(|(dx, dy)| {
+                        let (x, y) = (p.x() as i64 + dx, p.y() as i64 + dy);
+                        x >= 0 && y >= 0 && fac.contains(&Pos(x as u32, y as u32))
+                    })
+            };
+            if !touches(t.pos) {
+                bad(
+                    Rule::B2,
+                    format!("T port {i} at {} does not touch its factory", t.pos),
+                );
+            }
+            let mut seen = HashSet::from([t.factory[0]]);
+            let mut todo = vec![t.factory[0]];
+            while let Some(p) = todo.pop() {
+                for q in &t.factory {
+                    if !seen.contains(q) && p.x().abs_diff(q.x()) + p.y().abs_diff(q.y()) == 1 {
+                        seen.insert(*q);
+                        todo.push(*q);
+                    }
+                }
+            }
+            if seen.len() != fac.len() {
+                bad(
+                    Rule::B2,
+                    format!("T port {i}: factory tiles are not connected"),
+                );
+            }
+        }
+        for (k, &t) in self.tiles.iter().enumerate() {
+            if t == Tile::Factory && !owned[k] {
+                bad(
+                    Rule::B2,
+                    format!(
+                        "F tile ({}, {}) belongs to no T port",
+                        k % self.width,
+                        k / self.width
+                    ),
                 );
             }
         }
         for (i, s) in self.s_sources.iter().enumerate() {
             if self.tile(s.pos) != Tile::Lane {
                 bad(
-                    Rule::B3,
+                    Rule::B2,
                     format!("S source {i} at {} is not a lane tile", s.pos),
                 );
             }
         }
 
-        // B4: inputs and outputs are slots, all distinct.
+        // B3: inputs and outputs are slots, all distinct.
         let mut seen = HashSet::new();
         for (kind, list) in [("input", &self.inputs), ("output", &self.outputs)] {
             for (q, p) in list.iter().enumerate() {
                 if self.tile(*p) != Tile::Slot {
-                    bad(Rule::B4, format!("{kind} {q} at {p} is not a slot"));
+                    bad(Rule::B3, format!("{kind} {q} at {p} is not a slot"));
                 }
                 if !seen.insert(*p) {
                     bad(
-                        Rule::B4,
+                        Rule::B3,
                         format!("{kind} {q} at {p} coincides with another input or output tile"),
                     );
                 }
@@ -356,8 +359,8 @@ impl Board {
         self.validate().is_empty()
     }
 
-    /// ASCII picture: `S` slot, `.` lane, `#` dead, `I`/`O` input/output
-    /// tiles, `T` T port, `s` S source.
+    /// ASCII picture: `S` slot, `.` lane, `#` dead, `F` factory, `I`/`O`
+    /// input/output tiles, `T` T port, `s` S source.
     pub fn render(&self) -> String {
         let mut grid: Vec<Vec<char>> = (0..self.height)
             .map(|y| {
@@ -514,16 +517,22 @@ struct BoardFile {
 mod tests {
     use super::*;
 
-    /// 5x3 column layout: slots at even columns of the top and bottom rows.
+    /// 5x3: slots at even columns of the top and bottom rows, a one-tile
+    /// factory at (0, 1) with its T port beside it.
     fn small() -> Board {
         let mut b = Board::filled(5, 3, Tile::Lane);
         for x in [0, 2, 4] {
             b.set(Pos(x, 0), Tile::Slot);
             b.set(Pos(x, 2), Tile::Slot);
         }
+        b.set(Pos(0, 1), Tile::Factory);
         b.inputs = vec![Pos(0, 0)];
         b.outputs = vec![Pos(4, 2)];
-        b.t_ports = vec![TPort::free_magic(Pos(0, 1))];
+        b.t_ports = vec![TPort {
+            pos: Pos(1, 1),
+            period: FACTORY_PERIOD,
+            factory: vec![Pos(0, 1)],
+        }];
         b.s_sources = vec![SSource { pos: Pos(4, 1) }];
         b
     }
@@ -542,9 +551,7 @@ mod tests {
     #[test]
     fn b1_disconnected_lanes() {
         let mut b = small();
-        b.set(Pos(1, 1), Tile::Dead);
-        b.set(Pos(3, 1), Tile::Dead);
-        // (2, 1) is now an island; (1,0),(3,0)... are still joined to others?
+        b.set(Pos(2, 1), Tile::Dead);
         assert!(rules(&b).contains(&Rule::B1));
     }
 
@@ -555,58 +562,33 @@ mod tests {
     }
 
     #[test]
-    fn b2_slot_without_vertical_lane() {
-        let mut b = small();
-        b.set(Pos(2, 1), Tile::Dead);
-        let v = b.validate();
-        assert!(
-            v.iter()
-                .any(|v| v.rule == Rule::B2 && v.message.contains("above or below")),
-            "{v:?}"
-        );
-    }
-
-    #[test]
-    fn b2_slot_without_horizontal_lane() {
-        let mut b = small();
-        b.set(Pos(1, 0), Tile::Slot);
-        b.set(Pos(3, 0), Tile::Slot);
-        let v = b.validate();
-        assert!(
-            v.iter()
-                .any(|v| v.rule == Rule::B2 && v.message.contains("left or right")),
-            "{v:?}"
-        );
-    }
-
-    #[test]
-    fn b3_t_port_not_on_edge() {
-        let mut b = Board::filled(5, 5, Tile::Lane);
-        b.t_ports = vec![TPort::free_magic(Pos(2, 2))];
-        assert_eq!(rules(&b), vec![Rule::B3]);
-    }
-
-    #[test]
-    fn b3_port_on_slot() {
+    fn b2_ports_and_factories() {
         let mut b = small();
         b.s_sources[0].pos = Pos(2, 0);
-        assert_eq!(rules(&b), vec![Rule::B3]);
+        assert_eq!(rules(&b), vec![Rule::B2]);
         let mut b = small();
-        b.t_ports[0].pos = Pos(0, 0);
-        assert_eq!(rules(&b), vec![Rule::B3]);
+        b.t_ports[0].pos = Pos(3, 1);
+        assert_eq!(rules(&b), vec![Rule::B2], "port away from its factory");
+        let mut b = small();
+        b.t_ports[0].factory = vec![Pos(1, 0)];
+        assert!(rules(&b).contains(&Rule::B2), "factory tile not an F tile");
+        let mut b = small();
+        b.set(Pos(4, 1), Tile::Factory);
+        b.s_sources.clear();
+        assert_eq!(rules(&b), vec![Rule::B2], "F tile of no port");
     }
 
     #[test]
-    fn b4_input_on_lane_and_shared_tiles() {
+    fn b3_input_on_lane_and_shared_tiles() {
         let mut b = small();
-        b.inputs.push(Pos(1, 1));
-        assert_eq!(rules(&b), vec![Rule::B4]);
+        b.inputs.push(Pos(1, 0));
+        assert_eq!(rules(&b), vec![Rule::B3]);
         let mut b = small();
         b.outputs = vec![Pos(0, 0)];
-        assert_eq!(rules(&b), vec![Rule::B4]);
+        assert_eq!(rules(&b), vec![Rule::B3]);
         let mut b = small();
         b.outputs = vec![Pos(4, 2), Pos(4, 2)];
-        assert_eq!(rules(&b), vec![Rule::B4]);
+        assert_eq!(rules(&b), vec![Rule::B3]);
     }
 
     #[test]
@@ -615,10 +597,7 @@ mod tests {
         b.inputs.push(Pos(9, 9));
         assert_eq!(rules(&b), vec![Rule::Format]);
         let mut b = small();
-        b.t_ports[0].initial_stock = 2;
-        assert!(rules(&b).contains(&Rule::Format));
-        let mut b = small();
-        b.t_ports[0].rate = 0;
+        b.t_ports[0].period = 0;
         assert!(rules(&b).contains(&Rule::Format));
     }
 
@@ -626,7 +605,6 @@ mod tests {
     fn json_round_trip() {
         let mut b = small();
         b.name = Some("small".into());
-        b.set(Pos(2, 1), Tile::Lane);
         let text = b.to_json();
         assert_eq!(Board::from_json(&text).unwrap(), b);
     }
@@ -635,7 +613,7 @@ mod tests {
     fn json_keeps_positions_on_one_line() {
         let text = small().to_json();
         assert!(text.contains("\"inputs\": [\n    [0, 0]\n  ]"), "{text}");
-        assert!(text.contains("\"pos\": [0, 1]"), "{text}");
+        assert!(text.contains("\"pos\": [1, 1]"), "{text}");
         assert!(text.contains("\"S.S.S\""), "{text}");
     }
 
@@ -656,12 +634,6 @@ mod tests {
 
     #[test]
     fn render_marks_everything() {
-        let r = small().render();
-        assert_eq!(r, "I.S.S\nT...s\nS.S.O\n");
-    }
-
-    #[test]
-    fn free_slot_capacity_excludes_outputs() {
-        assert_eq!(small().free_slot_capacity(), 5);
+        assert_eq!(small().render(), "I.S.S\nFT..s\nS.S.O\n");
     }
 }

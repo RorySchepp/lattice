@@ -1,4 +1,4 @@
-//! Spider placement (first version): every fixture places on the board the
+//! Spider placement: every fixture places on the board the
 //! search picks, and on random boards (dead tiles, few or no free slots),
 //! deterministically, with one pipe per wire, every cell owned once and
 //! given a block type. (The full checker is the Python one:
@@ -8,8 +8,11 @@ use std::collections::HashSet;
 use std::fs;
 
 use lattice_weave::diagram::Diagram;
+use lattice_weave::generate::{family, FactorySpec, FamilySpec, PATTERNS};
 use lattice_weave::place::{self, Order, PlaceOptions};
+use lattice_weave::rng::Rng;
 use lattice_weave::search::{self, SearchOptions};
+use lattice_weave::{Board, Pos, Tile};
 
 fn fixtures() -> Vec<(String, String)> {
     let mut v: Vec<_> = fs::read_dir("tests/fixtures/diagrams")
@@ -74,19 +77,69 @@ fn every_fixture_places_and_is_sound() {
     }
 }
 
+/// A random family board with random sizes, factories and S sources, and
+/// with probability one half some lane tiles turned dead or into slots
+/// where the board stays valid (sometimes no free slot is left).
+fn random_board(rng: &mut Rng, n_in: usize, n_out: usize) -> Board {
+    loop {
+        let cols = PATTERNS[rng.range(0, 1)];
+        let rows = PATTERNS[rng.range(0, 1)];
+        let r = rng.range(2, 8) / 2 * 2;
+        let c = (n_in.div_ceil(r) + n_out.div_ceil(r) + rng.range(0, 6)).max(2) / 2 * 2;
+        let spec = FamilySpec {
+            cols,
+            rows,
+            c,
+            r,
+            n_in,
+            n_out,
+            n_t: rng.range(1, 4),
+            n_s: rng.range(1, 3),
+            factory: FactorySpec {
+                period: rng.range(1, 10) as u32,
+                ..FactorySpec::default()
+            },
+        };
+        let Ok(mut b) = family(&spec) else { continue };
+        if !b.is_valid() {
+            continue;
+        }
+        if rng.range(0, 1) == 0 {
+            let ports: HashSet<Pos> = b
+                .t_ports
+                .iter()
+                .map(|t| t.pos)
+                .chain(b.s_sources.iter().map(|s| s.pos))
+                .collect();
+            let mut lanes: Vec<Pos> = (0..b.height)
+                .flat_map(|y| (0..b.width).map(move |x| Pos(x as u32, y as u32)))
+                .filter(|p| b.tile(*p) == Tile::Lane && !ports.contains(p))
+                .collect();
+            rng.shuffle(&mut lanes);
+            let k = (0.15 * rng.unit() * lanes.len() as f64) as usize;
+            for (i, p) in lanes.into_iter().take(2 * k).enumerate() {
+                b.set(p, if i < k { Tile::Dead } else { Tile::Slot });
+                if !b.is_valid() {
+                    b.set(p, Tile::Lane);
+                }
+            }
+        }
+        return b;
+    }
+}
+
 /// The cases that used to corner the packer: random boards, some with no
 /// free slot at all (every slot an input or output tile), where waiting
 /// spiders must sit on lane tiles that keep the lanes connected.
 #[test]
 fn random_boards_place() {
-    use lattice_weave::generate::random_board;
-    use lattice_weave::rng::Rng;
     for (name, text) in fixtures() {
         let d = Diagram::from_json(&text).unwrap();
         for seed in 0..8 {
             let b = random_board(&mut Rng::new(seed), d.inputs.len(), d.outputs.len());
             let (p, log) = place::place_best(&d, &b, &PlaceOptions::default());
-            let p = p.unwrap_or_else(|| panic!("{name}, board seed {seed}: {log:?}"));
+            let p =
+                p.unwrap_or_else(|| panic!("{name}, board seed {seed}: {log:?}\n{}", b.render()));
             p.to_json(&b.to_json(), &text, false).unwrap();
         }
     }

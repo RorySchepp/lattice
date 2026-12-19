@@ -321,7 +321,7 @@ impl<'a> Vol<'a> {
             .map(|t| match t {
                 Tile::Slot => Class::Slot,
                 Tile::Lane => Class::Lane,
-                Tile::Dead => Class::Dead,
+                Tile::Dead | Tile::Factory => Class::Dead,
             })
             .collect();
         for (i, p) in b.t_ports.iter().enumerate() {
@@ -585,17 +585,23 @@ impl<'a> Vol<'a> {
         let tp = &self.b.t_ports[p as usize];
         let uses = &self.port_uses[p as usize];
         let last = uses.keys().next_back().copied().unwrap_or(0).max(t);
-        let (mut stock, mut timer) = (tp.initial_stock, tp.rate);
+        // The factory holds at most one state; it starts empty and is full
+        // `period` steps after it was last emptied.
+        let (mut full, mut timer) = (false, tp.period);
         for step in 1..=last {
             let k = uses.get(&step).copied().unwrap_or(0) + u32::from(step == t);
-            if k > stock {
+            if k > u32::from(full) {
                 return false;
             }
-            stock -= k;
-            timer = timer.saturating_sub(1);
-            if timer == 0 {
-                stock = (stock + 1).min(tp.storage);
-                timer = tp.rate;
+            if k == 1 {
+                full = false;
+                timer = tp.period;
+            }
+            if !full {
+                timer -= 1;
+                if timer == 0 {
+                    full = true;
+                }
             }
         }
         true
