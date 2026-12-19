@@ -87,7 +87,7 @@ const S = { r: null, sel: null, cam: { yaw: 0.65, pitch: -0.55, zoom: 1 }, cache
 function build(f) {
   const b = f.board, d = f.diagram, W = b.width, H = b.height, N = f.steps;
   const tiles = [];
-  for (const row of b.tiles) for (const ch of row) tiles.push(ch === "S" ? 0 : ch === "." ? 1 : ch === "F" ? 3 : 2);
+  for (const row of b.tiles) for (const ch of row) tiles.push(ch === "S" ? 0 : ch === "." ? 1 : 2);
   const tPort = new Map(b.t_ports.map((p, i) => [p.pos[1] * W + p.pos[0], i]));
   const k = d.spiders.map((s) => s.k);
   const nbrs = k.map(() => new Set());

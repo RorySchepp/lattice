@@ -122,12 +122,12 @@ print(s["steps"], s["volume"])
 
 ### T factories and the board search
 
-A T port is fed by a factory on the board (5×3 tiles by default): it holds
-one T state, is empty at the start and is full 10 steps after it was last
-used (`--period`). Factories take up board area, so the board search
-chooses how many: it walks board sizes, slot patterns, the number of T
-factories (up to `--max-t`, 6) from small boards, packing each greedily and keeping a step only while it lowers
-the volume; the best three get every order.
+You set the number of T factories (`--t-factories`, default 2). Each sits
+off the board, beside its port: a lane tile on the board's edge. A factory
+holds one T state, is empty at the start and is full 10 steps after it was
+last used (`--period`). The board search walks board sizes and slot
+patterns from small boards, packing each greedily and keeping a step only
+while it lowers the volume; the best three get every order.
 
 ### Benchmark
 

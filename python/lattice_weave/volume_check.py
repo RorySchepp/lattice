@@ -212,7 +212,7 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
     for (tile, step), k in state_takes.items():
         if k > 1:
             bad("Phases", f"{k} S states made on tile {b.xy(tile)} in step {step}")
-    for pi, (_, period, _) in enumerate(b.t_ports):
+    for pi, (_, period) in enumerate(b.t_ports):
         full, timer = False, period
         for step in range(1, n_steps + 1):
             k = port_takes.get((pi, step), 0)

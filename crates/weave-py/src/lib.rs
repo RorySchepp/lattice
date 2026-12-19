@@ -9,8 +9,9 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use serde_json::{json, Value};
 
+use lattice_weave::board::FACTORY_PERIOD;
 use lattice_weave::diagram::Diagram;
-use lattice_weave::generate::{self, FactorySpec, FamilySpec, Pattern};
+use lattice_weave::generate::{self, FamilySpec, Pattern};
 use lattice_weave::place::{self as packer, Order, OrderLog, PlaceOptions};
 use lattice_weave::search::{self as board_search, SearchOptions};
 use lattice_weave::Board;
@@ -27,13 +28,9 @@ fn uo(v: &Value, k: &str, default: u64) -> u64 {
     v[k].as_u64().unwrap_or(default)
 }
 
-fn factory(v: &Value) -> FactorySpec {
-    let d = FactorySpec::default();
-    FactorySpec {
-        period: uo(v, "period", d.period as u64).max(1) as u32,
-        width: uo(v, "width", d.width as u64).max(1) as usize,
-        depth: uo(v, "depth", d.depth as u64).max(1) as usize,
-    }
+/// The steps a T factory takes per state (`period`, at least 1).
+fn period(v: &Value) -> u32 {
+    uo(v, "period", FACTORY_PERIOD as u64).max(1) as u32
 }
 
 fn pattern(v: &Value, k: &str) -> PyResult<Pattern> {
@@ -82,8 +79,8 @@ fn board_render(board: &str) -> PyResult<String> {
 }
 
 /// A board of the family: `spec` is JSON with cols, rows (single or
-/// paired), c, r, inputs, outputs, t_factories and factory
-/// (period, width, depth).
+/// paired), c, r, inputs, outputs, t_factories and period (steps per T
+/// state).
 #[pyfunction]
 fn board_family(spec: &str) -> PyResult<String> {
     let v = parse(spec)?;
@@ -95,7 +92,7 @@ fn board_family(spec: &str) -> PyResult<String> {
         n_in: uo(&v, "inputs", 1) as usize,
         n_out: uo(&v, "outputs", 1) as usize,
         n_t: uo(&v, "t_factories", 2) as usize,
-        factory: factory(&v["factory"]),
+        period: period(&v),
     })
     .map_err(err)?;
     Ok(b.to_json())
@@ -156,9 +153,9 @@ fn place(
     Ok(json!({"volume": volume, "log": log_json(&log)}).to_string())
 }
 
-/// The board search: picks the board (size, patterns, T factories, S
-/// sources) by packing. `options` is JSON: factory (period, width, depth),
-/// external_fixes, max_width, max_height, max_t, finalists, threads.
+/// The board search: picks the board (size and slot patterns) by packing.
+/// `options` is JSON: t_factories, period, external_fixes, max_width,
+/// max_height, finalists, threads.
 /// Returns JSON: `{"board", "volume", "summary", "log"}`.
 #[pyfunction]
 #[pyo3(signature = (diagram, options="{}"))]
@@ -167,11 +164,11 @@ fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
     let v = parse(options)?;
     let dflt = SearchOptions::default();
     let o = SearchOptions {
-        factory: factory(&v["factory"]),
+        t_factories: uo(&v, "t_factories", dflt.t_factories as u64) as usize,
+        period: period(&v),
         external_fixes: v["external_fixes"].as_bool().unwrap_or(false),
         max_width: v["max_width"].as_u64().map(|x| x as usize),
         max_height: v["max_height"].as_u64().map(|x| x as usize),
-        max_t: uo(&v, "max_t", dflt.max_t as u64) as usize,
         finalists: uo(&v, "finalists", dflt.finalists as u64).max(1) as usize,
         threads: uo(&v, "threads", 0) as usize,
     };

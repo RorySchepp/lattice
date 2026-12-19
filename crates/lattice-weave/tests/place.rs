@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::fs;
 
 use lattice_weave::diagram::Diagram;
-use lattice_weave::generate::{family, FactorySpec, FamilySpec, PATTERNS};
+use lattice_weave::generate::{family, FamilySpec, PATTERNS};
 use lattice_weave::place::{self, Order, PlaceOptions};
 use lattice_weave::rng::Rng;
 use lattice_weave::search::{self, SearchOptions};
@@ -77,7 +77,17 @@ fn every_fixture_places_and_is_sound() {
     }
 }
 
-/// A random family board with random sizes, factories and S sources, and
+/// Is `p` beside an input or output tile? Those lanes stay: an output's
+/// frame can allow its column to branch along one axis only, so a dead
+/// lane there can leave its T or fix out of reach.
+fn beside_io(b: &Board, p: Pos) -> bool {
+    b.inputs
+        .iter()
+        .chain(&b.outputs)
+        .any(|q| q.0.abs_diff(p.0) + q.1.abs_diff(p.1) == 1)
+}
+
+/// A random family board with random sizes and T factories, and
 /// with probability one half some lane tiles turned dead or into slots
 /// where the board stays valid (sometimes no free slot is left).
 fn random_board(rng: &mut Rng, n_in: usize, n_out: usize) -> Board {
@@ -85,7 +95,8 @@ fn random_board(rng: &mut Rng, n_in: usize, n_out: usize) -> Board {
         let cols = PATTERNS[rng.range(0, 1)];
         let rows = PATTERNS[rng.range(0, 1)];
         let r = rng.range(2, 8) / 2 * 2;
-        let c = (n_in.div_ceil(r) + n_out.div_ceil(r) + rng.range(0, 6)).max(2) / 2 * 2;
+        // At least one slot column beside the input and output columns.
+        let c = (n_in.div_ceil(r) + n_out.div_ceil(r) + rng.range(2, 6)).max(2) / 2 * 2;
         let spec = FamilySpec {
             cols,
             rows,
@@ -94,10 +105,7 @@ fn random_board(rng: &mut Rng, n_in: usize, n_out: usize) -> Board {
             n_in,
             n_out,
             n_t: rng.range(1, 4),
-            factory: FactorySpec {
-                period: rng.range(1, 10) as u32,
-                ..FactorySpec::default()
-            },
+            period: rng.range(1, 10) as u32,
         };
         let Ok(mut b) = family(&spec) else { continue };
         if !b.is_valid() {
@@ -107,7 +115,7 @@ fn random_board(rng: &mut Rng, n_in: usize, n_out: usize) -> Board {
             let ports: HashSet<Pos> = b.t_ports.iter().map(|t| t.pos).collect();
             let mut lanes: Vec<Pos> = (0..b.height)
                 .flat_map(|y| (0..b.width).map(move |x| Pos(x as u32, y as u32)))
-                .filter(|p| b.tile(*p) == Tile::Lane && !ports.contains(p))
+                .filter(|p| b.tile(*p) == Tile::Lane && !ports.contains(p) && !beside_io(&b, *p))
                 .collect();
             rng.shuffle(&mut lanes);
             let k = (0.15 * rng.unit() * lanes.len() as f64) as usize;

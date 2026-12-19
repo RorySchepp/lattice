@@ -8,8 +8,8 @@ from typing import Any
 
 class Board:
     def __init__(self, b: dict[str, Any]):
-        if b.get("format") != "lattice-board" or b.get("version") != 3:
-            raise ValueError("not a lattice-board version 3")
+        if b.get("format") != "lattice-board" or b.get("version") != 4:
+            raise ValueError("not a lattice-board version 4")
         self.w = int(b["width"])
         self.h = int(b["height"])
         rows = b["tiles"]
@@ -18,11 +18,10 @@ class Board:
         self.tiles = "".join(rows)
         self.inputs = [self.idx(p) for p in b["inputs"]]
         self.outputs = [self.idx(p) for p in b["outputs"]]
-        # (port tile, period, factory tiles): a factory holds one T state,
-        # empty at the start and full `period` steps after it was emptied.
-        self.t_ports = [
-            (self.idx(t["pos"]), int(t["period"]), [self.idx(f) for f in t.get("factory", [])]) for t in b["t_ports"]
-        ]
+        # (port tile, period): a T factory, off the board beside its port,
+        # holds one state: empty at the start, full `period` steps after it
+        # was emptied.
+        self.t_ports = [(self.idx(t["pos"]), int(t["period"])) for t in b["t_ports"]]
 
     def idx(self, p) -> int:
         x, y = int(p[0]), int(p[1])

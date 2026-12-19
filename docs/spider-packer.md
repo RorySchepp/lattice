@@ -28,7 +28,7 @@ layers. The cost is the volume V = W·H·N (board area times steps).
 ## 2. The model
 
 **Volume.** Cells (x, y, t), 0 ≤ x < W, 0 ≤ y < H, 1 ≤ t ≤ N, one
-patch-sized block for one step. Dead and factory tiles hold no cells.
+patch-sized block for one step. Dead tiles hold no cells.
 
 **Ownership and pipes.** Each cell is empty or owned by one spider. Two
 face-adjacent cells are joined only by a pipe. A pipe between cells of one
@@ -39,9 +39,8 @@ is exactly one per wire, within one step.
 in its R10 predecessors has ended; its S fix is taken at a later step. A spider ends no earlier than its R13 predecessors. Clifford
 corrections go into the Pauli frame.
 
-**Factories.** A T port is fed by a factory on the board: `F` tiles (5×3 by
-default) that hold no cells, so a factory's area counts in the volume for
-every step. A factory holds one T state: empty at the start, full `period`
+**Factories.** A T port is a lane tile on the board's edge, fed by a
+factory off the board beyond it. A factory holds one T state: empty at the start, full `period`
 steps (default 10) after it was last emptied. An S state is made in one step in
 a free lane cell beside the spider that takes it; that cell holds only the
 state in that step. A port tile is a lane except in a step it hands a state
@@ -108,15 +107,14 @@ the list, and the reward is −V (or a failure).
 ## 6. Boards and the board search
 
 Boards come from one family: a core of slot columns and lane rows (each
-`single` or `paired`), inputs on the left, outputs on the right, and factory strips above (half the factories,
-rounded up) and below, each with a lane row holding the T ports.
+`single` or `paired`), inputs on the left, outputs on the right, and the T ports spread around
+the board's edge (lane tiles only). The number of T factories is an input.
 
-The board search picks (size, patterns, number of T factories) by packing. It starts from the smallest near-square boards for each
+The board search picks the size and slot patterns by packing. It starts from the smallest near-square boards for each
 pattern pair, packs them greedily, and walks to neighbours (one more or one
-fewer slot column, slot row or factory) while that lowers the
-volume; a board that cannot beat the best so far is pruned by its step
-limit. The best three get every order. More factories cost area and save
-waiting; the search finds the balance per circuit.
+fewer slot column or slot row) while that lowers the volume; a board that
+cannot beat the best so far is pruned by its step limit. The best three get
+every order.
 
 ## 7. The checker
 

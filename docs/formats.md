@@ -45,50 +45,44 @@ Derived sets used by the rules:
 * R10 (T after its X frame is final): `t` waits for every `s` with `t ∈ corr[s]`.
 * R13 (closing order): non-output `v` waits for every `s` with `v ∈ corr[s] ∪ odd_corr[s]`.
 
-## Board (`lattice-board`, version 2)
+## Board (`lattice-board`, version 4)
 
 Made by the board search (or `core.board_family`), checked by `weave board
 check`, shown by `weave board show`.
 
 ```json
 {
-  "format": "lattice-board", "version": 3,
-  "width": 5, "height": 7,
-  "tiles": ["FFFFF", "FFFFF", "FFFFF", ".....", "S.S..", ".....", "S.S.."],
-  "inputs": [[0, 4], [0, 6]],
-  "outputs": [[2, 4], [2, 6]],
-  "t_ports": [{"pos": [2, 3], "period": 10,
-               "factory": [[0, 0], [1, 0], [2, 0], [3, 0], ...]}]
+  "format": "lattice-board", "version": 4,
+  "width": 4, "height": 3,
+  "tiles": ["S.S.", "....", "S.S."],
+  "inputs": [[0, 0], [0, 2]],
+  "outputs": [[2, 0], [2, 2]],
+  "t_ports": [{"pos": [3, 1], "period": 10}]
 }
 ```
 
 `weave board show` draws it with inputs `I`, outputs `O` and the T port `T`:
 
 ```
-FFFFF
-FFFFF
-FFFFF
-..T..
-I.O..
-.....
-I.O..
+I.O.
+...T
+I.O.
 ```
 
 * Positions are `[x, y]`, `x` to the right, `y` downward, from 0.
-* `tiles`: one string per row; `S` slot, `.` lane, `#` dead, `F` factory.
+* `tiles`: one string per row; `S` slot, `.` lane, `#` dead.
 * `inputs[q]`, `outputs[q]`: the tile of qubit `q`'s input or output patch.
-* `t_ports`: a T factory, its `factory` tiles (`F`, default 5 wide and 3
-  deep: it takes up board area, as in liblsqecc), delivering through `pos`
-  (a lane tile touching the factory). It holds one T state: empty at the
-  start, full `period` steps (default 10) after it was last emptied.
+* `t_ports`: a T factory, off the board beside its port `pos` (a lane tile
+  on the board's edge), through which it hands over its states. It holds
+  one T state: empty at the start, full `period` steps (default 10) after
+  it was last emptied.
 
 S states need no board feature: each is made in a free lane cell beside the
 spider that takes it, in the step it takes it (see `injections` below).
 
-Validity: B1 lanes are connected; B2 ports are lanes, every
-factory is its port's own connected `F` tiles touching the port, every `F`
-tile belongs to a factory, `period` is at least 1; B3 input and output tiles
-are slots and all distinct.
+Validity: B1 lanes are connected; B2 ports are distinct lane tiles on the
+board's edge and `period` is at least 1; B3 input and output tiles are
+slots and all distinct.
 
 ## Schedule (`lattice-schedule`, version 4)
 

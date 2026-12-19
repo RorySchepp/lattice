@@ -1,17 +1,16 @@
-//! The board search: which board of the family to pack a diagram on, with
-//! how many T factories and S sources.
+//! The board search: which board of the family to pack a diagram on. The
+//! number of T factories is given (`t_factories`); their ports sit on the
+//! board's edge.
 //!
-//! A board is the family board for a key `(columns, rows, C, R, T, S)`:
-//! slot patterns, slot columns and rows, T factories and S sources. Each
-//! board tried is packed once with the greedy order (in parallel), and a
-//! packing that can no longer beat the best volume so far is cut short.
+//! A board is the family board for a key `(columns, rows, C, R, T)`: slot
+//! patterns, slot columns and rows, and T factories. Each board tried is
+//! packed once with the greedy order (in parallel), and a packing that can
+//! no longer beat the best volume so far is cut short.
 //!
 //! 1. **Seeds.** For each column/row pattern pair, the near-square board
-//!    with the fewest slots that holds the inputs and outputs, with
-//!    `min(2, T needed)` factories and one S source if any are needed.
+//!    with the fewest slots that holds the inputs and outputs.
 //! 2. **Walk.** Every neighbour of the best board so far (one slot line
-//!    more or fewer each way, one factory or S source more or fewer) is
-//!    packed, as long as one of them improves.
+//!    more or fewer each way) is packed, as long as one of them improves.
 //! 3. **Final.** The boards with the smallest greedy volume (three by
 //!    default) are packed with every order of the portfolio. The smallest
 //!    volume wins; ties go to fewer steps, then the earlier board tried.
@@ -21,20 +20,22 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use crate::board::Board;
+use crate::board::FACTORY_PERIOD;
 use crate::diagram::Diagram;
-use crate::generate::{family, FactorySpec, FamilySpec, Pattern, PATTERNS};
+use crate::generate::{family, FamilySpec, Pattern, PATTERNS};
 use crate::place::{self, Order, PlaceOptions, Placed};
 
 #[derive(Clone, Debug)]
 pub struct SearchOptions {
-    pub factory: FactorySpec,
+    /// T factories on the board (none if the diagram needs no T), and the
+    /// steps each takes per T state.
+    pub t_factories: usize,
+    pub period: u32,
     /// Fixes done off the board (for comparison only).
     pub external_fixes: bool,
     /// Size limit on the board (tiles), if any.
     pub max_width: Option<usize>,
     pub max_height: Option<usize>,
-    /// Most T factories to try.
-    pub max_t: usize,
     /// Boards packed with every order at the end.
     pub finalists: usize,
     /// Worker threads (0: one per core).
@@ -44,11 +45,11 @@ pub struct SearchOptions {
 impl Default for SearchOptions {
     fn default() -> Self {
         SearchOptions {
-            factory: FactorySpec::default(),
+            t_factories: 2,
+            period: FACTORY_PERIOD,
             external_fixes: false,
             max_width: None,
             max_height: None,
-            max_t: 6,
             finalists: 3,
             threads: 0,
         }
@@ -152,7 +153,7 @@ fn step(p: Pattern) -> usize {
 struct Ctx<'a> {
     d: &'a Diagram,
     o: &'a SearchOptions,
-    t_range: (usize, usize),
+    n_t: usize,
 }
 
 impl Ctx<'_> {
@@ -165,15 +166,13 @@ impl Ctx<'_> {
             n_in: self.d.inputs.len(),
             n_out: self.d.outputs.len(),
             n_t: k.n_t,
-            factory: self.o.factory,
+            period: self.o.period,
         }
     }
 
     /// The board for a key, if it is in range, valid and within the limits.
     fn board(&self, k: Key) -> Option<Board> {
-        let ok = k.c >= step(k.cols)
-            && k.r >= step(k.rows)
-            && (self.t_range.0..=self.t_range.1).contains(&k.n_t);
+        let ok = k.c >= step(k.cols) && k.r >= step(k.rows);
         if !ok {
             return None;
         }
@@ -196,7 +195,7 @@ impl Ctx<'_> {
                 rows,
                 c,
                 r,
-                n_t: self.t_range.0.max(self.t_range.1.min(2)),
+                n_t: self.n_t,
             };
             if let Some(b) = self.board(k) {
                 return Some((k, b));
@@ -219,12 +218,6 @@ impl Ctx<'_> {
                     });
                 }
             }
-        }
-        for d in [-1, 1] {
-            out.push(Key {
-                n_t: add(k.n_t, d),
-                ..k
-            });
         }
         out
     }
@@ -279,15 +272,14 @@ fn screen(
 
 /// Run the whole search on a diagram.
 pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
-    let n_tspiders = (0..d.n() as u32).filter(|&v| d.needs_t(v)).count();
+    let needs_t = (0..d.n() as u32).any(|v| d.needs_t(v));
+    if needs_t && o.t_factories == 0 {
+        return Err("the diagram needs T states but there are no T factories".into());
+    }
     let cx = Ctx {
         d,
         o,
-        t_range: if n_tspiders == 0 {
-            (0, 0)
-        } else {
-            (1, o.max_t.clamp(1, n_tspiders))
-        },
+        n_t: if needs_t { o.t_factories } else { 0 },
     };
     let threads = if o.threads == 0 {
         std::thread::available_parallelism().map_or(1, |n| n.get())
@@ -419,6 +411,16 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
             c.steps = p.steps;
             c.volume = p.volume;
             c.order.clone_from(&p.order);
+        }
+    }
+    if won.is_none() {
+        for (i, j, r) in &done {
+            eprintln!(
+                "DBG {i} {j} {:?} screen={}\n{}",
+                r.as_ref().err(),
+                candidates[*i].screen_volume,
+                candidates[*i].board.render()
+            );
         }
     }
     let (_, _, wi, _, wj) = won.ok_or("no finalist board could be packed")?;

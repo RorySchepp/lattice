@@ -18,14 +18,15 @@ def diagram(name="clifford-q3-s1") -> str:
     return (FIXTURES / f"{name}.json").read_text()
 
 
-def test_family_board_is_valid_and_has_factories():
+def test_family_board_is_valid_and_has_edge_ports():
     from lattice_weave import core
     b = core.board_family(cols="single", rows="paired", c=3, r=4, inputs=3, outputs=3, t_factories=3)
     assert core.board_check(b) == []
-    assert len(b["t_ports"]) == 3 and all(t["period"] == 10 and len(t["factory"]) == 15 for t in b["t_ports"])
-    assert "FFFFF" in core.board_render(b)
+    w, h = b["width"], b["height"]
+    assert len(b["t_ports"]) == 3 and all(t["period"] == 10 for t in b["t_ports"])
+    assert all(x in (0, w - 1) or y in (0, h - 1) for x, y in (t["pos"] for t in b["t_ports"]))
     bad = copy.deepcopy(b)
-    bad["t_ports"][0]["factory"] = []
+    bad["t_ports"][0]["pos"] = [1, 1]
     assert any(p.startswith("B2") for p in core.board_check(bad))
 
 
@@ -42,13 +43,13 @@ def test_given_order_and_failures():
     assert set(core.portfolio()) >= {"greedy", "frontier", "index"}
 
 
-def test_search_finds_t_factories_and_checks():
+def test_search_uses_the_given_t_factories_and_checks():
     from lattice_weave import core
     from lattice_weave.schedule_replay import check
     from lattice_weave.volume_check import check_volume
-    r = core.search(diagram(), factory={"period": 4})
+    r = core.search(diagram(), t_factories=3, period=4)
     sch = r["schedule"]
-    assert r["summary"]["candidates"][r["summary"]["best"]]["t_factories"] >= 1
+    assert len(sch["board"]["t_ports"]) == 3
     assert all(t["period"] == 4 for t in sch["board"]["t_ports"])
     assert check_volume(sch) == []
     assert check(sch)[0] == "equal"

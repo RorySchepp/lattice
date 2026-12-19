@@ -34,8 +34,8 @@ def _write(path: str, text: str) -> None:
 
 
 def _search_options(a: argparse.Namespace) -> dict:
-    o = {"factory": {"period": a.period}, "external_fixes": a.external_fixes,
-         "max_t": a.max_t, "finalists": a.finalists, "threads": a.threads}
+    o = {"t_factories": a.t_factories, "period": a.period, "external_fixes": a.external_fixes,
+         "finalists": a.finalists, "threads": a.threads}
     if a.max_width:
         o["max_width"] = a.max_width
     if a.max_height:
@@ -151,7 +151,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--given", help="a spider priority list, comma-separated (overrides --order)")
     p.add_argument("--external-fixes", action="store_true", help="fixes off the board (for comparison only)")
     p.add_argument("--period", type=int, default=10, help="steps a T factory takes per state (default 10)")
-    p.add_argument("--max-t", type=int, default=6, help="most T factories the search tries")
+    p.add_argument("--t-factories", type=int, default=2,
+                   help="T factories, their ports on the board's edge (default 2)")
     p.add_argument("--max-width", type=int)
     p.add_argument("--max-height", type=int)
     p.add_argument("--finalists", type=int, default=3, help="boards packed with every order")

@@ -38,7 +38,7 @@ def board_render(board: Json | str) -> str:
 
 def board_family(**spec: Any) -> Json:
     """A board of the family: cols, rows ("single" or "paired"), c, r,
-    inputs, outputs, t_factories, factory={period, width, depth}."""
+    inputs, outputs, t_factories, period (steps per T state)."""
     return json.loads(_core.board_family(json.dumps(spec)))
 
 
@@ -62,8 +62,8 @@ def place(diagram: Json | str, board: Json | str, order: str = "all", given: lis
 
 
 def search(diagram: Json | str, instructions: bool = True, **options: Any) -> Json:
-    """The board search. Options: factory={period, width, depth},
-    external_fixes, max_width, max_height, max_t, max_s, finalists, threads.
+    """The board search. Options: t_factories, period,
+    external_fixes, max_width, max_height, finalists, threads.
     Returns {"board", "schedule", "summary"}."""
     r = json.loads(_core.search(_text(diagram), json.dumps(options)))
     sch = schedule_file(r["volume"]) if instructions else r["volume"]

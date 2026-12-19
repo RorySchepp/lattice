@@ -337,7 +337,7 @@ impl<'a> Vol<'a> {
             .map(|t| match t {
                 Tile::Slot => Class::Slot,
                 Tile::Lane => Class::Lane,
-                Tile::Dead | Tile::Factory => Class::Dead,
+                Tile::Dead => Class::Dead,
             })
             .collect();
         for (i, p) in b.t_ports.iter().enumerate() {
@@ -1967,18 +1967,20 @@ impl<'a> Vol<'a> {
             if self.o.max_steps > 0 && self.top > self.o.max_steps {
                 return Err(format!("over the limit of {} steps", self.o.max_steps));
             }
-            if let Some(b) = &self.o.beat {
-                let lim = b.load(std::sync::atomic::Ordering::Relaxed);
-                if u64::from(self.top) * self.a as u64 > lim {
-                    return Err(format!("over the volume to beat ({lim})"));
-                }
-            }
             self.settle();
             if (0..self.sp.len()).all(|v| {
                 self.sp[v].closed
                     || (self.out_tile[v].is_some() && self.sp[v].placed && !self.has_work(v as u32))
             }) {
                 return Ok(());
+            }
+            // Checked once the pack is known unfinished: a finished pack
+            // may still drop its top layers in `finish`.
+            if let Some(b) = &self.o.beat {
+                let lim = b.load(std::sync::atomic::Ordering::Relaxed);
+                if u64::from(self.top) * self.a as u64 > lim {
+                    return Err(format!("over the volume to beat ({lim})"));
+                }
             }
             // Place the next spider, links first when slots run short.
             let live = self.sp.iter().filter(|s| s.col.is_some()).count();
@@ -2016,7 +2018,9 @@ impl<'a> Vol<'a> {
             }
             if !progressed {
                 stuck += 1;
-                if stuck > 4 {
+                // Empty layers while a factory refills are not stuck.
+                let refill = self.b.t_ports.iter().map(|p| p.period).max().unwrap_or(0);
+                if stuck > 4 + refill {
                     let live = self.sp.iter().filter(|s| s.col.is_some()).count();
                     return Err(format!(
                         "stuck at step {} with {live} live columns (board too small for this order)",

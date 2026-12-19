@@ -145,10 +145,7 @@ h q[2];
       <option value="family">Fixed board</option>
     </select>
     <div class="pane" id="b-search">
-      <div class="info">Walks board sizes, patterns and the number of T factories from small boards, packing each greedily, then gives the best three every order and keeps the smallest volume.</div>
-      <div class="row">
-        <div><label>Most T factories</label><input type="number" id="s-t" value="6" min="1"></div>
-      </div>
+      <div class="info">Walks board sizes and patterns from small boards, packing each greedily, then gives the best three every order and keeps the smallest volume.</div>
       <div class="row">
         <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
         <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
@@ -163,12 +160,10 @@ h q[2];
         <div><label>Slot columns</label><input type="number" id="b-c" value="8" min="1"></div>
         <div><label>Slot rows</label><input type="number" id="b-r" value="4" min="1"></div>
       </div>
-      <div class="row">
-        <div><label>T factories</label><input type="number" id="b-t" value="2" min="0"></div>
-      </div>
     </div>
     <div class="row" id="b-factory">
-      <div><label>Steps per T state</label><input type="number" id="b-period" value="10" min="1" title="A T factory (5×3 tiles) holds one state; it is full this many steps after it was last used."></div>
+      <div><label>T factories</label><input type="number" id="b-t" value="2" min="0" title="Each feeds a port tile on the board's edge."></div>
+      <div><label>Steps per T state</label><input type="number" id="b-period" value="10" min="1" title="A T factory holds one state; it is full this many steps after it was last used."></div>
     </div>
     <label class="check"><input type="checkbox" id="external"> External fixes (for comparison only)</label>
     <div class="info" id="board-info"></div>
@@ -295,11 +290,9 @@ async function circuitDiagram() {
 // ---------------------------------------------------------------- board
 function boardArgs() {
   const kind = $("b-kind").value;
-  const b = { kind, factory: { period: Math.max(1, +$("b-period").value) } };
-  if (kind === "family") Object.assign(b, { cols: $("b-cols").value, rows: $("b-rows").value, c: +$("b-c").value, r: +$("b-r").value,
-    t_factories: +$("b-t").value });
+  const b = { kind, t_factories: Math.max(0, +$("b-t").value), period: Math.max(1, +$("b-period").value) };
+  if (kind === "family") Object.assign(b, { cols: $("b-cols").value, rows: $("b-rows").value, c: +$("b-c").value, r: +$("b-r").value });
   if (kind === "search") {
-    Object.assign(b, { max_t: +$("s-t").value });
     if ($("s-w").value !== "") b.max_width = +$("s-w").value;
     if ($("s-h").value !== "") b.max_height = +$("s-h").value;
   }
