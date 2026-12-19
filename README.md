@@ -12,6 +12,7 @@ it with the input.
 
 * Design: [`docs/spider-packer.md`](docs/spider-packer.md)
 * File formats: [`docs/formats.md`](docs/formats.md)
+* Learned models, measured: [`docs/model-performance.md`](docs/model-performance.md)
 
 ```text
 crates/lattice-weave/     the Rust core
