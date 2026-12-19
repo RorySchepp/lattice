@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import random
 import sys
@@ -163,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
             "random_boards": a.random_boards}
     print(f"{len(jobs)} diagrams to do ({len(done)} already in {out})", file=sys.stderr)
     ok = bad = 0
-    with open(out, "a") as f, ProcessPoolExecutor(max_workers=a.workers) as ex:
+    with open(out, "a") as f, ProcessPoolExecutor(max_workers=a.workers, mp_context=multiprocessing.get_context("spawn")) as ex:
         futs = [ex.submit(run, j, opts) for j in jobs]
         for i, fut in enumerate(as_completed(futs), 1):
             rec = fut.result()

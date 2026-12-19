@@ -32,6 +32,7 @@ python/lattice_weave/
   readers.py              board and diagram readers for the checker
   bench.py                `weave bench`
   board_model/            learned board picker: features, data set, PyTorch model
+  order_model/            learned placement order: graph network policy, imitation + REINFORCE
   viz/                    GUI page and the viewer (board by step, 3D volume)
 bench/diagrams/           scale circuits (8-32 qubits) for `weave bench`
 tools/                    viewer acceptance (check-all.sh, check.js)
@@ -158,6 +159,29 @@ the search from them.
 In the GUI, pick **Learned board picker** under Board and give the model
 file (or start with `weave serve --model models/board.pt` to fill it in);
 the board panel shows the boards the model proposed.
+
+### Learned placement order
+
+`lattice_weave.order_model` trains a PyTorch policy that chooses the order
+the packer places spiders in (`core.place(..., given=[...])`), the biggest
+single lever on the volume. A graph network over the ZX diagram scores each
+spider; sorting the scores is the order, and the scores also define a
+Plackett-Luce distribution to sample orders from (`pip install -e '.[ml]'`):
+
+```bash
+weave-order-data -o data/orders.jsonl --circuits 2000 --shuffles 16
+weave-order-train data/orders.jsonl -o models/order.pt          # imitation, then REINFORCE
+weave-order-eval models/order.pt --data data/orders.jsonl --samples 8
+weave-order-eval models/order.pt --set scale --samples 8
+```
+
+`weave-order-data` packs each diagram's board (from the board search) with
+the portfolio and extra shuffled orders and records the sequence each pack
+placed spiders in; the best ones are the imitation targets. Training then
+draws orders from the policy, packs them in parallel threads, and rewards
+`-log(volume / best known)`. `order_model.order.place_with(diagram, board,
+ModelOrder(path, samples=8))` packs with the policy's orders and keeps the
+best.
 
 ### Benchmark
 

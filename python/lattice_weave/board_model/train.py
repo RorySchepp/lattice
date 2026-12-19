@@ -101,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
 
     m = model.BoardScorer(xt.shape[1], a.hidden, a.layers, a.dropout)
     m.set_scaling(xt)
+    with torch.no_grad():  # start at the mean log volume, not at 0
+        m.net[-1].bias.fill_(yt.mean().item())
     m.to(dev)
     xt, yt, xv, yv = xt.to(dev), yt.to(dev), xv.to(dev), yv.to(dev)
     opt = torch.optim.AdamW(m.parameters(), lr=a.lr, weight_decay=a.weight_decay)
