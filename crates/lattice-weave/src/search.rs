@@ -55,9 +55,6 @@ pub struct SearchOptions {
     /// The quick search screens every candidate when there are at most this
     /// many ([`QUICK_ALL`] by default).
     pub quick_all: usize,
-    /// Recolour spiders and give Hadamard pipes boxes (see [`PlaceOptions`]).
-    pub recolour: bool,
-    pub boxes: bool,
 }
 
 impl Default for SearchOptions {
@@ -71,8 +68,6 @@ impl Default for SearchOptions {
             max_height: None,
             finalists: 3,
             threads: 0,
-            recolour: true,
-            boxes: true,
             full: false,
             quick_all: QUICK_ALL,
         }
@@ -279,8 +274,6 @@ fn screen(
                             order: Order::Greedy,
                             external_fixes: o.external_fixes,
                             max_steps: limit,
-                            recolour: o.recolour,
-                            boxes: o.boxes,
                             ..PlaceOptions::default()
                         };
                         let r = place::place(d, &pending[i].board, &po)
@@ -507,8 +500,6 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
     order.sort_by_key(|&i| (candidates[i].screen_volume, candidates[i].screen_steps, i));
     let po = PlaceOptions {
         external_fixes: o.external_fixes,
-        recolour: o.recolour,
-        boxes: o.boxes,
         ..PlaceOptions::default()
     };
     let mut best: Option<(u64, u32, usize, Placed, place::OrderLog)> = None;

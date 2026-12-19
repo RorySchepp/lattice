@@ -56,11 +56,6 @@ struct Source {
 struct FSpider {
     id: u32,
     k: u8,
-    /// `"Z"` (default) or `"X"`: a recoloured diagram (as the packer writes
-    /// into a volume). Read back as all-Z: an X spider is a Z spider with a
-    /// Hadamard on every leg.
-    #[serde(default)]
-    colour: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -124,21 +119,12 @@ impl Diagram {
             return Err("corr and odd_corr need one entry per spider".into());
         }
         let ok = |v: u32| (v as usize) < n;
-        let mut x = vec![false; n];
-        for (i, s) in f.spiders.iter().enumerate() {
-            match s.colour.as_deref() {
-                None | Some("Z") => {}
-                Some("X") => x[i] = true,
-                Some(c) => return Err(format!("spider {i}: colour {c:?} is not Z or X")),
-            }
-        }
         let mut wires = Vec::with_capacity(f.wires.len());
         for (j, w) in f.wires.iter().enumerate() {
             if !ok(w.a) || !ok(w.b) || w.a == w.b {
                 return Err(format!("wire {j}: bad endpoints"));
             }
-            let had = w.hadamard ^ x[w.a as usize] ^ x[w.b as usize];
-            wires.push((w.a.min(w.b), w.a.max(w.b), had));
+            wires.push((w.a.min(w.b), w.a.max(w.b), w.hadamard));
         }
         let bounds = |list: &[FBoundary], what: &str| -> Result<Vec<(u32, bool)>, String> {
             list.iter()
@@ -149,7 +135,7 @@ impl Diagram {
                             "{what} {q}: qubits must be 0..q-1 with valid spiders"
                         ))
                     } else {
-                        Ok((b.spider, b.hadamard ^ x[b.spider as usize]))
+                        Ok((b.spider, b.hadamard))
                     }
                 })
                 .collect()

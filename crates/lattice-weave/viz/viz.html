@@ -237,7 +237,6 @@ function buildRun(name, sch, findings) {
   const sSrc = new Map(b.s_sources.map((t, i) => [idx(t.pos), i]));
   const n = d.spiders.length;
   const k = d.spiders.map((s) => s.k);
-  const colour = d.spiders.map((s) => s.colour || "Z");
   const wires = d.wires.map((w) => [w.a, w.b, w.hadamard]);
   const patches = sch.patches.map((p) => ({ ...p, t: idx(p.tile), events: [] }));
   const mergesByStep = new Map();
@@ -321,7 +320,7 @@ function buildRun(name, sch, findings) {
   tiles.forEach((t, i) => { if (t === 0) { nSlots++; if (usedTiles.has(i)) slotTiles.push(i); } });
   const slotRow = new Map(slotTiles.map((t, r) => [t, r]));
   const run = {
-    name, sch, instr, findings: findings || null, W, H, N, tiles, outTile, inTile, tPort, sSrc, n, k, colour, wires, patches, mergesByStep,
+    name, sch, instr, findings: findings || null, W, H, N, tiles, outTile, inTile, tPort, sSrc, n, k, wires, patches, mergesByStep,
     realisedStep, inStep, outStep, ownerMerges, tPieces, fixes, openStep, closeStep, closePatch, firstStep, factories, slotsUsed, slotTiles, slotRow,
     measures: {
       V: sch.volume, W, H, N, merges: sch.merges.length, ...kinds, peak: Math.max(0, ...slotsUsed.slice(1)), slots: nSlots, slotsEverUsed: slotTiles.length,
@@ -652,8 +651,7 @@ function diagramHit(r, view, e) {
   return bd <= (view.diagRad + 6) ** 2 ? best : null;
 }
 function spiderTip(r, v) {
-  const c = r.colour ? r.colour[v] : "Z";
-  const lines = [`${c} spider ${v}: phase ${r.k[v]}π/4 (${spiderStatus(r, v, S.step)})`];
+  const lines = [`spider ${v}: phase ${r.k[v]}π/4 (${spiderStatus(r, v, S.step)})`];
   if (r.openStep[v] != null) lines.push(`starts in step ${r.openStep[v]}`);
   if (r.closeStep[v] != null) lines.push(`ends in step ${r.closeStep[v]}`);
   lines.push(`lane cells in ${r.ownerMerges[v].length} steps`);

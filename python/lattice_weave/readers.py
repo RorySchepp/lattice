@@ -81,8 +81,6 @@ class Diagram:
             raise ValueError("not a lattice-diagram version 1")
         self.raw = d
         self.k = [int(s["k"]) for s in d["spiders"]]
-        # "Z" or "X" per spider (a recoloured diagram, as the packer writes it).
-        self.colour = [s.get("colour", "Z") for s in d["spiders"]]
         self.n = len(self.k)
         self.wires = [(int(w["a"]), int(w["b"]), bool(w["hadamard"])) for w in d["wires"]]
         self.inputs = [(int(e["spider"]), bool(e["hadamard"])) for e in d["inputs"]]

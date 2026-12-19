@@ -34,14 +34,12 @@ the board and diagram readers (readers.py). It checks:
   the cell's (x, y) letters are those, Hadamard if they are swapped.
 - Meaning: the volume read as a ZX diagram (each cell a spider of its
   majority letter, pipes as plain or Hadamard edges, injections as phase
-  states in their spider's basis on plain edges, inputs and outputs as
-  boundary edges), reduced by removing two-legged blocks of the other colour
-  than their spider (identities) and fusing plain-connected blocks of one
-  colour, is the input diagram (each spider Z or X, its ``colour``) with
-  its plain wires between spiders of one colour fused: one spider per group,
-  made of exactly their blocks and phases, one edge per Hadamard wire and
-  per plain wire between colours and no other, and the right boundary
-  edges.
+  states on plain edges, inputs and outputs as boundary edges), reduced by
+  removing two-legged blocks of the other colour and fusing plain-connected
+  Z blocks, is the input diagram with its plain wires fused: one Z spider
+  per group of diagram spiders joined by plain wires, made of exactly their
+  blocks and phases, one Hadamard edge per Hadamard wire and no other, and
+  the right boundary edges.
 
 A file without block types gets a finding, and the checker reports whether
 any valid assignment of types exists and where it fails.
@@ -398,9 +396,8 @@ def _check_meaning(f, d, legs, kinds, owner, bad) -> None:
             x = comp[x]
         return x
 
-    col = d.colour
     for a, b2, had in d.wires:
-        if not had and col[a] == col[b2]:
+        if not had:
             comp[croot(a)] = croot(b2)
     cof = [croot(v) for v in range(d.n)]
 
@@ -428,8 +425,7 @@ def _check_meaning(f, d, legs, kinds, owner, bad) -> None:
                 edge(c, other, 1)
             elif what == "inj":
                 node = ("inj", other["spider"], other["kind"], c)
-                # The injected state is in the spider's basis.
-                nodes[node] = {"color": col[int(other["spider"])], "owner": None, "inj": other}
+                nodes[node] = {"color": "Z", "owner": None, "inj": other}
                 edge(c, node, 0)
             elif what in ("in", "out"):
                 q, hflag, orient = other
@@ -438,13 +434,8 @@ def _check_meaning(f, d, legs, kinds, owner, bad) -> None:
                 node = (what, q)
                 nodes[node] = {"color": "B", "owner": None, "boundary": (what, q)}
                 edge(c, node, ht)
-    def wrong(n):
-        nd = nodes[n]
-        return nd["owner"] is not None and nd["color"] != col[nd["owner"]]
-
-    # Remove two-legged blocks of the other colour than their spider
-    # (identities).
-    work = [n for n in nodes if wrong(n)]
+    # Remove two-legged blocks of the other colour (identities).
+    work = [n for n in nodes if nodes[n]["color"] == "X"]
     removed = set()
     while work:
         n = work.pop()
@@ -462,13 +453,12 @@ def _check_meaning(f, d, legs, kinds, owner, bad) -> None:
         removed.add(n)
         edge(ends[0], ends[1], t)
     for n, nd in nodes.items():
-        if wrong(n) and n not in removed:
+        if nd["color"] == "X" and n not in removed:
             k = len([e for e in adj[n] if edges[e][3]])
-            bad("Meaning", f"cell {n} of spider {nd['owner']} ({col[nd['owner']]}) is an {nd['color']}-type block "
-                f"with {k} links (not an identity)", spider=nd["owner"])
+            bad("Meaning", f"cell {n} of spider {nd['owner']} is an X-type block with {k} links (not an identity)", spider=nd["owner"])
             return
-    # Fuse blocks of one colour along plain edges.
-    up = {n: n for n in nodes if nodes[n]["color"] in "ZX" and n not in removed}
+    # Fuse Z blocks along plain edges.
+    up = {n: n for n in nodes if nodes[n]["color"] == "Z" and n not in removed}
 
     def find(x):
         while up[x] != x:
@@ -477,7 +467,7 @@ def _check_meaning(f, d, legs, kinds, owner, bad) -> None:
         return x
 
     for a, b2, t, alive in edges:
-        if alive and t == 0 and a in up and b2 in up and nodes[a]["color"] == nodes[b2]["color"]:
+        if alive and t == 0 and a in up and b2 in up:
             up[find(a)] = find(b2)
     groups: dict[Any, dict] = defaultdict(lambda: {"owners": set(), "inj": []})
     for n in up:
@@ -501,10 +491,9 @@ def _check_meaning(f, d, legs, kinds, owner, bad) -> None:
                 bad("Meaning", f"an injection for spider {s} fuses into {name(v)}", spider=v)
     for v in sorted(set(cof)):
         if v not in of:
-            bad("Meaning", f"{name(v)} has no {col[v]}-type block left (it reduces to a wire)", spider=v)
+            bad("Meaning", f"{name(v)} has no Z-type block left (it reduces to a wire)", spider=v)
             return
     gid = {r: v for v, r in of.items()}
-    # Edges between spiders, by type (plain ones only between colours).
     wires = defaultdict(int)
     bounds = {}
     for a, b2, t, alive in edges:
@@ -513,23 +502,22 @@ def _check_meaning(f, d, legs, kinds, owner, bad) -> None:
         ga = gid.get(find(a)) if a in up else None
         gb = gid.get(find(b2)) if b2 in up else None
         if a in up and b2 in up:
-            if t == 0 and nodes[a]["color"] == nodes[b2]["color"]:
+            if t == 0:
                 continue
-            wires[(min(ga, gb), max(ga, gb), t)] += 1
+            wires[(min(ga, gb), max(ga, gb))] += 1
         else:
             bnode, g = (a, gb) if a not in up else (b2, ga)
             if bnode in nodes and "boundary" in nodes[bnode]:
                 bounds[nodes[bnode]["boundary"]] = (g, t)
     want = defaultdict(int)
     for a, b2, had in d.wires:
-        if had or col[a] != col[b2]:
+        if had:
             a, b2 = cof[a], cof[b2]
-            want[(min(a, b2), max(a, b2), int(had))] += 1
+            want[(min(a, b2), max(a, b2))] += 1
     for key in set(want) | set(wires):
         if want[key] != wires[key]:
-            kind = "Hadamard" if key[2] else "plain"
-            what = f"{name(key[0])} has {wires[key]} {kind} self-loops" if key[0] == key[1] else \
-                f"{name(key[0])} and {name(key[1])}: {wires[key]} {kind} edges"
+            what = f"{name(key[0])} has {wires[key]} Hadamard self-loops" if key[0] == key[1] else \
+                f"{name(key[0])} and {name(key[1])}: {wires[key]} Hadamard edges"
             bad("Meaning", f"{what}, the diagram has {want[key]}", spider=key[0])
     for side, lst in (("in", d.inputs), ("out", d.outputs)):
         for q, (s, hflag) in enumerate(lst):

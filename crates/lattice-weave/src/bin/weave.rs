@@ -58,13 +58,6 @@ enum Cmd {
         /// Fixes done off the board (for comparison only).
         #[arg(long)]
         external_fixes: bool,
-        /// Keep every spider Z (no recolouring).
-        #[arg(long)]
-        no_recolour: bool,
-        /// No Hadamard boxes (Hadamard pipes may touch blocks TQEC cannot
-        /// build).
-        #[arg(long)]
-        no_boxes: bool,
         #[command(flatten)]
         search: SearchArgs,
         /// Write the volume file here.
@@ -202,8 +195,6 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             order,
             window,
             external_fixes,
-            no_recolour,
-            no_boxes,
             search: sa,
             output,
             board_out,
@@ -217,8 +208,6 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                 order: Order::Greedy,
                 window,
                 external_fixes,
-                recolour: !no_recolour,
-                boxes: !no_boxes,
                 ..PlaceOptions::default()
             };
             let t0 = Instant::now();
@@ -273,8 +262,6 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                         threads: sa.threads,
                         full: sa.full,
                         quick_all: search::QUICK_ALL,
-                        recolour: !no_recolour,
-                        boxes: !no_boxes,
                     };
                     let r = search::search(&d, &opts)?;
                     if candidates && !json {
