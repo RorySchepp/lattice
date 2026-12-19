@@ -135,7 +135,7 @@ enum Cmd {
         json: bool,
     },
     /// Write a self-contained viewer page (open it in a browser, no server)
-    /// for one schedule, or two side by side, with their audit findings.
+    /// for one schedule or spider placement, or two side by side, with their audit findings.
     Viz {
         files: Vec<String>,
         #[arg(short, long, default_value = "view.html")]
@@ -669,17 +669,27 @@ fn run(cmd: Cmd) -> Result<bool, String> {
         }
         Cmd::Viz { files, output } => {
             if files.is_empty() || files.len() > 2 {
-                return Err("give one schedule, or two to compare".into());
+                return Err("give one schedule or placement, or two to compare".into());
             }
             let mut runs = vec![];
             for f in &files {
                 let text = fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+                let v: serde_json::Value =
+                    serde_json::from_str(&text).map_err(|e| format!("{f}: {e}"))?;
+                if v["format"] == "lattice-volume" {
+                    // A spider placement: shown layer by layer (the volume
+                    // checker, not the schedule audit, applies to it).
+                    println!("{f}: spider placement (check it with lattice.volume_check)");
+                    runs.push(serde_json::json!({ "name": f, "schedule": v, "findings": null }));
+                    continue;
+                }
                 let s = Schedule::from_json(&text).map_err(|e| format!("{f}: {e}"))?;
                 let findings = audit_file(&s).map_err(|e| format!("{f}: {e}"))?;
                 println!("{f}: {} audit findings", findings.len());
-                runs.push((f.clone(), s, findings));
+                runs.push(serde_json::json!({ "name": f, "schedule": s, "findings": findings }));
             }
-            write_viz(&runs, &output)?;
+            fs::write(&output, viz_page_values(runs)?).map_err(|e| format!("{output}: {e}"))?;
+            eprintln!("viewer written to {output}");
             Ok(true)
         }
         Cmd::Serve {

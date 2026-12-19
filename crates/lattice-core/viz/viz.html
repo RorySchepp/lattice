@@ -130,7 +130,82 @@ const SERIES = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => "--series-" + i);
 const MERGE_KIND_SLOT = { piece: 1, split: 3, move: 7, fix: 2 };
 
 // ---------------------------------------------------------------- model
+// A spider placement (`lattice-volume`) read as a schedule, layer by layer:
+// a spider's cells on slot tiles are patches (one per tile and run of steps),
+// its cells on lanes in a step are that step's region (drawn like a merge),
+// and wires, T and S injections happen in the step of their pipe.
+function volumeAsSchedule(f) {
+  const b = f.board, d = f.diagram, W = b.width, N = f.steps;
+  const tiles = [];
+  for (const row of b.tiles) for (const ch of row) tiles.push(ch);
+  const idx = (p) => p[1] * W + p[0];
+  const inQ = new Map(b.inputs.map((p, q) => [idx(p), q])), outQ = new Map(b.outputs.map((p, q) => [idx(p), q]));
+  const key = (c) => c.join(",");
+  const owner = new Map();
+  f.spiders.forEach((sp, v) => sp.cells.forEach((c, i) => owner.set(key(c), { v, kind: sp.kinds ? sp.kinds[i] : null })));
+  // Patches: runs of consecutive steps of one spider on one slot tile.
+  const patches = [], cellPatch = new Map();
+  f.spiders.forEach((sp, v) => {
+    const byTile = new Map();
+    for (const c of sp.cells) { const t = c[1] * W + c[0]; if (tiles[t] !== "S") continue; if (!byTile.has(t)) byTile.set(t, []); byTile.get(t).push(c[2]); }
+    for (const [t, ts] of byTile) {
+      ts.sort((x, y) => x - y);
+      let a = ts[0];
+      for (let i = 1; i <= ts.length; i++) {
+        if (i < ts.length && ts[i] === ts[i - 1] + 1) continue;
+        const z = ts[i - 1], id = patches.length;
+        const isIn = inQ.has(t) && a === 1 && d.inputs[inQ.get(t)]?.spider === v;
+        const isOut = outQ.has(t) && z === N && d.outputs[outQ.get(t)]?.spider === v;
+        patches.push({ id, kind: isIn ? "input" : isOut ? "output" : "holder", spider: v, tile: [t % W, Math.floor(t / W)],
+          created: isIn ? 0 : a, removed: isOut ? null : z, qubit: isIn ? inQ.get(t) : isOut ? outQ.get(t) : null });
+        for (let s = a; s <= z; s++) cellPatch.set(`${t % W},${Math.floor(t / W)},${s}`, id);
+        if (i < ts.length) a = ts[i];
+      }
+    }
+  });
+  // Regions: per spider and step.
+  const reg = new Map();
+  const get = (v, s) => {
+    const k = v + "|" + s;
+    if (!reg.has(k)) reg.set(k, { step: s, owner: v, kind: "piece", region: [], contacts: [], realises: [], t_port: null, s_source: null });
+    return reg.get(k);
+  };
+  f.spiders.forEach((sp, v) => { for (const c of sp.cells) if (tiles[c[1] * W + c[0]] !== "S") get(v, c[2]).region.push(c[1] * W + c[0]); });
+  for (const e of f.injections) {
+    const m = get(e.spider, e.cell[2]);
+    if (e.kind === "T") m.t_port = e.source; else m.s_source = e.source;
+    if (e.kind === "fix") m.kind = "fix";
+  }
+  for (const e of f.wires) get(d.wires[e.wire].a, e.a[2]).realises.push({ wire: e.wire });
+  const contact = (m, c, other) => {
+    const id = cellPatch.get(key(c));
+    if (id == null || m.contacts.some((x) => x.patch === id)) return;
+    m.contacts.push({ patch: id, effect: "touch", edge: c[0] !== other[0] ? "rough" : "smooth" });
+  };
+  for (const m of reg.values()) {
+    for (const t of m.region) {
+      const x = t % W, y = Math.floor(t / W);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const c = [x + dx, y + dy, m.step], o = owner.get(key(c));
+        if (o && o.v === m.owner) contact(m, c, [x, y]);
+      }
+    }
+  }
+  for (const e of f.wires) { const m = get(d.wires[e.wire].a, e.a[2]); contact(m, e.a, e.b); contact(m, e.b, e.a); }
+  const merges = [...reg.values()].filter((m) => m.region.length || m.contacts.length || m.t_port != null || m.s_source != null)
+    .sort((a, b) => a.step - b.step || a.owner - b.owner);
+  const opens = [], closes = [];
+  f.spiders.forEach((sp, v) => {
+    const ts = sp.cells.map((c) => c[2]);
+    opens.push({ spider: v, step: Math.min(...ts) });
+    if (!d.outputs.some((o) => o.spider === v)) closes.push({ spider: v, step: sp.end ?? Math.max(...ts) });
+  });
+  return { format: "lattice-schedule", placement: true, board: b, diagram: d, steps: N, volume: f.volume, complete: true,
+    fixes: f.fixes, patches, merges, opens, closes, blocks: owner };
+}
+
 function buildRun(name, sch, findings) {
+  if (sch.format === "lattice-volume") sch = volumeAsSchedule(sch);
   const b = sch.board, d = sch.diagram;
   const W = b.width, H = b.height, N = sch.steps;
   const tiles = [];
@@ -233,6 +308,11 @@ function buildRun(name, sch, findings) {
       tFloor, ratio: tFloor ? N / tFloor : null, freeMagic, fixes: sch.fixes, complete: sch.complete,
     },
   };
+  if (sch.placement) {
+    // Inputs are there from the start, outputs at the end.
+    run.inStep = d.inputs.map(() => 1);
+    run.outStep = d.outputs.map(() => N);
+  }
   run.layout = layoutDiagram(run, d);
   run.circuit = d.source && d.source.qasm ? parseQasm(d.source.qasm) : null;
   return run;
@@ -329,7 +409,11 @@ const tip = $("tooltip");
 function showTip(e, text) { if (!text) return hideTip(); tip.textContent = text; tip.style.display = "block"; const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8); tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px"; }
 function hideTip() { tip.style.display = "none"; }
 function mergeLabel(r, m) {
-  const parts = [`merge ${m.index}: ${m.kind} of spider ${m.owner}`, `region ${m.region.length} lane tile${m.region.length === 1 ? "" : "s"}`];
+  const parts = [r.sch.placement ? `spider ${m.owner}'s lane cells in step ${m.step}${m.kind === "fix" ? " (fix)" : ""}` : `merge ${m.index}: ${m.kind} of spider ${m.owner}`, `region ${m.region.length} lane tile${m.region.length === 1 ? "" : "s"}`];
+  if (r.sch.placement) {
+    const ks = m.region.map((t) => r.sch.blocks.get(`${t % r.W},${Math.floor(t / r.W)},${m.step}`)?.kind).filter(Boolean);
+    if (ks.length) parts.push("blocks " + [...new Set(ks)].join(" "));
+  }
   if (m.t_port != null) parts.push(`T state from port ${m.t_port}`);
   if (m.s_source != null) parts.push(`S state from source ${m.s_source}`);
   if (m.realises.length) parts.push("realises " + m.realises.map((x) => Object.entries(x).map(([a, b]) => a + " " + b)[0]).join(", "));
@@ -337,7 +421,7 @@ function mergeLabel(r, m) {
   return parts.join("\n");
 }
 function patchLabel(r, p) {
-  let s = `patch ${p.id}: ${p.kind} of spider ${p.spider}`;
+  let s = `${r.sch.placement ? "column" : "patch"} ${p.id}: ${p.kind} of spider ${p.spider}`;
   if (p.wire != null) s += `, wire ${p.wire}`;
   if (p.qubit != null) s += `, qubit ${p.qubit}`;
   s += `\ntile (${p.tile[0]}, ${p.tile[1]}); steps ${Math.max(1, p.created)}–${p.removed ?? "end"}`;
@@ -408,7 +492,7 @@ function drawBoard(r, view) {
   for (const p of r.patches) {
     if (!aliveAt(p, step)) continue;
     const x = p.tile[0] * ts + pad, y = p.tile[1] * ts + pad, s = ts - 2 * pad;
-    const gone = p.removed === step;
+    const gone = !r.sch.placement && p.removed === step; // a placement cell lasts its whole layer
     g.globalAlpha = gone ? 0.45 : 1;
     g.lineWidth = Math.max(1.5, ts * 0.08);
     if (p.kind === "holder" || p.kind === "input") { g.fillStyle = col.patch; roundRect(g, x, y, s, s, Math.max(2, s * 0.18)); g.fill(); }
@@ -946,7 +1030,7 @@ function drawMeasures(r, view) {
   const M = r.measures, f = (x, d = 0) => (x == null ? "–" : Number(x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d }));
   const rows = [
     ["Volume V = W·H·N", f(M.V)], ["Board W × H", `${M.W} × ${M.H}`], ["Time steps N", f(M.N) + (M.complete ? "" : " (partial run)")],
-    ["Merges (pieces · splits · moves · fixes)", `${f(M.merges)} (${M.piece} · ${M.split} · ${M.move} · ${M.fix})`],
+    r.sch.placement ? ["Lane regions (spider · step) · with a fix", `${f(M.merges)} · ${M.fix}`] : ["Merges (pieces · splits · moves · fixes)", `${f(M.merges)} (${M.piece} · ${M.split} · ${M.move} · ${M.fix})`],
     ["Slots in use: peak / ever used / total", `${M.peak} / ${M.slotsEverUsed} / ${M.slots}`], ["Slots in use at this step", f(r.slotsUsed[S.step] ?? 0)],
     ["T states · T ports · S sources", `${M.nT} · ${M.tPorts} · ${M.sSources}`], ["T-port density ρT = NT / (2(W+H)N)", M.rho ? M.rho.toExponential(3) : "–"],
     ["T floor · N / T floor", `${f(M.tFloor)} · ${M.ratio == null ? "–" : f(M.ratio, 2)}`],
@@ -1041,7 +1125,7 @@ function buildViews() {
     const col = document.createElement("section");
     col.className = "run";
     col.innerHTML = `
-      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps${r.sch.complete ? "" : " (partial)"}</span></div>
+      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps${r.sch.complete ? "" : " (partial)"}${r.sch.placement ? " · spider placement: cells on slots shown as patches, cells on lanes as each step's regions" : ""}</span></div>
       <div class="card wide" data-k="findings"></div>
       <div class="card wide"><h2>Board <span class="muted">step <span data-k="bstep"></span></span></h2><div style="overflow:auto"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
         <div class="legend"><span><i class="sw" style="background:var(--patch)"></i>holder (owner)</span><span><i class="sw" style="border:2px solid var(--patch)"></i>copy (owner)</span><span>▶ input</span><span>o output</span><span><i class="sw line" style="background:var(--smooth)"></i>smooth (Z) contact</span><span><i class="sw line" style="background:var(--rough)"></i>rough (X) contact</span><span>shaded: merge regions, dashed: fix</span><span>+ created, × used up</span><span>T port stock·countdown</span></div>
@@ -1150,8 +1234,8 @@ function loadFiles(files) {
       try {
         const j = JSON.parse(t);
         if (j.format === "lattice-viz") runs.push(...j.runs);
-        else if (j.format === "lattice-schedule") runs.push({ name, schedule: j, findings: null });
-        else throw new Error("not a lattice-schedule file");
+        else if (j.format === "lattice-schedule" || j.format === "lattice-volume") runs.push({ name, schedule: j, findings: null });
+        else throw new Error("not a lattice-schedule or lattice-volume file");
       } catch (e) { alert(`${name}: ${e.message}`); }
     }
     if (runs.length) setRuns(runs.slice(0, 2));

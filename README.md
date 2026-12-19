@@ -46,7 +46,7 @@ crates/lattice-core/         Rust core
   src/place.rs               spider-first placement in 3D spacetime (first version)
   src/bin/lattice.rs         command-line tool
   src/bin/lattice/serve.rs   local GUI server (`lattice serve`)
-  viz/viz.html               M3: the viewer page (`lattice viz` fills it in)
+  viz/viz.html               M3: the viewer page (`lattice viz` fills it in; schedules and placements)
   viz/app.html               the local GUI page (`lattice serve`)
   viz/volume.html            3D viewer for placement volumes (`lattice place --viz`)
   viz/check-all.sh           M3: headless replay check of viewer pages
@@ -63,7 +63,11 @@ choose and preview a board (fits? fallback steps? volume?) or search for the
 smallest-volume board, run the heuristic, the random policy, the fallback
 or the spider placement, check each run (schedules with the M5 checker,
 placements with the volume checker), and view one schedule or two side by
-side, or a placement in the 3D viewer. Install the Python package first (the compile and check
+side. A placement can be viewed layer by layer in the same viewer (its
+cells on slot tiles drawn as patches, its lane cells in each step as that
+step's region; side by side with a schedule) or as blocks in the 3D viewer:
+the "Placement view" switch above the viewer picks one. `lattice viz` also
+takes placement files. Install the Python package first (the compile and check
 buttons use it), then:
 
 ```bash

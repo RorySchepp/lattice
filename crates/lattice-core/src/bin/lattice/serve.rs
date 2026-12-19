@@ -800,8 +800,11 @@ fn view(ctx: &Ctx, q: &HashMap<String, String>) -> Result<String, String> {
         .map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect())
         .unwrap_or_default();
     let st = ctx.state.lock().unwrap();
-    // A placement is shown alone in the 3D viewer (the last one selected).
-    for id in ids.iter().take(2).rev() {
+    // In mode 3d (the default for a bare /view link is 2d) a placement is
+    // shown alone in the 3D viewer, the last one selected; in mode 2d it is
+    // shown layer by layer in the schedule viewer, beside the other run.
+    let three_d = q.get("mode").is_some_and(|m| m == "3d");
+    for id in ids.iter().take(2).rev().filter(|_| three_d) {
         let r = st.runs.iter().find(|r| r.id == *id).ok_or("no such run")?;
         if let Output::Volume(f) = &r.out {
             return Ok(super::volume_page(f));
@@ -812,8 +815,14 @@ fn view(ctx: &Ctx, q: &HashMap<String, String>) -> Result<String, String> {
         let r = st.runs.iter().find(|r| r.id == *id).ok_or("no such run")?;
         // The checker's findings once it has run, else the audit's.
         let findings = r.check.clone().unwrap_or_else(|| r.audit.clone());
-        if let Output::Schedule(sch) = &r.out {
-            runs.push(json!({ "name": r.name, "schedule": sch, "findings": findings }));
+        match &r.out {
+            Output::Schedule(sch) => {
+                runs.push(json!({ "name": r.name, "schedule": sch, "findings": findings }))
+            }
+            // The volume checker's findings are not schedule findings.
+            Output::Volume(f) => {
+                runs.push(json!({ "name": r.name, "schedule": f, "findings": null }))
+            }
         }
     }
     if runs.is_empty() {

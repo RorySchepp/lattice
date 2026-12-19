@@ -58,6 +58,8 @@ main { height: 100vh; display: flex; flex-direction: column; min-width: 0; }
 main .bar { background: var(--surface-1); border-bottom: 1px solid var(--border); padding: 6px 12px; display: flex; gap: 10px; align-items: center; min-height: 37px; }
 main .bar span { color: var(--text-secondary); }
 main .bar a { color: var(--accent); margin-left: auto; }
+main .bar label { color: var(--text-secondary); white-space: nowrap; }
+main .bar select { width: auto; }
 iframe { flex: 1; border: 0; width: 100%; background: var(--surface-0); }
 #status { position: fixed; right: 14px; bottom: 14px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
           padding: 8px 12px; max-width: 460px; box-shadow: 0 2px 10px rgba(0,0,0,.15); display: none; white-space: pre-wrap; }
@@ -196,7 +198,7 @@ h q[2];
   </section>
 </aside>
 <main>
-  <div class="bar"><span id="viewing">Viewer: no run selected</span><a id="open-tab" href="/view" target="_blank">Open in new tab</a></div>
+  <div class="bar"><span id="viewing">Viewer: no run selected</span><label id="vmode-l" hidden title="How to show a spider placement: layer by layer in the schedule viewer (board per step, diagram, circuit, spacetime; side by side with another run), or as the block volume in the 3D viewer (block types, pipes; shown alone)">Placement view <select id="vmode"><option value="2d">Layers (schedule viewer)</option><option value="3d">Volume (3D blocks)</option></select></label><a id="open-tab" href="/view" target="_blank">Open in new tab</a></div>
   <iframe id="viewer" src="/view" title="Viewer"></iframe>
 </main>
 <div id="status"></div>
@@ -416,12 +418,15 @@ $("runs").addEventListener("click", async (e) => {
   else if (t.dataset.check != null) { t.disabled = true; await check(+t.dataset.check); }
   else if (t.dataset.del != null) { S.selected = S.selected.filter((x) => x !== +t.dataset.del); await api("delete", { run: +t.dataset.del }); await refresh(); view(); }
 });
+$("vmode").onchange = () => view();
 function view() {
-  const url = S.selected.length ? `/view?runs=${S.selected.join(",")}` : "/view";
+  const mode = $("vmode").value;
+  const url = S.selected.length ? `/view?runs=${S.selected.join(",")}&mode=${mode}` : "/view";
   $("viewer").src = url; $("open-tab").href = url;
   const names = S.selected.map((id) => S.runs.find((r) => r.id === id)?.name).filter(Boolean);
   const vol = S.selected.slice().reverse().map((id) => S.runs.find((r) => r.id === id)).find((r) => r?.kind === "volume");
-  $("viewing").textContent = vol ? `Viewing (3D): ${vol.name}${names.length > 1 ? " (placements are shown alone)" : ""}` :
+  $("vmode-l").hidden = !vol;
+  $("viewing").textContent = vol && mode === "2d" ? `Viewing: ${names.join("  vs  ")}` : vol ? `Viewing (3D): ${vol.name}${names.length > 1 ? " (placements are shown alone)" : ""}` :
     names.length ? `Viewing: ${names.join("  vs  ")}` : "Viewer: no run selected";
 }
 
