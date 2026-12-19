@@ -41,6 +41,10 @@ the board and diagram readers (readers.py). It checks:
   blocks and phases, one Hadamard edge per Hadamard wire and no other, and
   the right boundary edges.
 
+- Steps: the volume cut into one ZX diagram per step, glued back
+  together, reduces (PyZX) to the input diagram; a step whose own diagram
+  is wrong is named (zx_steps.py).
+
 A file without block types gets a finding, and the checker reports whether
 any valid assignment of types exists and where it fails.
 """
@@ -241,6 +245,9 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
 
     if not out:
         _check_blocks(f, b, d, n_steps, owner, bad)
+    if not out and all("kinds" in sp for sp in spiders):
+        from .zx_steps import check_steps
+        out.extend(check_steps(f)[0])
     return out
 
 

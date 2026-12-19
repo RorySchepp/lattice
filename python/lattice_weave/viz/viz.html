@@ -21,7 +21,7 @@
   --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
   --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
   --plain: #4338ca;
-  --hadamard: #00b894;
+  --hadamard: #00b894; --zx-z: #c8ebc8;
   --select: #f47230;
   --fault: #dc3c3d;
   --closed: #a7a7a2;
@@ -35,7 +35,7 @@
     --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --factory: #3b3426; --patch: #d6d6d2; --patch-text: #191919;
     --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
     --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
-    --plain: #818cf8; --hadamard: #00a888; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
+    --plain: #818cf8; --hadamard: #00a888; --zx-z: #2e6b3e; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
     --border: #333331;
   }
 }
@@ -45,7 +45,7 @@
   --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --factory: #3b3426; --patch: #d6d6d2; --patch-text: #191919;
   --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
   --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
-  --plain: #818cf8; --hadamard: #00a888; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
+  --plain: #818cf8; --hadamard: #00a888; --zx-z: #2e6b3e; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
   --border: #333331;
 }
 * { box-sizing: border-box; }
@@ -153,6 +153,12 @@ function buildRun(name, sch, findings) {
   const firstStep = stepsOf.map((s) => (s.length ? s[0] : null));
   const lastStep = sch.spiders.map((sp, v) => sp.end ?? (stepsOf[v].length ? stepsOf[v][stepsOf[v].length - 1] : null));
   const pipes = Array.from({ length: N + 2 }, () => []);
+  // Tiles whose cell is joined to the step before (fromPrev) or after (toNext).
+  const fromPrev = Array.from({ length: N + 2 }, () => new Set()), toNext = Array.from({ length: N + 2 }, () => new Set());
+  for (const sp of sch.spiders) for (const [a, c] of sp.pipes) if (a[2] !== c[2]) {
+    const [lo, hi] = a[2] < c[2] ? [a, c] : [c, a];
+    toNext[lo[2]].add(idx(lo)); fromPrev[hi[2]].add(idx(hi));
+  }
   sch.spiders.forEach((sp, v) => { for (const [a, c] of sp.pipes) if (a[2] === c[2]) pipes[a[2]].push({ a: idx(a), b: idx(c), v, had: false }); });
   const realisedStep = new Array(wires.length).fill(null);
   for (const e of sch.wires) {
@@ -198,7 +204,7 @@ function buildRun(name, sch, findings) {
     instr.get(step).push(ln);
   }
   const run = {
-    name, sch, instr, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, inj, injOf, stepsOf, cellsOf,
+    name, sch, instr, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, fromPrev, toNext, inj, injOf, stepsOf, cellsOf,
     firstStep, lastStep, realisedStep, factories, factoryOf, tPort, sSrc, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
   };
   run.layout = layoutDiagram(run, d);
@@ -320,12 +326,31 @@ function drawBoard(r, view) {
   for (let y = 0; y <= r.H; y++) { g.moveTo(0, y * ts + 0.5); g.lineTo(w, y * ts + 0.5); }
   g.stroke();
   // Factories: full ones solid, filling ones faint.
+  // Each factory is outlined on its own; its label (T and its number, and
+  // steps until full) sits in the middle of its footprint.
   r.factories.forEach((f, i) => {
+    const mine = [...r.factoryOf].filter(([, j]) => j === i).map(([t]) => t), set = new Set(mine);
     g.globalAlpha = (f.wait[step] ?? f.period) === 0 ? 0.9 : 0.35;
     g.fillStyle = css("--series-4");
-    for (const [t, j] of r.factoryOf) if (j === i) g.fillRect(X(t) + 1, Y(t) + 1, ts - 1, ts - 1);
+    for (const t of mine) g.fillRect(X(t), Y(t), ts, ts);
+    g.globalAlpha = 1;
+    g.strokeStyle = col.ink; g.lineWidth = 2; g.beginPath();
+    for (const t of mine) {
+      const x = X(t), y = Y(t), cx = t % W;
+      if (!set.has(t - W)) { g.moveTo(x, y + 1); g.lineTo(x + ts, y + 1); }
+      if (!set.has(t + W)) { g.moveTo(x, y + ts - 1); g.lineTo(x + ts, y + ts - 1); }
+      if (cx === 0 || !set.has(t - 1)) { g.moveTo(x + 1, y); g.lineTo(x + 1, y + ts); }
+      if (cx === W - 1 || !set.has(t + 1)) { g.moveTo(x + ts - 1, y); g.lineTo(x + ts - 1, y + ts); }
+    }
+    g.stroke();
+    if (mine.length) {
+      const mx = mine.reduce((s, t) => s + X(t), 0) / mine.length + ts / 2, my = mine.reduce((s, t) => s + Y(t), 0) / mine.length + ts / 2;
+      const wait = f.wait[step] ?? f.period, big = Math.max(8, Math.floor(ts * 0.5));
+      g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = col.ink;
+      g.font = `700 ${big}px system-ui`; g.fillText(`T${i}`, mx, my - (ts >= 18 ? big * 0.35 : 0));
+      if (ts >= 18) { g.font = `${Math.max(7, Math.floor(ts * 0.32))}px system-ui`; g.fillText(wait ? `full in ${wait}` : "full", mx, my + big * 0.6); }
+    }
   });
-  g.globalAlpha = 1;
   // Output tiles.
   g.setLineDash([3, 2]); g.strokeStyle = col.text;
   for (const t of r.outTile.keys()) g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3);
@@ -343,12 +368,23 @@ function drawBoard(r, view) {
   // Cells: a spider's colour, solid on slots, lighter on lanes.
   const L = r.layers[step] || new Map(), pad = Math.max(1, Math.round(ts * 0.1));
   g.textAlign = "center"; g.textBaseline = "middle";
+  // A cell joined to the step before or after (it carries on through time)
+  // is filled; a cell that exists only in this step is an outline. Ticks:
+  // a bar at the bottom edge, joined to the step before; at the top, to the step after.
+  const fromPrev = r.fromPrev[step] || new Set(), toNext = r.toNext[step] || new Set();
   for (const [t, c] of L) {
-    g.globalAlpha = r.tiles[t] === "S" ? 0.95 : 0.6;
-    g.fillStyle = css(colourOf(c.v));
-    roundRect(g, X(t) + pad, Y(t) + pad, ts - 2 * pad, ts - 2 * pad, Math.max(2, ts * 0.15)); g.fill();
+    const through = fromPrev.has(t) || toNext.has(t), colr = css(colourOf(c.v));
+    roundRect(g, X(t) + pad, Y(t) + pad, ts - 2 * pad, ts - 2 * pad, Math.max(2, ts * 0.15));
+    if (through) { g.globalAlpha = r.tiles[t] === "S" ? 0.95 : 0.6; g.fillStyle = colr; g.fill(); }
+    else { g.globalAlpha = 1; g.fillStyle = css("--surface-1"); g.fill(); g.strokeStyle = colr; g.lineWidth = Math.max(2, ts * 0.1); g.stroke(); }
     g.globalAlpha = 1;
-    if (ts >= 16) { g.fillStyle = "#ffffff"; g.font = `600 ${Math.max(7, Math.floor(ts * 0.38))}px system-ui`; g.fillText(String(c.v), X(t) + ts / 2, Y(t) + ts / 2); }
+    if (ts >= 14) {
+      const bw = ts * 0.4, bh = Math.max(2, ts * 0.08), bx = X(t) + (ts - bw) / 2;
+      g.fillStyle = col.ink;
+      if (toNext.has(t)) g.fillRect(bx, Y(t) + pad + 1, bw, bh);
+      if (fromPrev.has(t)) g.fillRect(bx, Y(t) + ts - pad - 1 - bh, bw, bh);
+    }
+    if (ts >= 16) { g.fillStyle = through ? "#ffffff" : col.ink; g.font = `600 ${Math.max(7, Math.floor(ts * 0.38))}px system-ui`; g.fillText(String(c.v), X(t) + ts / 2, Y(t) + ts / 2); }
     if (S.spider === c.v) { g.strokeStyle = col.sel; g.lineWidth = 2.5; g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3); }
   }
   // Pipes inside the step: thin inside a spider, thick for a wire.
@@ -367,14 +403,22 @@ function drawBoard(r, view) {
     g.beginPath(); g.moveTo(X(x.from) + ts / 2, Y(x.from) + ts / 2); g.lineTo(X(x.at) + ts / 2, Y(x.at) + ts / 2); g.stroke();
   }
   g.lineCap = "butt";
-  // Ports, sources, inputs.
+  // Ports, sources, inputs. A label on a tile a cell stands on moves to its corner.
+  const tileLabel = (t, text) => {
+    if (!L.has(t)) return g.fillText(text, X(t) + ts / 2, Y(t) + ts / 2);
+    if (ts < 18) return;
+    const f = g.font; g.font = `600 ${Math.max(7, Math.floor(ts * 0.24))}px system-ui`; g.textAlign = "left"; g.textBaseline = "top";
+    g.fillStyle = col.ink; g.fillText(text, X(t) + 2, Y(t) + 1);
+    g.font = f; g.textAlign = "center"; g.textBaseline = "middle";
+  };
   const fs = Math.max(7, Math.floor(ts * 0.42));
   for (const [t, i] of r.tPort) {
     const f = r.factories[i], wait = f.wait[step] ?? f.period;
-    g.fillStyle = col.ink; g.font = `600 ${fs}px system-ui`; g.fillText("T", X(t) + ts / 2, Y(t) + ts * (ts >= 18 ? 0.36 : 0.5));
-    if (ts >= 18) { g.font = `${Math.max(7, fs - 3)}px system-ui`; g.fillStyle = col.text; g.fillText(wait ? String(wait) : "full", X(t) + ts / 2, Y(t) + ts * 0.76); }
+    // The port: where the factory's state waits, handed to the cell beside it.
+    g.fillStyle = wait ? col.text : col.ink; g.font = `600 ${Math.max(7, fs - 2)}px system-ui`;
+    tileLabel(t, wait ? `p${i}` : `p${i}●`);
   }
-  for (const t of r.sSrc.keys()) { g.fillStyle = col.ink; g.font = `600 ${fs}px system-ui`; g.fillText("S", X(t) + ts / 2, Y(t) + ts / 2); }
+  for (const t of r.sSrc.keys()) { g.fillStyle = col.ink; g.font = `600 ${fs}px system-ui`; tileLabel(t, "S"); }
   if (step <= 1) for (const t of r.inTile.keys()) {
     const x = X(t) + ts * 0.3, y = Y(t) + ts * 0.25, s = ts * 0.5;
     g.fillStyle = col.ink; g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + s); g.lineTo(x + s * 0.6, y + s / 2); g.fill();
@@ -647,6 +691,150 @@ function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&am
 
 // ---------------------------------------------------------------- layout and wiring
 const views = [];
+
+// ---------------------------------------------------------------- step ZX
+// Step t as a ZX diagram (zx_steps.py does the same in the checker): its
+// blocks fused along the plain pipes inside the step, so each node is one
+// piece of one diagram spider; Hadamard wires made in the step; T and S
+// states; legs cut by the step boundaries, drawn to the pieces of step t-1
+// (left) and t+1 (right) they join.
+function stepZX(r, t) {
+  r.zx = r.zx || [];
+  if (r.zx[t]) return r.zx[t];
+  const sch = r.sch, W = r.W, key = (c) => c[1] * W + c[0];
+  // Pieces of step t: union of the cells joined by pipes inside the step.
+  const piecesAt = (u) => {
+    if (u < 1 || u > r.N) return { of: new Map(), list: [] };
+    const up = new Map();
+    const find = (x) => { while (up.get(x) !== x) { up.set(x, up.get(up.get(x))); x = up.get(x); } return x; };
+    for (const [tile] of r.layers[u]) up.set(tile, tile);
+    for (const p of r.pipes[u]) if (!p.had) up.set(find(p.a), find(p.b));
+    const of = new Map(), list = [];
+    for (const [tile, c] of r.layers[u]) {
+      const root = find(tile);
+      if (!of.has(root)) { const pc = { id: list.length, owners: new Set(), cells: 0, inj: [], down: new Map(), up: new Map(), wires: [], bound: [] }; of.set(root, pc); list.push(pc); }
+      const pc = of.get(root); pc.owners.add(c.v); pc.cells++;
+      of.set(tile, pc);
+    }
+    return { of, list };
+  };
+  const prev = piecesAt(t - 1), cur = piecesAt(t), next = piecesAt(t + 1);
+  for (const x of r.inj[t] || []) { const pc = cur.of.get(x.at); if (pc) pc.inj.push(x.kind); }
+  for (const p of r.pipes[t] || []) if (p.wire != null && p.had) {
+    const a = cur.of.get(p.a), b = cur.of.get(p.b);
+    if (a && b) a.wires.push({ to: b.id, had: true, wire: p.wire });
+  }
+  // Time pipes: legs across the cuts below and above.
+  sch.spiders.forEach((sp) => {
+    for (const [a, c] of sp.pipes) {
+      if (a[2] === c[2]) continue;
+      const [lo, hi] = a[2] < c[2] ? [a, c] : [c, a];
+      if (hi[2] === t) { const pc = cur.of.get(key(hi)), q = prev.of.get(key(lo)); if (pc && q) pc.down.set(q.id, (pc.down.get(q.id) || 0) + 1); }
+      if (lo[2] === t) { const pc = cur.of.get(key(lo)), q = next.of.get(key(hi)); if (pc && q) pc.up.set(q.id, (pc.up.get(q.id) || 0) + 1); }
+    }
+  });
+  if (t === 1) for (const [tile, q] of r.inTile) { const pc = cur.of.get(tile); if (pc) pc.bound.push({ out: false, q }); }
+  if (t === r.N) for (const [tile, q] of r.outTile) { const pc = cur.of.get(tile); if (pc) pc.bound.push({ out: true, q }); }
+  const own = (pc) => Math.min(...pc.owners);
+  const res = { prev: prev.list, cur: cur.list, next: next.list, own };
+  r.zx[t] = res;
+  return res;
+}
+
+function drawStepZX(r, view) {
+  const cv = view.zx, w = cv.parentElement.clientWidth, t = S.step;
+  if (t < 1 || t > r.N) {
+    setupCanvas(cv, w, 1);
+    view.zxhead.textContent = t === 0 ? "step 0: the inputs, before any block" : "the end state: the outputs only";
+    view.zxinfo.innerHTML = `<p class="muted">Each step from 1 to ${r.N} is a ZX diagram; glued together in order they make the input diagram.</p>`;
+    view.zxPos = null;
+    return;
+  }
+  const Z = stepZX(r, t), own = Z.own;
+  const used = (list, side) => list.filter((pc) => Z.cur.some((c) => c[side].has(pc.id)));
+  const left = used(Z.prev, "down"), right = used(Z.next, "up");
+  const h = Math.max(200, Math.min(560, Math.max(left.length, Z.cur.length, right.length) * 22 + 50));
+  const g = setupCanvas(cv, w, h), m = 26, L = r.layout;
+  // Rows by the diagram layout's spider order; pieces of one spider spread apart.
+  const yOf = (list) => {
+    const out = new Map(), seen = new Map();
+    for (const pc of [...list].sort((a, b) => L.y[own(a)] - L.y[own(b)] || a.id - b.id)) {
+      const v = own(pc), i = seen.get(v) || 0; seen.set(v, i + 1);
+      out.set(pc.id, m + L.y[v] * (h - 2 * m) + i * 9);
+    }
+    return out;
+  };
+  const yl = yOf(left), yc = yOf(Z.cur), yr = yOf(right);
+  const xl = m + 30, xc = w / 2, xr = w - m - 30;
+  // Columns' labels.
+  g.font = "11px system-ui"; g.fillStyle = css("--text-secondary"); g.textAlign = "center"; g.textBaseline = "top";
+  if (t > 1) g.fillText(`step ${t - 1}`, xl, 4);
+  g.fillText(`step ${t}`, xc, 4);
+  if (t < r.N) g.fillText(`step ${t + 1}`, xr, 4);
+  const xcOf = (pc) => xc + ((pc.id % 3) - 1) * 14;
+  // Legs.
+  g.lineWidth = 1.2;
+  for (const pc of Z.cur) {
+    const x = xcOf(pc), y = yc.get(pc.id), sel = pc.owners.has(S.spider);
+    g.strokeStyle = sel ? css("--select") : css("--text-primary"); g.globalAlpha = 0.7;
+    for (const [q, k] of pc.down) { g.lineWidth = Math.min(4, 1 + Math.log2(k)); g.beginPath(); g.moveTo(xl, yl.get(q)); g.lineTo(x, y); g.stroke(); }
+    for (const [q, k] of pc.up) { g.lineWidth = Math.min(4, 1 + Math.log2(k)); g.beginPath(); g.moveTo(x, y); g.lineTo(xr, yr.get(q)); g.stroke(); }
+    for (const b of pc.bound) { g.lineWidth = 1.2; g.beginPath(); g.moveTo(x, y); g.lineTo(b.out ? w - m : m, y); g.stroke(); }
+  }
+  g.globalAlpha = 1;
+  // Hadamard wires made in this step.
+  for (const pc of Z.cur) for (const e of pc.wires) {
+    const b = Z.cur[e.to], ax = xcOf(pc), ay = yc.get(pc.id), bx = xcOf(b), by = yc.get(b.id);
+    const bend = Math.min(60, 10 + Math.abs(ay - by) * 0.3), cx = Math.max(ax, bx) + bend, cy = (ay + by) / 2;
+    g.strokeStyle = css("--text-primary"); g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(ax, ay); g.quadraticCurveTo(cx, cy, bx, by); g.stroke();
+    const mx = 0.25 * ax + 0.5 * cx + 0.25 * bx, my = 0.25 * ay + 0.5 * cy + 0.25 * by;
+    g.fillStyle = css("--series-1"); g.fillRect(mx - 3.5, my - 3.5, 7, 7);
+  }
+  // Nodes: ghosts of the neighbouring steps, then this step's pieces.
+  const node = (x, y, pc, ghost) => {
+    const ident = !ghost && !pc.inj.length && !pc.wires.length && !Z.cur.some((o) => o.wires.some((e) => e.to === pc.id)) && !pc.bound.length && pc.down.size + pc.up.size === 2;
+    const rad = ghost ? 5 : ident ? 4 : 9;
+    g.beginPath(); g.arc(x, y, rad, 0, 2 * Math.PI);
+    g.fillStyle = ghost ? css("--surface-1") : css("--zx-z"); g.fill();
+    g.lineWidth = pc.owners.has(S.spider) ? 2.5 : 1; g.strokeStyle = pc.owners.has(S.spider) ? css("--select") : css("--text-secondary"); g.stroke();
+    if (!ghost && rad > 5) {
+      const lab = pc.inj.includes("T") ? "T" : pc.inj.includes("S") ? "S" : pc.inj.includes("fix") ? "f" : "";
+      g.fillStyle = css("--text-primary"); g.font = "700 10px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
+      if (lab) g.fillText(lab, x, y + 0.5);
+      g.font = "9px system-ui"; g.fillStyle = css("--text-secondary"); g.textAlign = "left";
+      g.fillText(String(own(pc)), x + rad + 2, y - rad);
+    }
+  };
+  for (const pc of left) node(xl, yl.get(pc.id), pc, true);
+  for (const pc of right) node(xr, yr.get(pc.id), pc, true);
+  for (const pc of Z.cur) node(xcOf(pc), yc.get(pc.id), pc, false);
+  for (const pc of Z.cur) for (const b of pc.bound) {
+    g.fillStyle = css("--text-primary"); g.beginPath(); g.arc(b.out ? w - m : m, yc.get(pc.id), 4, 0, 2 * Math.PI); g.fill();
+    g.font = "10px system-ui"; g.textAlign = b.out ? "left" : "right"; g.textBaseline = "middle";
+    g.fillText("q" + b.q, b.out ? w - m + 7 : m - 7, yc.get(pc.id));
+  }
+  view.zxPos = { Z, xcOf, yc };
+  const nId = Z.cur.filter((pc) => !pc.inj.length && !pc.wires.length && !pc.bound.length && pc.down.size + pc.up.size === 2).length;
+  const nH = Z.cur.reduce((s, pc) => s + pc.wires.length, 0), nInj = Z.cur.reduce((s, pc) => s + pc.inj.length, 0);
+  view.zxhead.textContent = `step ${t}: ${Z.cur.length} Z spiders (${nId} identities), ${nH} Hadamard wire${nH === 1 ? "" : "s"}, ${nInj} state${nInj === 1 ? "" : "s"}`;
+  const fs = (r.findings || []).filter((f) => f.rule === "Steps");
+  view.zxinfo.innerHTML = fs.length ? `<p style="color:var(--fault)">The steps do not compose to the input diagram: ${escapeHtml(fs[0].message)}</p>`
+    : `<p class="muted">Blocks fused along plain pipes, so each node is a piece of one diagram spider (number: spider). Legs cut by the step's boundaries go to the pieces of the steps before and after. Glued together in order, the steps reduce to the input diagram: the checker proves it with PyZX.</p>`;
+}
+function zxHit(r, view, e) {
+  if (!view.zxPos) return null;
+  const rect = view.zx.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  let best = null, bd = 144;
+  for (const pc of view.zxPos.Z.cur) { const d = (view.zxPos.xcOf(pc) - x) ** 2 + (view.zxPos.yc.get(pc.id) - y) ** 2; if (d < bd) { bd = d; best = pc; } }
+  return best;
+}
+function zxTip(r, pc) {
+  const down = [...pc.down.values()].reduce((a, b) => a + b, 0), up = [...pc.up.values()].reduce((a, b) => a + b, 0);
+  return `piece of spider ${[...pc.owners].join(", ")}: ${pc.cells} block${pc.cells === 1 ? "" : "s"}\n${down} leg${down === 1 ? "" : "s"} down, ${up} up` +
+    (pc.inj.length ? `\nstates: ${pc.inj.join(", ")}` : "") + (pc.bound.length ? `\n${pc.bound.map((b) => (b.out ? "output q" : "input q") + b.q).join(", ")}` : "");
+}
+
 function buildViews() {
   const main = $("main");
   main.innerHTML = "";
@@ -660,19 +848,22 @@ function buildViews() {
       <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps, volume ${(r.sch.volume ?? 0).toLocaleString()}, ${T} T factor${T === 1 ? "y" : "ies"}${T ? ` (period ${r.factories[0].period})` : ""}, ${r.sSrc.size} S source${r.sSrc.size === 1 ? "" : "s"}</span></div>
       <div class="card wide" data-k="findings"></div>
       <div class="card wide"><h2>Board <span class="muted">step <span data-k="bstep"></span></span></h2><div style="overflow:auto"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>a spider's cells (number: spider; lighter on lanes)</span><span><i class="sw line" style="background:var(--plain)"></i>plain pipe</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--hadamard) 0 4px,transparent 4px 6px)"></i>Hadamard pipe</span><span><i class="sw" style="background:var(--series-4)"></i>T factory (solid: full) · T port: steps until full</span><span><i class="sw line" style="background:var(--series-3)"></i>S state</span><span>▶ input · dashed: output</span></div>
+        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>filled: a cell that carries on through time (bar at the top: into the next step; at the bottom: from the step before)</span><span><i class="sw" style="border:2px solid var(--series-1)"></i>outline: a cell only in this step</span><span><i class="sw line" style="background:var(--plain)"></i>plain pipe</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--hadamard) 0 4px,transparent 4px 6px)"></i>Hadamard pipe</span><span><i class="sw" style="background:var(--series-4)"></i>T factory Tn, outlined (solid: full) · pn: its port, ● when its state is waiting</span><span><i class="sw line" style="background:var(--series-3)"></i>S state</span><span>▶ input · dashed: output</span></div>
         <div data-k="steptable" style="margin-top:8px"></div></div>
       <div class="card wide"><h2>Schedule <span class="muted" data-k="instrhead"></span></h2><div data-k="instr"></div></div>
       <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
       <div class="card"><h2>Diagram <span class="muted">running · done · not started</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
         <div class="legend"><span><i class="sw" style="background:var(--text-primary);border-radius:50%;width:8px;height:8px"></i>input / output</span><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>not started</span><span><i class="sw" style="background:var(--open);border-radius:50%"></i>started</span><span><i class="sw" style="background:var(--closed);border-radius:50%"></i>ended</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire made</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard</span><span>ring: has cells this step</span></div></div>
+      <div class="card wide"><h2>Step as a ZX diagram <span class="muted" data-k="zxhead"></span></h2><div><canvas data-k="zx" aria-label="This step as a ZX diagram"></canvas></div>
+        <div class="legend"><span><i class="sw" style="background:var(--zx-z);border:1px solid var(--text-secondary);border-radius:50%"></i>Z spider (T, S: state injected; f: fix)</span><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>piece in the step before or after</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard wire</span><span>thicker leg: several pipes</span></div>
+        <div data-k="zxinfo"></div></div>
       <div class="card wide"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div style="overflow:auto"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
         <div class="legend" data-k="circlegend"><span><i class="sw" style="background:var(--series-2)"></i>T / T† gate</span><span><i class="sw" style="border:1.5px solid var(--text-primary)"></i>other single-qubit gate</span><span>● control, ⊕ target</span><span class="muted">The circuit as given to the front end; the diagram above is its simplified form.</span></div></div>
       <div class="card wide"><h2>Spacetime <span class="muted" data-k="sthead">tiles × steps</span></h2><div class="scroll"><canvas data-k="st" aria-label="Tile use over time"></canvas></div>
         <div class="legend"><span>each row a tile, each column a step, coloured by the spider owning the cell</span></div></div>`;
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
-    const view = { ri, col, circuit: q("circuit"), circhead: q("circhead"), circlegend: q("circlegend"), sthead: q("sthead"), board: q("board"), diagram: q("diagram"), st: q("st"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep"), instr: q("instr"), instrhead: q("instrhead") };
+    const view = { ri, col, circuit: q("circuit"), circhead: q("circhead"), circlegend: q("circlegend"), sthead: q("sthead"), board: q("board"), diagram: q("diagram"), zx: q("zx"), zxhead: q("zxhead"), zxinfo: q("zxinfo"), st: q("st"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep"), instr: q("instr"), instrhead: q("instrhead") };
     views.push(view);
     wireView(r, view);
   });
@@ -686,6 +877,9 @@ function wireView(r, view) {
   view.diagram.addEventListener("mousemove", (e) => { const v = diagramHit(r, view, e); showTip(e, v != null && spiderTip(r, v)); });
   view.diagram.addEventListener("mouseleave", hideTip);
   view.diagram.addEventListener("click", (e) => { S.tile = null; S.spider = diagramHit(r, view, e); render(); });
+  view.zx.addEventListener("mousemove", (e) => { const pc = zxHit(r, view, e); showTip(e, pc && zxTip(r, pc)); });
+  view.zx.addEventListener("mouseleave", hideTip);
+  view.zx.addEventListener("click", (e) => { const pc = zxHit(r, view, e); S.tile = null; S.spider = pc ? Math.min(...pc.owners) : null; render(); });
   view.circuit.addEventListener("mousemove", (e) => { const gt = circuitHit(r, view, e); showTip(e, gt && `${gt.name}${gt.param ? "(" + gt.param + ")" : ""} on ${gt.qubits.map((q) => "q" + q).join(", ")}`); });
   view.circuit.addEventListener("mouseleave", hideTip);
   view.st.addEventListener("mousemove", (e) => { const h = spacetimeHit(r, view, e); showTip(e, h && (h.t != null && h.spider != null ? `step ${h.step}\n` + cellLabel(r, h.t, h.step) : `step ${h.step}`)); });
@@ -724,7 +918,7 @@ function renderNow() {
     const v = views[i];
     if (!v) return;
     v.bstep.textContent = S.step === 0 ? "0: start (empty board, inputs initialised)" : atEnd() ? `${S.step}: end state (outputs only)` : S.step > r.N && r.N > 0 ? `${S.step} (after the end of this run)` : S.step;
-    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawInstructions(r, v); drawSelection(r, v); drawDiagram(r, v); drawCircuit(r, v); drawSpacetime(r, v);
+    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawInstructions(r, v); drawSelection(r, v); drawDiagram(r, v); drawStepZX(r, v); drawCircuit(r, v); drawSpacetime(r, v);
   });
 }
 
