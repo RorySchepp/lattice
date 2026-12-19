@@ -276,6 +276,19 @@ fn viz_page(runs: &[(String, Schedule, Vec<Finding>)]) -> Result<String, String>
     viz_page_values(runs)
 }
 
+/// The 3D viewer page filled with a `lattice-volume` file.
+fn volume_page(file: &serde_json::Value) -> String {
+    // Inside <script>, "<" must not open a tag.
+    let data = serde_json::to_string(file)
+        .unwrap_or_default()
+        .replace('<', "\\u003c");
+    VOLUME_VIZ.replacen(
+        VIZ_SLOT,
+        &format!(r#"<script id="lattice-data" type="application/json">{data}</script>"#),
+        1,
+    )
+}
+
 fn viz_template() -> &'static str {
     VIZ_TEMPLATE
 }
@@ -611,16 +624,7 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                     serde_json::json!({"heuristic_volume": hv, "heuristic_steps": hs});
             }
             if let Some(path) = &viz {
-                let data = serde_json::to_string(&file)
-                    .unwrap()
-                    .replace('<', "\\u003c");
-                let page = VOLUME_VIZ.replacen(
-                    VIZ_SLOT,
-                    &format!(
-                        r#"<script id="lattice-data" type="application/json">{data}</script>"#
-                    ),
-                    1,
-                );
+                let page = volume_page(&file);
                 fs::write(path, page).map_err(|e| format!("{path}: {e}"))?;
                 eprintln!("viewer written to {path}");
             }

@@ -60,9 +60,10 @@ crates/lattice-core/         Rust core
 Everything below is also available in a browser page served on this machine
 (127.0.0.1 only): pick an example, paste QASM or generate a random circuit,
 choose and preview a board (fits? fallback steps? volume?) or search for the
-smallest-volume board, run the heuristic, the random policy or the fallback,
-check each run with the M5 checker, and view one run
-or two side by side. Install the Python package first (the compile and check
+smallest-volume board, run the heuristic, the random policy, the fallback
+or the spider placement, check each run (schedules with the M5 checker,
+placements with the volume checker), and view one schedule or two side by
+side, or a placement in the 3D viewer. Install the Python package first (the compile and check
 buttons use it), then:
 
 ```bash

@@ -1,7 +1,8 @@
 //! `lattice serve`: a local GUI. A small web server on this machine that
 //! keeps diagrams and runs in memory and serves a control page (`viz/app.html`)
-//! around the viewer (`viz/viz.html`). Compiling circuits and the M5 checker
-//! are the Python package's; they are run as `python -m lattice.…`.
+//! around the viewers (`viz/viz.html` for schedules, `viz/volume.html` for
+//! spider placements). Compiling circuits and the checkers are the Python
+//! package's; they are run as `python -m lattice.…`.
 
 use std::collections::HashMap;
 use std::fs;
@@ -41,10 +42,17 @@ struct DiagramEntry {
     d: Diagram,
 }
 
+/// What a run produced: a schedule, or a spider placement (a
+/// `lattice-volume` file).
+enum Output {
+    Schedule(Schedule),
+    Volume(Value),
+}
+
 struct RunEntry {
     id: usize,
     name: String,
-    schedule: Schedule,
+    out: Output,
     audit: Vec<Value>,
     check: Option<Vec<Value>>,
     info: Value,
@@ -56,6 +64,9 @@ struct State {
     runs: Vec<RunEntry>,
     /// Boards chosen by the board search, by diagram, options and fixes.
     searched: HashMap<String, Board>,
+    /// The search's finalist boards (choice first) with the heuristic's
+    /// volume and steps on each, for placements.
+    finalists: HashMap<String, Vec<(Board, u64, u32)>>,
 }
 
 struct Ctx {
@@ -253,13 +264,29 @@ fn run_info(r: &RunEntry) -> Value {
     let mut v = r.info.clone();
     v["id"] = json!(r.id);
     v["name"] = json!(r.name);
-    v["steps"] = json!(r.schedule.steps);
-    v["volume"] = json!(r.schedule.volume);
-    v["complete"] = json!(r.schedule.complete);
-    v["fixes"] = json!(r.schedule.fixes);
-    v["merges"] = json!(r.schedule.merges.len());
-    v["width"] = r.schedule.board["width"].clone();
-    v["height"] = r.schedule.board["height"].clone();
+    match &r.out {
+        Output::Schedule(sch) => {
+            v["steps"] = json!(sch.steps);
+            v["volume"] = json!(sch.volume);
+            v["complete"] = json!(sch.complete);
+            v["fixes"] = json!(sch.fixes);
+            v["merges"] = json!(sch.merges.len());
+            v["width"] = sch.board["width"].clone();
+            v["height"] = sch.board["height"].clone();
+        }
+        Output::Volume(f) => {
+            v["steps"] = f["steps"].clone();
+            v["volume"] = f["volume"].clone();
+            v["complete"] = json!(true);
+            v["fixes"] = f["fixes"].clone();
+            v["width"] = f["board"]["width"].clone();
+            v["height"] = f["board"]["height"].clone();
+            v["cells_used"] = f["cells_used"].clone();
+            v["splits"] = f["splits"].clone();
+            v["order"] = f["order"].clone();
+            v["kind"] = json!("volume");
+        }
+    }
     v["audit"] = json!(r.audit.len());
     v["check"] = match &r.check {
         None => Value::Null,
@@ -520,6 +547,9 @@ fn board(ctx: &Ctx, a: &Value) -> R {
 }
 
 fn run(ctx: &Ctx, a: &Value) -> R {
+    if a["mode"].as_str() == Some("placement") {
+        return place_run(ctx, a);
+    }
     let (d, text, dname) = get_diagram(ctx, a)?;
     let b = request_board(ctx, a)?;
     let mut env = Env::new(b, d, settings(a))?;
@@ -625,13 +655,85 @@ fn search_boards(ctx: &Ctx, a: &Value) -> R {
     }))
 }
 
+/// Spider placement: on the requested board, or with the board search on
+/// its choice and, if the placement gets stuck there, its other finalists.
+fn place_run(ctx: &Ctx, a: &Value) -> R {
+    use lattice_core::place::{self, PlaceOptions};
+    let (d, text, dname) = get_diagram(ctx, a)?;
+    let external = a["external_fixes"].as_bool().unwrap_or(false);
+    let b = &a["board"];
+    let boards: Vec<(Board, Option<(u64, u32)>)> =
+        if b["kind"].as_str().unwrap_or("search") == "search" {
+            let fix = settings(a).fix;
+            let key = format!("{}|{}|{:?}", u(a, "diagram")?, b, fix);
+            let cached = ctx.state.lock().unwrap().finalists.get(&key).cloned();
+            let list = match cached {
+                Some(l) => l,
+                None => {
+                    let r = search::search(&text, &search_options(b, fix))?;
+                    let l = place::search_boards(&r)?;
+                    ctx.state.lock().unwrap().finalists.insert(key, l.clone());
+                    l
+                }
+            };
+            list.into_iter()
+                .map(|(b, v, n)| (b, Some((v, n))))
+                .collect()
+        } else {
+            vec![(make_board(&d, b)?, None)]
+        };
+    let base = PlaceOptions {
+        external_fixes: external,
+        ..PlaceOptions::default()
+    };
+    let t0 = std::time::Instant::now();
+    let mut errors = Vec::new();
+    for (i, (board, heur)) in boards.iter().enumerate() {
+        let (best, log) = place::place_best(&d, board, &base);
+        let Some(p) = best else {
+            let why = log
+                .iter()
+                .filter_map(|(o, r)| r.as_ref().err().map(|e| format!("{o}: {e}")))
+                .next()
+                .unwrap_or_default();
+            errors.push(format!(
+                "board {} ({}x{}): {why}",
+                i + 1,
+                board.width,
+                board.height
+            ));
+            continue;
+        };
+        let mut file = p.to_json(&board.to_json(), &text, external)?;
+        if let Some((hv, hs)) = heur {
+            file["compare"] = json!({"heuristic_volume": hv, "heuristic_steps": hs});
+        }
+        let info = json!({
+            "mode": "placement", "diagram": dname,
+            "heuristic_volume": heur.map(|h| h.0), "heuristic_steps": heur.map(|h| h.1),
+            "board_fallback": i, "seconds": t0.elapsed().as_secs_f64(),
+            "orders": log.iter().map(|(o, r)| json!({"order": o, "volume": r.as_ref().ok()})).collect::<Vec<_>>(),
+        });
+        let name = format!("{dname} · placement");
+        return Ok(add_output(ctx, name, Output::Volume(file), vec![], info));
+    }
+    Err(format!(
+        "the placement found no room on any board: {}",
+        errors.join("; ")
+    ))
+}
+
 fn add_run(ctx: &Ctx, name: String, schedule: Schedule, audit: Vec<Value>, info: Value) -> Value {
+    add_output(ctx, name, Output::Schedule(schedule), audit, info)
+}
+
+fn add_output(ctx: &Ctx, name: String, out: Output, audit: Vec<Value>, info: Value) -> Value {
     let mut st = ctx.state.lock().unwrap();
     let id = st.runs.iter().map(|r| r.id + 1).max().unwrap_or(0);
     st.runs.push(RunEntry {
         id,
         name,
-        schedule,
+        out,
         audit,
         check: None,
         info,
@@ -642,30 +744,38 @@ fn add_run(ctx: &Ctx, name: String, schedule: Schedule, audit: Vec<Value>, info:
 fn check(ctx: &Ctx, a: &Value) -> R {
     let id = u(a, "run")?;
     let samples = uo(a, "samples", 8);
-    let text = {
+    let (text, volume) = {
         let st = ctx.state.lock().unwrap();
-        st.runs
+        match &st
+            .runs
             .iter()
             .find(|r| r.id == id)
             .ok_or("no such run")?
-            .schedule
-            .to_json()
+            .out
+        {
+            Output::Schedule(sch) => (sch.to_json(), false),
+            Output::Volume(f) => (f.to_string(), true),
+        }
     };
-    let f = tmp("schedule.json");
+    let f = tmp("run.json");
     fs::write(&f, text).map_err(|e| e.to_string())?;
     let fs_ = f.to_string_lossy().into_owned();
     let samples_s = samples.to_string();
-    let (out, err, _) = python(
-        ctx,
-        &[
-            "-m",
-            "lattice.checker",
-            &fs_,
-            "--json",
-            "--samples",
-            &samples_s,
-        ],
-    )?;
+    let (out, err, _) = if volume {
+        python(ctx, &["-m", "lattice.volume_check", &fs_, "--json"])?
+    } else {
+        python(
+            ctx,
+            &[
+                "-m",
+                "lattice.checker",
+                &fs_,
+                "--json",
+                "--samples",
+                &samples_s,
+            ],
+        )?
+    };
     let _ = fs::remove_file(&f);
     let v: Value = serde_json::from_str(out.trim()).map_err(|_| {
         format!(
@@ -690,12 +800,21 @@ fn view(ctx: &Ctx, q: &HashMap<String, String>) -> Result<String, String> {
         .map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect())
         .unwrap_or_default();
     let st = ctx.state.lock().unwrap();
+    // A placement is shown alone in the 3D viewer (the last one selected).
+    for id in ids.iter().take(2).rev() {
+        let r = st.runs.iter().find(|r| r.id == *id).ok_or("no such run")?;
+        if let Output::Volume(f) = &r.out {
+            return Ok(super::volume_page(f));
+        }
+    }
     let mut runs = vec![];
     for id in ids.iter().take(2) {
         let r = st.runs.iter().find(|r| r.id == *id).ok_or("no such run")?;
         // The checker's findings once it has run, else the audit's.
         let findings = r.check.clone().unwrap_or_else(|| r.audit.clone());
-        runs.push(json!({ "name": r.name, "schedule": r.schedule, "findings": findings }));
+        if let Output::Schedule(sch) = &r.out {
+            runs.push(json!({ "name": r.name, "schedule": sch, "findings": findings }));
+        }
     }
     if runs.is_empty() {
         return Ok(super::viz_template().to_string());
@@ -710,5 +829,8 @@ fn download(ctx: &Ctx, id: &str) -> Result<(String, String), String> {
         .map_err(|_| "bad id".to_string())?;
     let st = ctx.state.lock().unwrap();
     let r = st.runs.iter().find(|r| r.id == id).ok_or("no such run")?;
-    Ok((format!("run-{id}.json"), r.schedule.to_json() + "\n"))
+    Ok(match &r.out {
+        Output::Schedule(sch) => (format!("run-{id}.json"), sch.to_json() + "\n"),
+        Output::Volume(f) => (format!("run-{id}.vol.json"), f.to_string() + "\n"),
+    })
 }

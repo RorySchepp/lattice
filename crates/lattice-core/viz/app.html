@@ -178,12 +178,14 @@ h q[2];
         <option value="heuristic">Heuristic (M6)</option>
         <option value="random">Random, then fallback</option>
         <option value="fallback">Fallback only</option>
+        <option value="placement">Spider placement (3D)</option>
       </select></div>
       <div><label>Seed</label><input type="number" id="seed" value="1" min="0"></div>
     </div>
     <div id="max-row"><label>Random steps before the fallback (empty: default)</label><input type="number" id="max-steps" min="0" placeholder="default"></div>
     <button id="run" class="primary">Run</button>
-    <label><input type="checkbox" id="auto-check" checked> Check each run (M5 checker)</label>
+    <p class="info" id="place-note" style="display:none">Places spiders as regions of spacetime cells, block rules enforced; tries six orders and keeps the smallest volume. With the board search, uses its board (or, if there is no room to route, its next finalist) and compares with the heuristic there. Shown in the 3D viewer.</p>
+    <label><input type="checkbox" id="auto-check" checked> Check each run (M5 checker; placements: volume checker)</label>
   </section>
 
   <section>
@@ -352,11 +354,15 @@ $("search").onclick = () => busy($("search"), "Searching…", async () => {
 });
 
 // ---------------------------------------------------------------- run
-$("mode").onchange = () => ($("max-row").style.display = $("mode").value === "random" ? "" : "none");
+$("mode").onchange = () => {
+  $("max-row").style.display = $("mode").value === "random" ? "" : "none";
+  $("place-note").style.display = $("mode").value === "placement" ? "" : "none";
+};
 $("mode").onchange();
 $("run").onclick = () => busy($("run"), "Running…", async () => {
   const d = needDiagram();
   if ($("b-kind").value === "search") status("Searching boards, then running…", false, true);
+  else if ($("mode").value === "placement") status("Placing…", false, true);
   const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked, mode: $("mode").value, seed: +$("seed").value };
   if ($("max-steps").value !== "") args.max_steps = +$("max-steps").value;
   const r = await api("run", args);
@@ -387,6 +393,9 @@ function drawRuns() {
   tb.innerHTML = S.runs.slice().reverse().map((r) => {
     const sel = S.selected.includes(r.id);
     const how = r.mode === "uploaded" ? "uploaded" :
+      r.mode === "placement" ? `placement (${esc(r.order)}), ${Math.round((100 * r.cells_used) / r.volume)}% of cells used, ${r.splits} splits` +
+        (r.heuristic_volume ? `; heuristic ${r.heuristic_volume} (${r.volume <= r.heuristic_volume ? "" : "+"}${(100 * (r.volume / r.heuristic_volume - 1)).toFixed(1)}%)` : "") +
+        (r.board_fallback ? `; on finalist board ${r.board_fallback + 1}` : "") :
       String(r.mode).startsWith("search") ? `board search: ${esc(r.mode.slice(8))}` :
       r.mode === "fallback" ? `fallback, ${r.steps} steps` :
       r.mode === "heuristic" ? `heuristic${r.fallback_steps ? ` (${r.fallback_steps} steps by the fallback guard)` : ""}; the fallback alone takes ${r.bound}` :
@@ -394,7 +403,7 @@ function drawRuns() {
     return `<tr class="${sel ? "sel" : ""}"><td><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""}></td>
       <td class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.width}×${r.height}×${r.steps}) · ${how}${r.fixes === "external" ? " · external fixes" : ""}</small></td>
       <td style="white-space:nowrap">${checkBadge(r)}<br>
-        <button data-check="${r.id}" title="Run the M5 checker">Check</button><a href="/download/${r.id}.json" title="Download the schedule"><button>↓</button></a><button data-del="${r.id}" title="Remove">×</button></td></tr>`;
+        <button data-check="${r.id}" title="${r.kind === "volume" ? "Run the volume checker" : "Run the M5 checker"}">Check</button><a href="/download/${r.id}.json" title="Download the schedule"><button>↓</button></a><button data-del="${r.id}" title="Remove">×</button></td></tr>`;
   }).join("");
 }
 $("runs").addEventListener("click", async (e) => {
@@ -411,7 +420,9 @@ function view() {
   const url = S.selected.length ? `/view?runs=${S.selected.join(",")}` : "/view";
   $("viewer").src = url; $("open-tab").href = url;
   const names = S.selected.map((id) => S.runs.find((r) => r.id === id)?.name).filter(Boolean);
-  $("viewing").textContent = names.length ? `Viewing: ${names.join("  vs  ")}` : "Viewer: no run selected";
+  const vol = S.selected.slice().reverse().map((id) => S.runs.find((r) => r.id === id)).find((r) => r?.kind === "volume");
+  $("viewing").textContent = vol ? `Viewing (3D): ${vol.name}${names.length > 1 ? " (placements are shown alone)" : ""}` :
+    names.length ? `Viewing: ${names.join("  vs  ")}` : "Viewer: no run selected";
 }
 
 refresh().catch((e) => status(e.message, true));
