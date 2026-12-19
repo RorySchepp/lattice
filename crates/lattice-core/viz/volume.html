@@ -102,12 +102,12 @@ function build(f) {
   for (const e of f.wires) { wireEnd.set(key(e.a), (wireEnd.get(key(e.a)) || 0) + 1); wireEnd.set(key(e.b), (wireEnd.get(key(e.b)) || 0) + 1); }
   const sp = f.spiders.map((s, v) => {
     const ts = s.cells.map((c) => c[2]);
-    return { v, k: k[v], cells: s.cells, start: Math.min(...ts), end: Math.max(...ts) };
+    return { v, k: k[v], cells: s.cells, kinds: s.kinds || [], start: Math.min(...ts), end: Math.max(...ts) };
   });
   const jobs = k.map(() => []);
   for (const j of f.jobs || []) jobs[j.spider].push(j);
   const vox = [];
-  for (const s of sp) for (const c of s.cells) vox.push({ x: c[0], y: c[1], z: c[2], spider: s.v, role: role.get(key(c)) || (wireEnd.has(key(c)) ? "wire" : "") });
+  for (const s of sp) s.cells.forEach((c, i) => vox.push({ x: c[0], y: c[1], z: c[2], spider: s.v, kind: s.kinds[i] || "", role: role.get(key(c)) || (wireEnd.has(key(c)) ? "wire" : "") }));
   return { f, W, H, N, tiles, tPort, sSrc, k, nbrs, sp, jobs, vox };
 }
 
@@ -199,7 +199,7 @@ function draw() {
     const boxes = [];
     for (const b of shown) {
       const last = boxes[boxes.length - 1];
-      if (last && last.v.spider === b.v.spider && last.x === b.v.x && last.y === b.v.y && last.col === b.col && last.faint === b.faint && last.z1 + 1 === b.v.z) { last.z1 = b.v.z; continue; }
+      if (last && last.v.spider === b.v.spider && last.x === b.v.x && last.y === b.v.y && last.col === b.col && last.faint === b.faint && last.v.kind === b.v.kind && last.z1 + 1 === b.v.z) { last.z1 = b.v.z; continue; }
       boxes.push({ v: b.v, col: b.col, faint: b.faint, x: b.v.x, y: b.v.y, z0: b.v.z, z1: b.v.z });
     }
     const gap = 0.08, dh = [];
@@ -230,9 +230,9 @@ function draw() {
     for (const b of solid) b.hull = convexHull(Array.from({ length: 8 }, (_, i) => corner(b, i)));
     const sw = (c, t) => `<span><i class="sw" style="background:${c}"></i>${t}</span>`;
     let leg = sel != null
-      ? sw("var(--select)", `spider ${sel}`) + sw("var(--series-1)", "its neighbours (one Hadamard pipe to each)") + (ghost ? "<span>faint: the rest</span>" : "")
+      ? sw("var(--select)", `spider ${sel}`) + sw("var(--series-1)", "its neighbours (one wire pipe to each)") + (ghost ? "<span>faint: the rest</span>" : "")
       : colour === "role"
-        ? sw("var(--patch)", "spider cell") + sw("var(--series-3)", "wire end (Hadamard pipe)") + sw("var(--series-2)", "T injection, T port") + sw("var(--series-4)", "S or fix injection, S source") + sw("var(--series-1)", "input") + sw("var(--series-7)", "output")
+        ? sw("var(--patch)", "spider cell") + sw("var(--series-3)", "wire end") + sw("var(--series-2)", "T injection, T port") + sw("var(--series-4)", "S or fix injection, S source") + sw("var(--series-1)", "input") + sw("var(--series-7)", "output")
         : "<span>one colour per spider (colours repeat every 8)</span>";
     leg += `<span class="muted">${solid.length.toLocaleString()} blocks${faintMany ? "; too many to draw the rest faintly" : ""}</span>`;
     Object.assign(C, { solid, leg, a0, a1 });
@@ -254,8 +254,9 @@ function hit(e) {
 function label(b) {
   const s = S.r.sp[b.v.spider];
   const steps = b.z0 === b.z1 ? `step ${b.z0}` : `steps ${b.z0}–${b.z1}`;
-  const roles = { T: "T injected here", S: "S injected here", fix: "fix (S) injected here", input: "input", output: "output", wire: "end of a Hadamard pipe" };
-  return `spider ${s.v} (phase ${s.k}π/4)\ntile (${b.x}, ${b.y}), ${steps}` + (b.v.role ? "\n" + roles[b.v.role] : "");
+  const roles = { T: "T injected here", S: "S injected here", fix: "fix (S) injected here", input: "input", output: "output", wire: "end of a wire pipe" };
+  const kind = b.v.kind ? `\nblock ${b.v.kind} (x, y, t boundaries; ${b.v.kind.split("Z").length === 3 ? "Z" : "X"} type)` : "";
+  return `spider ${s.v} (phase ${s.k}π/4)\ntile (${b.x}, ${b.y}), ${steps}` + kind + (b.v.role ? "\n" + roles[b.v.role] : "");
 }
 
 function info() {

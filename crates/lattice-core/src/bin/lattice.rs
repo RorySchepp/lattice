@@ -527,19 +527,21 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             use lattice_core::place::{self, Order, PlaceOptions};
             let (d, text) = load_diagram(&diagram)?;
             let t0 = Instant::now();
-            let (b, heur) = match &board {
-                Some(path) => (load(path)?, None),
+            // Boards to try: the given one, or the search's choice and then
+            // its other finalists (a tight board can leave the placement
+            // without room to route).
+            let boards: Vec<(Board, Option<(u64, u32)>)> = match &board {
+                Some(path) => vec![(load(path)?, None)],
                 None => {
                     let mut opts = SearchOptions::default();
                     if external_fixes {
                         opts.fix = FixHandling::External;
                     }
                     let r = search::search(&text, &opts)?;
-                    let bj = serde_json::to_string(&r.schedule.board).unwrap();
-                    (
-                        Board::from_json(&bj)?,
-                        Some((r.schedule.volume, r.schedule.steps)),
-                    )
+                    place::search_boards(&r)?
+                        .into_iter()
+                        .map(|(b, v, n)| (b, Some((v, n))))
+                        .collect()
                 }
             };
             let t_search = t0.elapsed().as_secs_f64();
@@ -549,34 +551,60 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                 external_fixes,
             };
             let t1 = Instant::now();
-            let (best, log) = match order.as_str() {
-                "all" => place::place_best(&d, &b, &base),
-                one => {
-                    let order = match one {
-                        "greedy" => Order::Greedy,
-                        "frontier" => Order::Frontier,
-                        "index" => Order::Index,
-                        s => {
-                            Order::Shuffled(s.parse().map_err(|_| format!("unknown order {s:?}"))?)
+            let one = match order.as_str() {
+                "all" => None,
+                "greedy" => Some(Order::Greedy),
+                "frontier" => Some(Order::Frontier),
+                "index" => Some(Order::Index),
+                s => Some(Order::Shuffled(
+                    s.parse().map_err(|_| format!("unknown order {s:?}"))?,
+                )),
+            };
+            let mut found = None;
+            let mut fallback = 0usize;
+            for (i, (b, heur)) in boards.iter().enumerate() {
+                let (best, log) = match one {
+                    None => place::place_best(&d, b, &base),
+                    Some(order) => {
+                        let o = PlaceOptions {
+                            order,
+                            ..base.clone()
+                        };
+                        match place::place(&d, b, &o) {
+                            Ok(p) => {
+                                let v = p.volume;
+                                (Some(p), vec![(order.label(), Ok(v))])
+                            }
+                            Err(e) => (None, vec![(order.label(), Err(e))]),
                         }
-                    };
-                    let o = PlaceOptions { order, ..base };
-                    match place::place(&d, &b, &o) {
-                        Ok(p) => {
-                            let v = p.volume;
-                            (Some(p), vec![(order.label(), Ok(v))])
+                    }
+                };
+                match best {
+                    Some(p) => {
+                        found = Some((p, log, b.clone(), *heur));
+                        fallback = i;
+                        break;
+                    }
+                    None => {
+                        eprintln!("board {}x{} ({}):", b.width, b.height, i + 1);
+                        for (o, r) in &log {
+                            eprintln!("  {o}: {}", r.as_ref().err().unwrap());
                         }
-                        Err(e) => (None, vec![(order.label(), Err(e))]),
                     }
                 }
-            };
+            }
             let t_place = t1.elapsed().as_secs_f64();
-            let Some(p) = best else {
-                for (o, r) in &log {
-                    eprintln!("{o}: {}", r.as_ref().err().unwrap());
-                }
-                return Err("no order finished".into());
+            let Some((p, log, b, heur)) = found else {
+                return Err("no order finished on any board".into());
             };
+            if fallback > 0 {
+                eprintln!(
+                    "placed on the search's finalist board {} ({}x{}): the first {fallback} left no room to route",
+                    fallback + 1,
+                    b.width,
+                    b.height
+                );
+            }
             let mut file = p.to_json(&b.to_json(), &text, external_fixes)?;
             if let Some((hv, hs)) = heur {
                 file["compare"] =
@@ -606,7 +634,7 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                     "width": b.width, "height": b.height, "steps": p.steps, "volume": p.volume,
                     "cells_used": p.cells_used, "splits": p.splits, "order": p.order,
                     "heuristic_volume": heur.map(|h| h.0), "heuristic_steps": heur.map(|h| h.1),
-                    "seconds_search": t_search, "seconds_place": t_place,
+                    "seconds_search": t_search, "seconds_place": t_place, "board_fallback": fallback,
                     "orders": log.iter().map(|(o, r)| serde_json::json!({"order": o, "volume": r.as_ref().ok(), "error": r.as_ref().err()})).collect::<Vec<_>>(),
                 });
                 println!("{}", serde_json::to_string_pretty(&summary).unwrap());

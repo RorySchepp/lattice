@@ -20,7 +20,7 @@ correct.
 | M5 checker: replay, rebuild, matrix, outcome sampling, mutation tests | done |
 | M6 baseline heuristic and board search | done |
 | M7 learning interface: incremental encodings, masks, parallel environments, batched model calls | skipped for now |
-| Spider-first placement in 3D spacetime ([plan](docs/spider-placement-plan.md)) | first version, relaxed model (no block rules yet) |
+| Spider-first placement in 3D spacetime ([plan](docs/spider-placement-plan.md)) | first version, block rules enforced and checked |
 
 ## Layout
 
@@ -167,16 +167,25 @@ cargo run --release --bin lattice -- viz schedule.json [other.json] -o view.html
 A second compiler, following [`docs/spider-placement-plan.md`](docs/spider-placement-plan.md):
 spiders are placed one at a time as connected regions of spacetime cells.
 Each placement routes a tree (breadth-first search over free cells, the
-past included) to one cell next to every placed neighbour (one Hadamard
-pipe per wire), to a T port after the spider's R10 predecessors have ended
+past included) to one cell next to every placed neighbour (one pipe per
+wire, Hadamard or plain as the wire is), to a T port after the spider's R10 predecessors have ended
 and then an S source for the fix (or an S source for an S spider), and, if
 the spider still owes anything, to a column on a slot at the top. Spiders
 may be split: a neighbour or phase that cannot be reached yet is joined
 later from the column (a link). The top rises only when a job cannot be
 routed in the volume built so far. Several placement orders are tried and
-the smallest volume is kept. Output is a `lattice-volume` file (every
-spider's cells and pipes, the wires' Hadamard pipes, the injections), with
-its own checker:
+the smallest volume is kept.
+
+The router enforces the block rules of lattice-surgery block diagrams: every
+cell is a block with X/Z boundaries on its x, y and t faces, no link along
+its odd axis (so no cell has links on all three axes), letters that match
+across plain pipes and swap across Hadamard pipes, and the right orientation
+at inputs and outputs (each wire's and boundary's Hadamard flag is honoured).
+It tracks one frame bit per link and routes over (cell, incoming axis,
+frame) so a path's two ends agree. Output is a `lattice-volume` file (every
+spider's cells, block types and pipes, the wires' pipes, the injections),
+with its own checker, which also reads the volume back as a ZX diagram and
+compares it with the input:
 
 ```bash
 cargo run --release --bin lattice -- place diagram.json -o volume.json --viz volume.html
@@ -187,15 +196,15 @@ python -m lattice.volume_check volume.json
 ```
 
 Without `--board` it uses the board the quick search picks for the
-heuristic and prints both volumes. On the 43 test circuits (each on the
-heuristic's searched board), every placement passes the checker and uses
-31% to 91% less volume than the heuristic (median about 55%; scale circuits
-of 8 to 40 qubits at the fusion level drop from hundreds or thousands of
-steps to 50 to 162). **This compares unequal models:** the placement does
-not yet enforce the physical block rules (boundary orientations, which
-turns and junctions are legal), and its Hadamard pipes can join any two
-spatially touching cells. The plan's phase 1 settles those rules; expect
-part of the gain to go when they are added.
+heuristic and prints both volumes; if the placement gets stuck on that
+board, it tries the search's other finalist boards. On the 43 test circuits
+every placement passes the checker, block rules and meaning included: 42 on
+the searched board, one (fusion q3-s1, a tight 4×7 board) on the second
+finalist. Volume is 12% to 91% below the heuristic's (median 50%; Clifford
+level median 46%, fusion level 58%; fusion scale circuits of 8 to 40 qubits
+drop from hundreds or thousands of steps to 62 to 161). The block rules cost
+a median 7% of volume against the earlier relaxed version. Still not
+modelled: port reaction time beyond one step, and a board family of its own.
 
 Fix decisions and output corrections for a complete schedule, with random
 measurement outcomes (`--json` for machine use):

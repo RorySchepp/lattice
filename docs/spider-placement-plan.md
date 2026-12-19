@@ -327,8 +327,7 @@ about 50%. Placement takes 0.01 s on the small fixtures, 3–24 s on the
 24–40 qubit circuits for the six orders.
 
 **Not yet modelled** (so the comparison favours the placement):
-- Block validity rules (phase 1): boundary orientations, legal turns and
-  junctions, where a Hadamard pipe may sit.
+- Block validity rules (phase 1): done since, see section 8.
 - Port reaction time beyond one step; magic-state factories other than
   through the port's stock rule.
 - A board family for this compiler (it runs on the heuristic's boards).
@@ -336,3 +335,57 @@ about 50%. Placement takes 0.01 s on the small fixtures, 3–24 s on the
 **Next, in order:** phase 0's measurement (now partly answered by these
 numbers), phase 1's block rules in the checker and then the router, then
 better orders and router improvement passes.
+
+## 8. Block rules (2026-12-19)
+
+The first version's relaxed model is gone: the router and the checker now
+use the block rules (TQEC-style).
+
+**The rules.** Each cell is a block with three letters (X or Z) for its x,
+y and t boundaries, not all equal; the letter that appears once marks the
+odd axis, and no link (pipe, wire, injection, input, output) leaves along
+it. A plain pipe joins blocks whose letters agree on the two axes across
+it; a Hadamard pipe joins blocks whose letters there are swapped. A block is
+a spider of its majority letter. Qubit patches have X boundaries on their x
+faces, which fixes the orientation at inputs and outputs: a boundary link
+is plain if the cell's (x, y) letters are (X, Z), Hadamard if (Z, X).
+Diagram wires keep their Hadamard flag (173 of the fixtures' wires are
+plain).
+
+**How the router keeps them.** One bit per link says which of the two axes
+across it carries the X boundary. A straight cell keeps it; a turn changes
+it by a fixed amount (only x–t turns flip it); a junction (three or more
+links, on two axes) pins every link's X boundary to the junction's normal;
+a Hadamard pipe flips it; inputs and outputs pin it to their flag; leaves,
+injections and live column tops leave it free. So constraints only run
+along chains of two-link cells. Each new path is found by a breadth-first
+search over (cell, incoming axis, frame), started from the links its tree
+may add and accepted where the far end agrees; a cell-only pass first
+checks that a goal is reachable at all. Each job is then checked on the
+cells it touched (cycles through other spiders' pipes) and undone if a rule
+fails. At the end a parity union-find over all links fixes every frame and
+reads off each block's letters, choosing free ones so that every spider
+keeps a Z block.
+
+**Consequences.** One layer cannot change a frame (turns inside a layer
+keep it), so the fresh-layer fallback routes in two, then three layers,
+and from the second try a column may be cut back and come round another
+way. A column whose frame is pinned can branch along one axis only, so
+during a job a non-output column top may turn into the path when another
+column tile is free. When a board leaves no room at all (fusion q3-s1 on
+its searched 4×7 board), `lattice place` tries the search's other
+finalists.
+
+**Checker.** Blocks: types valid, no link on an odd axis, letters across
+every pipe and wire, three-axis cells; without types it reports whether
+any valid assignment exists. Meaning: the volume read as a ZX diagram
+(blocks as spiders, injections as phase states, X blocks with two links
+removed as identities, plain-connected Z blocks fused) must be the input
+diagram with its plain wires fused: one spider per group, one Hadamard
+edge per Hadamard wire, the right boundary edges. Mutation tests cover
+each rule.
+
+**Results** (43 circuits, all pass): median 50% below the heuristic (was
+55% relaxed; the rules cost a median 7% of volume, at most about twice on
+a few tiny circuits). The largest circuit takes 30 s for six orders (24 s
+relaxed).

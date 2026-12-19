@@ -172,3 +172,71 @@ def test_r13_order(volumes):
         sp["cells"].append([last[0], last[1], z])
         sp["pipes"].append([[last[0], last[1], z - 1], [last[0], last[1], z]])
     assert "Flow" in rules(f)
+
+
+# Block rules and meaning.
+
+def test_every_cell_has_a_block_type(volumes):
+    for name, f in volumes.items():
+        for s in f["spiders"]:
+            assert len(s["kinds"]) == len(s["cells"]), name
+
+
+def test_missing_block_types(volumes):
+    f, _ = pick(volumes, lambda f, d: True)
+    for s in f["spiders"]:
+        del s["kinds"]
+    msgs = [x["message"] for x in check_volume(f)]
+    assert any("no block types" in m for m in msgs)
+
+
+def test_invalid_block_type(volumes):
+    f, _ = pick(volumes, lambda f, d: True)
+    f["spiders"][0]["kinds"][0] = "XXX"
+    assert "Blocks" in rules(f)
+
+
+def _cells_with_pipe_axis(f, axis):
+    for s in f["spiders"]:
+        for p, q in s["pipes"]:
+            if p[axis] != q[axis]:
+                yield s, p
+
+
+def test_link_along_odd_axis(volumes):
+    f, _ = pick(volumes, lambda f, d: any(True for _ in _cells_with_pipe_axis(f, 2)))
+    s, c = next(_cells_with_pipe_axis(f, 2))
+    i = s["cells"].index(c)
+    s["kinds"][i] = "ZZX"  # odd axis t, but the cell has a t pipe
+    msgs = [x["message"] for x in check_volume(f)]
+    assert any("odd axis" in m for m in msgs)
+
+
+def test_pipe_letters_must_match(volumes):
+    f, _ = pick(volumes, lambda f, d: any(s["pipes"] for s in f["spiders"]))
+    s = next(s for s in f["spiders"] if s["pipes"])
+    i = s["cells"].index(s["pipes"][0][0])
+    s["kinds"][i] = "".join("Z" if x == "X" else "X" for x in s["kinds"][i])
+    assert "Blocks" in rules(f)
+
+
+def test_colour_swap_is_not_the_diagram(volumes):
+    # Every block's letters swapped: the block rules still hold, but every
+    # spider becomes an X spider and the boundaries turn.
+    f, _ = pick(volumes, lambda f, d: True)
+    for s in f["spiders"]:
+        s["kinds"] = ["".join("Z" if x == "X" else "X" for x in k) for k in s["kinds"]]
+    assert rules(f) == {"Meaning"}
+
+
+def test_input_orientation(volumes):
+    f, _ = pick(volumes, lambda f, d: len(d.inputs) > 0)
+    f["diagram"]["inputs"][0]["hadamard"] = not f["diagram"]["inputs"][0]["hadamard"]
+    assert "Meaning" in rules(f)
+
+
+def test_wire_type(volumes):
+    f, _ = pick(volumes, lambda f, d: len(d.wires) > 0)
+    w = f["diagram"]["wires"][f["wires"][0]["wire"]]
+    w["hadamard"] = not w["hadamard"]
+    assert "Blocks" in rules(f)

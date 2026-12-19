@@ -8,8 +8,8 @@ the board and diagram readers of the schedule checker. It checks:
 - Structure: cells inside the volume, on live tiles, never on a T port or
   S source tile, each owned once; pipes join face-adjacent cells of one spider; every spider is one
   connected region.
-- Wires: exactly one Hadamard pipe per diagram wire, between spatially
-  adjacent cells (same step) of its two spiders, and none elsewhere.
+- Wires: exactly one pipe per diagram wire (Hadamard or plain, as the wire
+  is), between spatially adjacent cells (same step) of its two spiders.
 - Phases: a T spider has one T injection and (with reserved fixes) one fix
   from an S source in a later step; an S spider has one S injection; others
   have none. Injection cells are the spider's own and touch the source tile.
@@ -20,9 +20,26 @@ the board and diagram readers of the schedule checker. It checks:
   non-output spider ends no earlier than its R13 predecessors.
 - Cost: the volume is W * H * N.
 
-Not checked in this version: the physical block rules (boundary
-orientations, legal turns and junctions), which the compiler does not yet
-model either.
+- Blocks (the block rules of lattice-surgery block diagrams): every cell
+  has a type, three basis letters (X or Z) for its boundaries normal to x,
+  y and t, not all equal. No link (pipe, Hadamard pipe, injection, input or
+  output) leaves a cell along its odd axis (the axis whose letter differs),
+  so no cell has links on all three axes. A plain pipe joins cells whose
+  letters agree on the two axes across the pipe; a Hadamard pipe joins cells
+  whose letters there are swapped. Qubit patches at inputs and outputs have
+  X boundaries on their x faces: an input or output link is plain if the
+  cell's (x, y) letters are (X, Z), Hadamard if (Z, X).
+- Meaning: the volume read as a ZX diagram (each cell a spider of its
+  majority letter, pipes as plain or Hadamard edges, injections as phase
+  states on plain edges, inputs and outputs as boundary edges), reduced by
+  removing two-legged blocks of the other colour and fusing plain-connected
+  Z blocks, is the input diagram with its plain wires fused: one Z spider
+  per group of diagram spiders joined by plain wires, made of exactly their
+  blocks and phases, one Hadamard edge per Hadamard wire and no other, and
+  the right boundary edges.
+
+A file without block types gets a finding, and the checker reports whether
+any valid assignment of types exists and where it fails.
 """
 
 from __future__ import annotations
@@ -32,6 +49,21 @@ import json
 import sys
 from collections import defaultdict
 from typing import Any
+
+# Faces: (axis, direction); axes 0 = x, 1 = y, 2 = t.
+PERP = {0: (1, 2), 1: (0, 2), 2: (0, 1)}
+
+
+def _third(a: int, b: int) -> int:
+    return 3 - a - b
+
+
+def _turn(a1: int, a2: int) -> int:
+    """Parity between the frames of two links of a two-legged cell."""
+    if a1 == a2:
+        return 0
+    n = _third(a1, a2)
+    return PERP[a1].index(n) ^ PERP[a2].index(n)
 
 from .checker import Board, Diagram
 
@@ -121,7 +153,7 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
             bad("Wires", f"wire {wi}: its pipe {ca}-{cb} is not between spatial neighbours", spider=a)
     for wi, k in enumerate(count):
         if k != 1:
-            bad("Wires", f"wire {wi} has {k} Hadamard pipes (needs exactly 1)", spider=d.wires[wi][0])
+            bad("Wires", f"wire {wi} has {k} pipes (needs exactly 1)", spider=d.wires[wi][0])
 
     # Injections.
     fixes = f.get("fixes", "reserved") == "reserved"
@@ -194,7 +226,290 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
         for s in d.r13[v]:
             if end[v] < end[s]:
                 bad("Flow", f"spider {v} ends at step {end[v]}, before its R13 predecessor {s} (step {end[s]})", spider=v)
+
+    if not out:
+        _check_blocks(f, b, d, n_steps, owner, bad)
     return out
+
+
+def _legs(f, b, d, n_steps, owner, bad):
+    """Every cell's links: face -> (kind, other cell or None)."""
+    legs: dict[tuple, dict] = defaultdict(dict)
+
+    def add(c, face, what):
+        if face in legs[c]:
+            bad("Blocks", f"cell {c} has two links on face {face}", spider=owner.get(c))
+        legs[c][face] = what
+
+    def face(c, nb):
+        a = next(i for i in range(3) if c[i] != nb[i])
+        return (a, nb[a] - c[a])
+
+    for sp in f["spiders"]:
+        for p, q in sp["pipes"]:
+            p, q = tuple(p), tuple(q)
+            add(p, face(p, q), ("plain", q))
+            add(q, face(q, p), ("plain", p))
+    for e in f["wires"]:
+        ca, cb = tuple(e["a"]), tuple(e["b"])
+        what = "h" if d.wires[int(e["wire"])][2] else "wire"
+        add(ca, face(ca, cb), (what, cb))
+        add(cb, face(cb, ca), (what, ca))
+    for e in f["injections"]:
+        c = tuple(e["cell"])
+        tile = b.t_ports[int(e["source"])][0] if e["kind"] == "T" else b.s_sources[int(e["source"])]
+        add(c, face(c, (tile % b.w, tile // b.w, c[2])), ("inj", e))
+    for q, (s, hflag) in enumerate(d.inputs):
+        i = b.inputs[q]
+        add((i % b.w, i // b.w, 1), (2, -1), ("in", (q, hflag)))
+    for q, (s, hflag) in enumerate(d.outputs):
+        i = b.outputs[q]
+        add((i % b.w, i // b.w, n_steps), (2, 1), ("out", (q, hflag)))
+    return legs
+
+
+def _check_blocks(f, b, d, n_steps, owner, bad) -> None:
+    legs = _legs(f, b, d, n_steps, owner, bad)
+    for c, ls in legs.items():
+        axes = {a for a, _ in ls}
+        if len(axes) == 3:
+            bad("Blocks", f"cell {c} of spider {owner.get(c)} has links on all three axes", spider=owner.get(c))
+    kinds: dict[tuple, str] = {}
+    have = all("kinds" in sp for sp in f["spiders"])
+    if not have:
+        bad("Blocks", "the file gives no block types")
+        _solve_report(legs, owner, bad)
+        return
+    for v, sp in enumerate(f["spiders"]):
+        if len(sp["kinds"]) != len(sp["cells"]):
+            bad("Blocks", f"spider {v}: {len(sp['kinds'])} block types for {len(sp['cells'])} cells", spider=v)
+            return
+        for c, k in zip(sp["cells"], sp["kinds"]):
+            kinds[tuple(c)] = k
+    for c, k in kinds.items():
+        v = owner.get(c)
+        if len(k) != 3 or set(k) - {"X", "Z"} or len(set(k)) == 1:
+            bad("Blocks", f"cell {c} of spider {v} has an invalid type {k!r}", spider=v)
+            return
+    for c, ls in legs.items():
+        k = kinds[c]
+        odd = next(i for i in range(3) if k.count(k[i]) == 1)
+        for (a, _), (what, other) in ls.items():
+            if a == odd:
+                bad("Blocks", f"cell {c} ({k}) of spider {owner.get(c)} has a link along its odd axis {'xyt'[a]}", spider=owner.get(c))
+            p, q = PERP[a]
+            if what in ("plain", "wire", "h") and other in kinds:
+                ko = kinds[other]
+                same = (k[p], k[q]) == (ko[p], ko[q])
+                swap = k[p] != ko[p] and k[q] != ko[q]
+                if what != "h" and not same:
+                    bad("Blocks", f"pipe {c}-{other}: types {k} and {ko} do not match across it", spider=owner.get(c))
+                if what == "h" and not swap:
+                    bad("Blocks", f"Hadamard pipe {c}-{other}: types {k} and {ko} are not swapped across it", spider=owner.get(c))
+    _check_meaning(f, d, legs, kinds, owner, bad)
+
+
+def _solve_report(legs, owner, bad) -> None:
+    """Without types: is there any valid assignment? Frame parity per link,
+    solved with a parity union-find; reports where it fails."""
+    parent: dict = {}
+    par: dict = {}
+
+    def find(x):
+        if x not in parent:
+            parent[x], par[x] = x, 0
+        path = []
+        while parent[x] != x:
+            path.append(x)
+            x = parent[x]
+        root, acc = x, 0
+        for y in reversed(path):
+            acc ^= par[y]
+            par[y], parent[y] = acc, root
+        return root
+
+    def parity(x):
+        find(x)
+        return par[x] if parent[x] != x else 0
+
+    conflicts = []
+
+    def unite(x, y, rel, where):
+        rx, ry = find(x), find(y)
+        px, py = parity(x), parity(y)
+        if rx == ry:
+            if px ^ py != rel:
+                conflicts.append(where)
+            return
+        parent[rx], par[rx] = ry, px ^ py ^ rel
+
+    ZERO = ("zero",)
+    for c, ls in legs.items():
+        faces = list(ls)
+        axes = sorted({a for a, _ in faces})
+        if len(axes) == 3:
+            continue
+        for fc in faces:
+            what, other = ls[fc]
+            if what in ("plain", "wire", "h"):
+                of = (fc[0], -fc[1])
+                unite((c, fc), (other, of), 1 if what == "h" else 0, c)
+            elif what in ("in", "out"):
+                unite((c, fc), ZERO, int(other[1]), c)
+        if len(faces) >= 3:
+            n = _third(*axes)
+            for fc in faces:
+                unite((c, fc), ZERO, PERP[fc[0]].index(n), c)
+        elif len(faces) == 2:
+            f1, f2 = faces
+            unite((c, f1), (c, f2), _turn(f1[0], f2[0]), c)
+    if conflicts:
+        spiders = sorted({owner.get(c) for c in conflicts if owner.get(c) is not None})
+        bad("Blocks", f"no valid block types exist: {len(conflicts)} orientation conflicts "
+            f"(spiders {spiders[:12]}{'...' if len(spiders) > 12 else ''}), e.g. at cell {conflicts[0]}",
+            spider=owner.get(conflicts[0]))
+
+
+def _check_meaning(f, d, legs, kinds, owner, bad) -> None:
+    """Read the volume as a ZX diagram, reduce it, compare with the input
+    (its spiders joined by plain wires fused into one)."""
+    comp = list(range(d.n))
+
+    def croot(x):
+        while comp[x] != x:
+            comp[x] = comp[comp[x]]
+            x = comp[x]
+        return x
+
+    for a, b2, had in d.wires:
+        if not had:
+            comp[croot(a)] = croot(b2)
+    cof = [croot(v) for v in range(d.n)]
+
+    def name(r):
+        members = [v for v in range(d.n) if cof[v] == r]
+        return f"spider {r}" if len(members) == 1 else f"spiders {members} (joined by plain wires)"
+
+    color = {c: ("Z" if k.count("Z") == 2 else "X") for c, k in kinds.items()}
+    nodes: dict[Any, dict] = {}
+    edges: list[list] = []
+    adj: dict[Any, set] = defaultdict(set)
+
+    def edge(a, b, t):
+        edges.append([a, b, t, True])
+        adj[a].add(len(edges) - 1)
+        adj[b].add(len(edges) - 1)
+
+    for c in kinds:
+        nodes[c] = {"color": color[c], "owner": owner.get(c)}
+    for c, ls in legs.items():
+        for fc, (what, other) in ls.items():
+            if what in ("plain", "wire") and c < other:
+                edge(c, other, 0)
+            elif what == "h" and c < other:
+                edge(c, other, 1)
+            elif what == "inj":
+                node = ("inj", other["spider"], other["kind"], c)
+                nodes[node] = {"color": "Z", "owner": None, "inj": other}
+                edge(c, node, 0)
+            elif what in ("in", "out"):
+                q, hflag = other
+                k = kinds[c]
+                ht = 0 if (k[0], k[1]) == ("X", "Z") else 1
+                node = (what, q)
+                nodes[node] = {"color": "B", "owner": None, "boundary": (what, q)}
+                edge(c, node, ht)
+    # Remove two-legged blocks of the other colour (identities).
+    work = [n for n in nodes if nodes[n]["color"] == "X"]
+    removed = set()
+    while work:
+        n = work.pop()
+        es = [e for e in adj[n] if edges[e][3]]
+        if len(es) != 2 or any(edges[e][0] == edges[e][1] for e in es):
+            continue
+        ends, t = [], 0
+        for e in es:
+            a, b2, et, _ = edges[e]
+            ends.append(b2 if a == n else a)
+            t ^= et
+            edges[e][3] = False
+            adj[a].discard(e)
+            adj[b2].discard(e)
+        removed.add(n)
+        edge(ends[0], ends[1], t)
+    for n, nd in nodes.items():
+        if nd["color"] == "X" and n not in removed:
+            k = len([e for e in adj[n] if edges[e][3]])
+            bad("Meaning", f"cell {n} of spider {nd['owner']} is an X-type block with {k} links (not an identity)", spider=nd["owner"])
+            return
+    # Fuse Z blocks along plain edges.
+    up = {n: n for n in nodes if nodes[n]["color"] == "Z" and n not in removed}
+
+    def find(x):
+        while up[x] != x:
+            up[x] = up[up[x]]
+            x = up[x]
+        return x
+
+    for a, b2, t, alive in edges:
+        if alive and t == 0 and a in up and b2 in up:
+            up[find(a)] = find(b2)
+    groups: dict[Any, dict] = defaultdict(lambda: {"owners": set(), "inj": []})
+    for n in up:
+        g = groups[find(n)]
+        if nodes[n]["owner"] is not None:
+            g["owners"].add(cof[nodes[n]["owner"]])
+        if "inj" in nodes[n]:
+            g["inj"].append(nodes[n]["inj"]["spider"])
+    of = {}
+    for r, g in groups.items():
+        if len(g["owners"]) != 1:
+            bad("Meaning", f"blocks of {', '.join(name(o) for o in sorted(g['owners']))} fuse into one spider")
+            return
+        (v,) = g["owners"]
+        if v in of:
+            bad("Meaning", f"{name(v)} falls apart into two spiders", spider=v)
+            return
+        of[v] = r
+        for s in g["inj"]:
+            if cof[s] != v:
+                bad("Meaning", f"an injection for spider {s} fuses into {name(v)}", spider=v)
+    for v in sorted(set(cof)):
+        if v not in of:
+            bad("Meaning", f"{name(v)} has no Z-type block left (it reduces to a wire)", spider=v)
+            return
+    gid = {r: v for v, r in of.items()}
+    wires = defaultdict(int)
+    bounds = {}
+    for a, b2, t, alive in edges:
+        if not alive:
+            continue
+        ga = gid.get(find(a)) if a in up else None
+        gb = gid.get(find(b2)) if b2 in up else None
+        if a in up and b2 in up:
+            if t == 0:
+                continue
+            wires[(min(ga, gb), max(ga, gb))] += 1
+        else:
+            bnode, g = (a, gb) if a not in up else (b2, ga)
+            if bnode in nodes and "boundary" in nodes[bnode]:
+                bounds[nodes[bnode]["boundary"]] = (g, t)
+    want = defaultdict(int)
+    for a, b2, had in d.wires:
+        if had:
+            a, b2 = cof[a], cof[b2]
+            want[(min(a, b2), max(a, b2))] += 1
+    for key in set(want) | set(wires):
+        if want[key] != wires[key]:
+            what = f"{name(key[0])} has {wires[key]} Hadamard self-loops" if key[0] == key[1] else \
+                f"{name(key[0])} and {name(key[1])}: {wires[key]} Hadamard edges"
+            bad("Meaning", f"{what}, the diagram has {want[key]}", spider=key[0])
+    for side, lst in (("in", d.inputs), ("out", d.outputs)):
+        for q, (s, hflag) in enumerate(lst):
+            got = bounds.get((side, q))
+            if got is None or got[0] != cof[s] or got[1] != int(hflag):
+                bad("Meaning", f"{side}put {q}: reaches spider {got and got[0]} by a {'Hadamard' if got and got[1] else 'plain'} edge; "
+                    f"the diagram has spider {s}, {'Hadamard' if hflag else 'plain'}", spider=s)
 
 
 def main(argv: list[str] | None = None) -> int:

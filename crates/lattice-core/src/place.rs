@@ -17,12 +17,23 @@
 //! when a job cannot finish otherwise, and then the job is routed in the new
 //! layer alone, which always works on boards of the search family.
 //!
-//! Simplifications of this version (see the plan, section 3): the physical
-//! block rules (boundary orientations, which turns and junctions are legal)
-//! are not enforced; a pipe is any face between two cells. Hadamard pipes
-//! are spatial only. Output spiders keep a column on their output tile.
+//! Block rules. Every cell becomes a block of lattice-surgery block
+//! diagrams: three basis letters (x, y, t boundaries), not all equal, with no
+//! link along the odd axis. The router tracks, per link, which of the two
+//! axes across it carries the X boundary (its *frame*, one bit; see
+//! [`enc`]). A straight cell keeps the frame, a turn changes it by [`tc`], a
+//! junction (three or more links, on two axes) pins every link's X boundary
+//! to its normal, a Hadamard pipe flips the frame, and inputs and outputs pin
+//! it to their Hadamard flag (qubit patches have X boundaries on their x
+//! faces). Frames are only constrained along chains of two-link cells, so a
+//! new path is routed over states (cell, incoming axis, frame) and accepted
+//! only where its two ends agree. [`Placed`] carries each cell's block type.
+//!
+//! Hadamard pipes are spatial only. Output spiders keep a column on their
+//! output tile.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use serde_json::{json, Value};
 
@@ -31,6 +42,63 @@ use crate::diagram::Diagram;
 use crate::rng::Rng;
 
 const NONE: u32 = u32::MAX;
+
+/// Faces: 0 +x, 1 -x, 2 +y, 3 -y, 4 +t, 5 -t. Axis of a face: `f / 2`.
+const UP: u8 = 4;
+const DOWN: u8 = 5;
+/// A frame bit that is not constrained.
+const FREE: u8 = 2;
+/// The two axes across a link along each axis.
+const PERP: [[u8; 2]; 3] = [[1, 2], [0, 2], [0, 1]];
+/// Seeds (paths that start at a goal, not at an owned cell) store
+/// `SEED + face` as their source.
+const SEED: u32 = u32::MAX - 8;
+
+/// Frame bit of a link along `a` whose X boundary is normal to `chi`.
+fn enc(a: u8, chi: u8) -> u8 {
+    u8::from(PERP[a as usize][0] != chi)
+}
+
+/// Frame change between the two links of a two-link cell.
+fn tc(a1: u8, a2: u8) -> u8 {
+    // Axis 3: no incoming link (the reachability pre-check, frames free).
+    if a1 == a2 || a1 > 2 {
+        0
+    } else {
+        let n = 3 - a1 - a2;
+        enc(a1, n) ^ enc(a2, n)
+    }
+}
+
+fn flip(s: u8, h: u8) -> u8 {
+    if s == FREE {
+        FREE
+    } else {
+        s ^ h
+    }
+}
+
+/// Bit set of the axes a face mask touches.
+fn axes(m: u8) -> u8 {
+    (0..3).fold(0, |acc, a| acc | (u8::from(m >> (2 * a) & 3 != 0) << a))
+}
+
+/// What a chain imposes on a link's frame bit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Req {
+    Free,
+    Pin(u8),
+    Bad,
+}
+
+impl Req {
+    fn x(self, h: u8) -> Req {
+        match self {
+            Req::Pin(p) => Req::Pin(p ^ h),
+            r => r,
+        }
+    }
+}
 
 /// How the next spider to place is chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +221,11 @@ pub struct Placed {
     spiders: Vec<Sp>,
     hpipes: Vec<(u32, u32, u32)>,
     injections: Vec<Injection>,
+    /// Hadamard flag per wire.
+    had: Vec<bool>,
+
+    /// Block type per cell: letters for its x, y and t boundaries.
+    kinds: HashMap<u32, [u8; 3]>,
 }
 
 struct Vol<'a> {
@@ -177,10 +250,28 @@ struct Vol<'a> {
     splits: usize,
     /// Column tiles (slots, input and output tiles).
     slots: usize,
-    // BFS scratch.
-    dist: Vec<u32>,
-    par: Vec<u32>,
-    stamp: Vec<u32>,
+    /// Links per cell, as face masks: plain pipes, wire pipes (and which of
+    /// them are Hadamard), injections.
+    pm: Vec<u8>,
+    wm: Vec<u8>,
+    wh: Vec<u8>,
+    im: Vec<u8>,
+    /// Old masks, for undo: `(cell, pm, wm, wh, im)`.
+    journal: Vec<(u32, u8, u8, u8, u8)>,
+    /// Input tile's Hadamard flag (`FREE`: not an input tile), per tile.
+    in_flag: Vec<u8>,
+    /// Output Hadamard flag (`FREE`: not an output), per spider.
+    out_flag: Vec<u8>,
+    /// Chain requirements per link `cell * 6 + face`, valid while stamped
+    /// with the current `memo_gen`.
+    memo: RefCell<Vec<(u32, Req)>>,
+    memo_gen: std::cell::Cell<u32>,
+    // Search scratch, per state `cell * 9 + axis * 3 + frame`.
+    sstamp: Vec<u32>,
+    /// Per cell, for the reachability pre-check.
+    cstamp: Vec<u32>,
+    spar: Vec<u32>,
+    ssrc: Vec<u32>,
     gen: u32,
 }
 
@@ -196,9 +287,15 @@ struct Mark {
     /// Neighbours closed during the job: their state before, and the cells
     /// their close released.
     closed: Vec<(u32, Sp, Vec<u32>)>,
+    /// Journal length at the start.
+    jl: usize,
+    /// Cells whose links changed, to check the block rules on.
+    touched: Vec<u32>,
 }
 
 enum Fail {
+    /// The block rules failed (a cycle the search did not see).
+    Blocks,
     /// Needs a column and none is reachable.
     NoColumn,
     /// No column tile is free at the top at all.
@@ -268,11 +365,27 @@ impl<'a> Vol<'a> {
             jobs: Vec::new(),
             splits: 0,
             slots: 0,
-            dist: Vec::new(),
-            par: Vec::new(),
-            stamp: Vec::new(),
+            pm: Vec::new(),
+            wm: Vec::new(),
+            wh: Vec::new(),
+            im: Vec::new(),
+            journal: Vec::new(),
+            in_flag: vec![FREE; a],
+            out_flag: vec![FREE; n],
+            memo: RefCell::new(Vec::new()),
+            memo_gen: std::cell::Cell::new(1),
+            sstamp: Vec::new(),
+            cstamp: Vec::new(),
+            spar: Vec::new(),
+            ssrc: Vec::new(),
             gen: 0,
         };
+        for (q, &(_, h)) in d.inputs.iter().enumerate() {
+            v.in_flag[b.idx(b.inputs[q])] = u8::from(h);
+        }
+        for &(s, h) in &d.outputs {
+            v.out_flag[s as usize] = u8::from(h);
+        }
         for s in 0..n {
             v.sp[s].pending = d.spider_wires[s].clone();
         }
@@ -314,9 +427,13 @@ impl<'a> Vol<'a> {
     fn raise(&mut self) {
         self.top += 1;
         self.owner.extend(std::iter::repeat_n(NONE, self.a));
-        self.dist.extend(std::iter::repeat_n(0, self.a));
-        self.par.extend(std::iter::repeat_n(NONE, self.a));
-        self.stamp.extend(std::iter::repeat_n(0, self.a));
+        for m in [&mut self.pm, &mut self.wm, &mut self.wh, &mut self.im] {
+            m.extend(std::iter::repeat_n(0, self.a));
+        }
+        self.sstamp.extend(std::iter::repeat_n(0, 9 * self.a));
+        self.cstamp.extend(std::iter::repeat_n(0, self.a));
+        self.spar.extend(std::iter::repeat_n(NONE, 9 * self.a));
+        self.ssrc.extend(std::iter::repeat_n(NONE, 9 * self.a));
         if self.top == 1 {
             return;
         }
@@ -328,6 +445,8 @@ impl<'a> Vol<'a> {
                 self.owner[c as usize] = s as u32;
                 self.sp[s].cells.push(c);
                 self.sp[s].pipes.push((below, c));
+                self.pm[below as usize] |= 1 << UP;
+                self.pm[c as usize] |= 1 << DOWN;
             }
         }
     }
@@ -361,18 +480,6 @@ impl<'a> Vol<'a> {
         (self.res[xy] == NONE
             && (self.cls[xy] == Class::Slot || (lanes && self.cls[xy] == Class::Lane)))
             || self.res[xy] == v
-    }
-
-    fn spatial(&self, xy: u32) -> impl Iterator<Item = u32> + '_ {
-        let (x, y) = ((xy as usize % self.w) as i64, (xy as usize / self.w) as i64);
-        [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)]
-            .into_iter()
-            .filter_map(move |(dx, dy)| {
-                let (nx, ny) = (x + dx, y + dy);
-                self.b
-                    .in_bounds(nx, ny)
-                    .then(|| (ny as usize * self.w + nx as usize) as u32)
-            })
     }
 
     /// Would one more T taken from port `p` at step `t` keep the stock legal?
@@ -414,118 +521,560 @@ impl<'a> Vol<'a> {
         Some(lb)
     }
 
-    /// Does cell `c` (passable for `v`) satisfy `g`? Returns the partner:
-    /// the neighbour cell for a wire, the source index for a phase.
-    fn hits(&self, v: u32, c: u32, g: Goal, lb: u32) -> Option<u32> {
+    /// Goal partners of cell `c` (free or `v`'s own): `(face, partner)`,
+    /// the partner being the neighbour cell for a wire, the source index for
+    /// a phase.
+    fn partners(&self, v: u32, c: u32, g: Goal, lb: u32) -> ([(u8, u32); 4], usize) {
+        let mut out = [(0u8, 0u32); 4];
+        let mut k = 0;
         let t = self.t_of(c);
-        let xy = self.xy_of(c);
-        match g {
-            Goal::Wire(wi) => {
-                let u = self.d.other(wi, v);
-                self.spatial(xy)
-                    .map(|n| self.cell(n, t))
-                    .find(|&n| self.owner[n as usize] == u)
-            }
-            Goal::T => {
-                if t < lb {
-                    return None;
-                }
-                self.spatial(xy).find_map(|n| match self.cls[n as usize] {
+        if !matches!(g, Goal::Wire(_)) && t < lb {
+            return (out, 0);
+        }
+        for f in 0..4u8 {
+            let Some(n) = self.nb(c, f) else { continue };
+            let hit = match g {
+                Goal::Wire(wi) => (self.owner[n as usize] == self.d.other(wi, v)).then_some(n),
+                Goal::T => match self.cls[self.xy_of(n) as usize] {
                     Class::Port(p) if self.port_ok(p, t) => Some(p),
                     _ => None,
-                })
-            }
-            Goal::S | Goal::Fix => {
-                if t < lb {
-                    return None;
-                }
-                self.spatial(xy).find_map(|n| match self.cls[n as usize] {
+                },
+                Goal::S | Goal::Fix => match self.cls[self.xy_of(n) as usize] {
                     Class::Source(s) if self.src_ok(s, t) => Some(s),
                     _ => None,
-                })
+                },
+            };
+            if let Some(p) = hit {
+                out[k] = (f, p);
+                k += 1;
+            }
+        }
+        (out, k)
+    }
+
+    /// The neighbour cell across face `f`, inside the built volume.
+    fn nb(&self, c: u32, f: u8) -> Option<u32> {
+        let a = self.a as u32;
+        let xy = (c % a) as usize;
+        let t = c / a + 1;
+        let (x, y) = (xy % self.w, xy / self.w);
+        match f {
+            0 => (x + 1 < self.w).then(|| c + 1),
+            1 => (x > 0).then(|| c - 1),
+            2 => (y + 1 < self.b.height).then(|| c + self.w as u32),
+            3 => (y > 0).then(|| c - self.w as u32),
+            4 => (t < self.top).then(|| c + a),
+            _ => (t > 1).then(|| c - a),
+        }
+    }
+
+    /// The face of `c` towards the adjacent cell `n`.
+    fn face_to(&self, c: u32, n: u32) -> u8 {
+        let a = self.a as u32;
+        let (tc_, tn) = (c / a, n / a);
+        if tn != tc_ {
+            return if tn > tc_ { UP } else { DOWN };
+        }
+        let (xc, yc) = ((c % a) as usize % self.w, (c % a) as usize / self.w);
+        let (xn, yn) = ((n % a) as usize % self.w, (n % a) as usize / self.w);
+        if xn != xc {
+            u8::from(xn < xc)
+        } else {
+            2 + u8::from(yn < yc)
+        }
+    }
+
+    fn save(&mut self, c: u32) {
+        let i = c as usize;
+        self.journal
+            .push((c, self.pm[i], self.wm[i], self.wh[i], self.im[i]));
+    }
+
+    fn link_plain(&mut self, p: u32, q: u32) {
+        let f = self.face_to(p, q);
+        self.save(p);
+        self.save(q);
+        self.pm[p as usize] |= 1 << f;
+        self.pm[q as usize] |= 1 << (f ^ 1);
+    }
+
+    /// Drop every plain pipe of `c` (a cell being released).
+    fn unlink_cell(&mut self, c: u32) {
+        let m = self.pm[c as usize];
+        for f in 0..6u8 {
+            if m >> f & 1 != 0 {
+                if let Some(n) = self.nb(c, f) {
+                    self.save(n);
+                    self.pm[n as usize] &= !(1 << (f ^ 1));
+                }
+            }
+        }
+        self.save(c);
+        self.pm[c as usize] = 0;
+    }
+
+    /// The +t link of a live column top: `Some(FREE)`, or `Some(flag)` for
+    /// an output spider.
+    fn virt(&self, c: u32) -> Option<u8> {
+        let o = self.owner[c as usize];
+        if o == NONE || self.t_of(c) != self.top {
+            return None;
+        }
+        (self.sp[o as usize].col == Some(self.xy_of(c))).then(|| self.out_flag[o as usize])
+    }
+
+    /// The -t link of an input cell: its Hadamard flag.
+    fn input_pin(&self, c: u32) -> Option<u8> {
+        if self.t_of(c) != 1 || self.owner[c as usize] == NONE {
+            return None;
+        }
+        let f = self.in_flag[self.xy_of(c) as usize];
+        (f != FREE).then_some(f)
+    }
+
+    fn legmask(&self, c: u32) -> u8 {
+        let i = c as usize;
+        let mut m = self.pm[i] | self.wm[i] | self.im[i];
+        if self.virt(c).is_some() {
+            m |= 1 << UP;
+        }
+        if self.input_pin(c).is_some() {
+            m |= 1 << DOWN;
+        }
+        m
+    }
+
+    /// The frame bit the chain beyond link `f0` of cell `c0` requires.
+    fn req(&self, c0: u32, f0: u8) -> Req {
+        let gen = self.memo_gen.get();
+        let get = |c: u32, f: u8| -> Option<Req> {
+            let m = self.memo.borrow();
+            match m.get((c * 6 + u32::from(f)) as usize) {
+                Some(&(g, r)) if g == gen => Some(r),
+                _ => None,
+            }
+        };
+        if let Some(r) = get(c0, f0) {
+            return r;
+        }
+        let mut trail: Vec<(u32, u8, u8)> = Vec::new();
+        let (mut c, mut f, mut acc) = (c0, f0, 0u8);
+        let limit = self.owner.len() + 2;
+        let mut keep = true;
+        let res = loop {
+            if !trail.is_empty() {
+                if let Some(r) = get(c, f) {
+                    break r.x(acc);
+                }
+            }
+            trail.push((c, f, acc));
+            if trail.len() > limit {
+                keep = false;
+                break Req::Bad;
+            }
+            let bit = 1u8 << f;
+            let i = c as usize;
+            if self.im[i] & bit != 0 {
+                break Req::Free;
+            }
+            if f == DOWN && self.pm[i] & bit == 0 {
+                if let Some(h) = self.input_pin(c) {
+                    break Req::Pin(h ^ acc);
+                }
+            }
+            if f == UP && self.pm[i] & bit == 0 {
+                if let Some(k) = self.virt(c) {
+                    break if k == FREE {
+                        Req::Free
+                    } else {
+                        Req::Pin(k ^ acc)
+                    };
+                }
+            }
+            let Some(n) = self.nb(c, f) else {
+                keep = false;
+                break Req::Bad;
+            };
+            if self.wh[i] & bit != 0 {
+                acc ^= 1;
+            }
+            let fo = f ^ 1;
+            let m = self.legmask(n);
+            let deg = m.count_ones();
+            if deg >= 3 {
+                let ax = axes(m);
+                if ax == 7 {
+                    break Req::Bad;
+                }
+                let normal = (0..3u8).find(|&q| ax >> q & 1 == 0).unwrap();
+                break Req::Pin(enc(f / 2, normal) ^ acc);
+            }
+            if deg <= 1 {
+                break Req::Free;
+            }
+            let g = (m & !(1 << fo)).trailing_zeros() as u8;
+            if n == c0 {
+                keep = false;
+                break if acc ^ tc(f / 2, g / 2) == 0 {
+                    Req::Free
+                } else {
+                    Req::Bad
+                };
+            }
+            acc ^= tc(f / 2, g / 2);
+            c = n;
+            f = g;
+        };
+        if keep {
+            let mut memo = self.memo.borrow_mut();
+            let need = self.owner.len() * 6;
+            if memo.len() < need {
+                memo.resize(need, (0, Req::Free));
+            }
+            for (c, f, a) in trail {
+                memo[(c * 6 + u32::from(f)) as usize] = (gen, res.x(a));
+            }
+        }
+        res
+    }
+
+    fn fresh(&self) {
+        self.memo_gen.set(self.memo_gen.get() + 1);
+    }
+
+    /// Adding a link on face `f` of owned cell `x`: the frame bit it must
+    /// have (`FREE` if any), or `None` if the block rules forbid it.
+    fn add_leg(&self, x: u32, f: u8) -> Option<u8> {
+        let m = self.legmask(x);
+        if m >> f & 1 != 0 {
+            return None;
+        }
+        let m2 = m | 1 << f;
+        let ax = axes(m2);
+        if ax == 7 {
+            return None;
+        }
+        match m.count_ones() {
+            0 => Some(FREE),
+            1 => {
+                let e = m.trailing_zeros() as u8;
+                match self.req(x, e) {
+                    Req::Free => Some(FREE),
+                    Req::Pin(p) => Some(p ^ tc(e / 2, f / 2)),
+                    Req::Bad => None,
+                }
+            }
+            _ => {
+                let normal = (0..3u8).find(|&q| ax >> q & 1 == 0).unwrap();
+                for e in 0..6u8 {
+                    if m >> e & 1 != 0 {
+                        match self.req(x, e) {
+                            Req::Free => {}
+                            Req::Pin(p) if p == enc(e / 2, normal) => {}
+                            _ => return None,
+                        }
+                    }
+                }
+                Some(enc(f / 2, normal))
             }
         }
     }
 
-    /// Multi-source BFS for `v` from `sources` (distance 0) within layers
-    /// `tmin..=top`; stops at the first cell `stop` accepts.
-    fn bfs(
+    /// Do the links of owned cell `c` satisfy the block rules?
+    fn cell_ok(&self, c: u32) -> bool {
+        let m = self.legmask(c);
+        let ax = axes(m);
+        if ax == 7 {
+            return false;
+        }
+        let faces: Vec<u8> = (0..6u8).filter(|&f| m >> f & 1 != 0).collect();
+        let reqs: Vec<Req> = faces.iter().map(|&f| self.req(c, f)).collect();
+        if reqs.contains(&Req::Bad) {
+            return false;
+        }
+        if faces.len() >= 3 {
+            let normal = (0..3u8).find(|&q| ax >> q & 1 == 0).unwrap();
+            return faces.iter().zip(&reqs).all(|(&f, &r)| match r {
+                Req::Pin(p) => p == enc(f / 2, normal),
+                _ => true,
+            });
+        }
+        if let [f1, f2] = faces[..] {
+            if let (Req::Pin(p1), Req::Pin(p2)) = (reqs[0], reqs[1]) {
+                return p2 == p1 ^ tc(f1 / 2, f2 / 2);
+            }
+        }
+        true
+    }
+
+    /// Can goal `g` be met at owned cell `c` through face `f` (partner `p`)?
+    fn meet_own(&self, c: u32, f: u8, g: Goal, p: u32) -> bool {
+        let Some(s) = self.add_leg(c, f) else {
+            return false;
+        };
+        match g {
+            Goal::Wire(wi) => self.meets(s, wi, f, p),
+            _ => true,
+        }
+    }
+
+    /// Does the wire `wi` link from frame `s` (this side, face `f`) to
+    /// partner cell `p` fit the partner?
+    fn meets(&self, s: u8, wi: u32, f: u8, p: u32) -> bool {
+        let h = u8::from(self.d.wires[wi as usize].2);
+        match self.add_leg(p, f ^ 1) {
+            None => false,
+            Some(r) => r == FREE || s == FREE || r == s ^ h,
+        }
+    }
+
+    /// Can goal `g` be met at a new path cell entered on face `inf` with
+    /// frame `s`, through face `f`?
+    fn meet_new(&self, inf: u8, s: u8, f: u8, g: Goal, p: u32) -> bool {
+        if f == inf {
+            return false;
+        }
+        match g {
+            Goal::Wire(wi) => self.meets(flip(s, tc(inf / 2, f / 2)), wi, f, p),
+            _ => true,
+        }
+    }
+
+    /// Would a new path cell `c` (entered on `inf`, frame `s`) do as `v`'s
+    /// column top?
+    fn col_new(&self, v: u32, c: u32, inf: u8, s: u8) -> bool {
+        if self.t_of(c) != self.top || !self.column_ok(v, self.xy_of(c)) || inf == UP {
+            return false;
+        }
+        let o = self.out_flag[v as usize];
+        let s_up = flip(s, tc(inf / 2, 2));
+        o == FREE || s_up == FREE || s_up == o
+    }
+
+    /// Would owned cell `c` do as `v`'s column top?
+    fn col_own(&self, v: u32, c: u32) -> bool {
+        if self.t_of(c) != self.top || !self.column_ok(v, self.xy_of(c)) {
+            return false;
+        }
+        if self.virt(c).is_some() {
+            return true;
+        }
+        let o = self.out_flag[v as usize];
+        match self.add_leg(c, UP) {
+            None => false,
+            Some(s) => o == FREE || s == FREE || s == o,
+        }
+    }
+
+    /// Breadth-first search for `v` over states (cell, incoming axis,
+    /// frame), through free cells of layers `tmin..=top`. Starts: the own
+    /// cells of `v` (each link a new path may leave by) or `seeds`
+    /// (`(cell, face, frame)`: a path that starts at a goal). Stops at the
+    /// first state `stop(cell, incoming face, frame)` accepts.
+    fn search(
         &mut self,
         v: u32,
-        sources: &[u32],
+        seeds: &[(u32, u8, u8)],
         tmin: u32,
-        mut stop: impl FnMut(&Self, u32) -> bool,
+        mut stop: impl FnMut(&Self, u32, u8, u8) -> bool,
     ) -> Option<u32> {
+        self.fresh();
+        if !self.reachable(v, seeds, tmin, &mut stop) {
+            return None;
+        }
         self.gen += 1;
         let gen = self.gen;
         let mut q = VecDeque::new();
-        for &c in sources {
-            if self.t_of(c) >= tmin && self.stamp[c as usize] != gen {
-                self.stamp[c as usize] = gen;
-                self.dist[c as usize] = 0;
-                self.par[c as usize] = NONE;
-                q.push_back(c);
+        let push = |s: &mut Self, st: u32, par: u32, src: u32, q: &mut VecDeque<u32>| {
+            if s.sstamp[st as usize] != gen {
+                s.sstamp[st as usize] = gen;
+                s.spar[st as usize] = par;
+                s.ssrc[st as usize] = src;
+                q.push_back(st);
             }
-        }
-        while let Some(c) = q.pop_front() {
-            if stop(self, c) {
-                return Some(c);
-            }
-            let t = self.t_of(c);
-            let xy = self.xy_of(c);
-            let mut next: [u32; 6] = [NONE; 6];
-            let mut k = 0;
-            for n in self.spatial(xy) {
-                next[k] = self.cell(n, t);
-                k += 1;
-            }
-            if t > tmin {
-                next[k] = c - self.a as u32;
-                k += 1;
-            }
-            if t < self.top {
-                next[k] = c + self.a as u32;
-                k += 1;
-            }
-            for &n in &next[..k] {
-                if self.stamp[n as usize] == gen || !self.passable(v, n) {
+        };
+        if seeds.is_empty() {
+            let own: Vec<u32> = self.sp[v as usize].cells.clone();
+            for c in own {
+                if self.t_of(c) < tmin {
                     continue;
                 }
-                self.stamp[n as usize] = gen;
-                let own = self.owner[n as usize] == v;
-                self.dist[n as usize] = self.dist[c as usize] + u32::from(!own);
-                self.par[n as usize] = c;
-                if own {
-                    q.push_front(n);
-                } else {
-                    q.push_back(n);
+                for f in 0..6u8 {
+                    let Some(n) = self.nb(c, f) else { continue };
+                    if self.t_of(n) < tmin || !self.free(v, n) {
+                        continue;
+                    }
+                    if let Some(s) = self.add_leg(c, f) {
+                        push(
+                            self,
+                            n * 9 + u32::from(f / 2) * 3 + u32::from(s),
+                            NONE,
+                            c,
+                            &mut q,
+                        );
+                    }
                 }
+            }
+        } else {
+            for &(c, f, s) in seeds {
+                push(
+                    self,
+                    c * 9 + u32::from(f / 2) * 3 + u32::from(s),
+                    NONE,
+                    SEED + u32::from(f),
+                    &mut q,
+                );
+            }
+        }
+        while let Some(st) = q.pop_front() {
+            let c = st / 9;
+            let s = (st % 3) as u8;
+            let inf = self.in_face(st);
+            if stop(self, c, inf, s) && self.simple(st) {
+                return Some(st);
+            }
+            let a_in = (st / 3 % 3) as u8;
+            for f in 0..6u8 {
+                if f == inf {
+                    continue;
+                }
+                let Some(n) = self.nb(c, f) else { continue };
+                if self.t_of(n) < tmin || !self.free(v, n) {
+                    continue;
+                }
+                let s2 = flip(s, tc(a_in, f / 2));
+                push(
+                    self,
+                    n * 9 + u32::from(f / 2) * 3 + u32::from(s2),
+                    st,
+                    NONE,
+                    &mut q,
+                );
             }
         }
         None
     }
 
-    /// Claim the BFS path ending at `c` for `v`.
-    fn claim_path(&mut self, v: u32, mut c: u32, m: &mut Mark) {
-        loop {
-            if self.owner[c as usize] != v {
-                self.owner[c as usize] = v;
-                self.sp[v as usize].cells.push(c);
-                m.new_cells.push(c);
+    /// Cheap necessary condition for [`Self::search`]: is a cell that
+    /// `stop` could accept (frames ignored) reachable at all?
+    fn reachable(
+        &mut self,
+        v: u32,
+        seeds: &[(u32, u8, u8)],
+        tmin: u32,
+        stop: &mut impl FnMut(&Self, u32, u8, u8) -> bool,
+    ) -> bool {
+        self.gen += 1;
+        let gen = self.gen;
+        let mut q = VecDeque::new();
+        if seeds.is_empty() {
+            for i in 0..self.sp[v as usize].cells.len() {
+                let c = self.sp[v as usize].cells[i];
+                if self.t_of(c) < tmin {
+                    continue;
+                }
+                for f in 0..6u8 {
+                    if let Some(n) = self.nb(c, f) {
+                        if self.t_of(n) >= tmin && self.free(v, n) && self.cstamp[n as usize] != gen
+                        {
+                            self.cstamp[n as usize] = gen;
+                            q.push_back(n);
+                        }
+                    }
+                }
             }
-            let p = self.par[c as usize];
-            if p == NONE {
-                break;
+        } else {
+            for &(c, _, _) in seeds {
+                if self.cstamp[c as usize] != gen {
+                    self.cstamp[c as usize] = gen;
+                    q.push_back(c);
+                }
             }
-            let pipe = (p.min(c), p.max(c));
-            if !self.sp[v as usize].pipes.contains(&pipe) {
-                self.sp[v as usize].pipes.push(pipe);
+        }
+        while let Some(c) = q.pop_front() {
+            if stop(self, c, 6, FREE) {
+                return true;
             }
-            c = p;
+            for f in 0..6u8 {
+                if let Some(n) = self.nb(c, f) {
+                    if self.t_of(n) >= tmin && self.free(v, n) && self.cstamp[n as usize] != gen {
+                        self.cstamp[n as usize] = gen;
+                        q.push_back(n);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// A free cell `v` may route through.
+    fn free(&self, v: u32, c: u32) -> bool {
+        self.owner[c as usize] == NONE && self.passable(v, c)
+    }
+
+    /// The face a search state was entered on.
+    fn in_face(&self, st: u32) -> u8 {
+        let c = st / 9;
+        let p = self.spar[st as usize];
+        if p != NONE {
+            return self.face_to(c, p / 9);
+        }
+        let src = self.ssrc[st as usize];
+        if src >= SEED {
+            (src - SEED) as u8
+        } else {
+            self.face_to(c, src)
         }
     }
 
-    fn mark(&self, v: u32) -> Mark {
+    /// Does the path to state `st` visit each cell once?
+    fn simple(&self, mut st: u32) -> bool {
+        let mut seen = Vec::new();
+        loop {
+            let c = st / 9;
+            if seen.contains(&c) {
+                return false;
+            }
+            seen.push(c);
+            let p = self.spar[st as usize];
+            if p == NONE {
+                return true;
+            }
+            st = p;
+        }
+    }
+
+    /// Claim the path to search state `st` for `v`.
+    fn claim_path(&mut self, v: u32, mut st: u32, m: &mut Mark) {
+        let mut prev: Option<u32> = None;
+        loop {
+            let c = st / 9;
+            debug_assert_eq!(self.owner[c as usize], NONE);
+            self.owner[c as usize] = v;
+            self.sp[v as usize].cells.push(c);
+            m.new_cells.push(c);
+            m.touched.push(c);
+            if let Some(n) = prev {
+                self.link_plain(c, n);
+                self.sp[v as usize].pipes.push((c.min(n), c.max(n)));
+            }
+            prev = Some(c);
+            let p = self.spar[st as usize];
+            if p == NONE {
+                let src = self.ssrc[st as usize];
+                if src < SEED {
+                    self.link_plain(src, c);
+                    self.sp[v as usize].pipes.push((src.min(c), src.max(c)));
+                    m.touched.push(src);
+                }
+                break;
+            }
+            st = p;
+        }
+    }
+
+    fn mark(&mut self, v: u32) -> Mark {
+        self.journal.clear();
         Mark {
             sp: self.sp[v as usize].clone(),
             new_cells: Vec::new(),
@@ -534,20 +1083,31 @@ impl<'a> Vol<'a> {
             ports: Vec::new(),
             wires: Vec::new(),
             closed: Vec::new(),
+            jl: 0,
+            touched: Vec::new(),
         }
     }
 
     fn undo(&mut self, v: u32, m: Mark) {
+        while self.journal.len() > m.jl {
+            let (c, pm, wm, wh, im) = self.journal.pop().unwrap();
+            let i = c as usize;
+            (self.pm[i], self.wm[i], self.wh[i], self.im[i]) = (pm, wm, wh, im);
+        }
+        for &c in &m.new_cells {
+            self.owner[c as usize] = NONE;
+        }
         for (u, sp, freed) in m.closed.into_iter().rev() {
             for c in freed {
                 self.owner[c as usize] = u;
             }
             self.sp[u as usize] = sp;
         }
-        for &c in &m.new_cells {
-            self.owner[c as usize] = NONE;
-        }
         self.sp[v as usize] = m.sp;
+        for i in 0..self.sp[v as usize].cells.len() {
+            let c = self.sp[v as usize].cells[i];
+            self.owner[c as usize] = v;
+        }
         for &(u, wi) in &m.wires {
             self.sp[u as usize].pending.push(wi);
         }
@@ -609,8 +1169,34 @@ impl<'a> Vol<'a> {
     /// Unreached goals stay pending (a split). Fails, undoing everything, if
     /// `v` must keep a column and cannot reach one.
     fn grow(&mut self, v: u32, tmin: u32) -> Result<usize, Fail> {
+        self.grow_in(v, tmin, false)
+    }
+
+    /// [`Self::grow`]; with `reroute`, the column's tail is first cut down
+    /// to the window, so the column can come back by another way (and with
+    /// another frame).
+    fn grow_in(&mut self, v: u32, tmin: u32, reroute: bool) -> Result<usize, Fail> {
         let mut m = self.mark(v);
         let d = self.d;
+        // The column is chosen again after routing: its top may turn into
+        // a path instead of branching (a branch off a column whose frame is
+        // pinned must leave along one axis), if another column tile is free.
+        // Output columns stay.
+        let col_before = self.sp[v as usize].col;
+        let elsewhere = col_before.is_some_and(|own| {
+            (0..self.a as u32).any(|xy| {
+                xy != own
+                    && self.column_ok(v, xy)
+                    && self.owner[self.cell(xy, self.top) as usize] == NONE
+            })
+        });
+        if self.out_flag[v as usize] == FREE && (elsewhere || reroute) {
+            self.sp[v as usize].col = None;
+            if reroute && col_before.is_some() {
+                let floor = self.r13_floor(v).max(tmin);
+                self.prune_to(v, floor);
+            }
+        }
         let mut goals: Vec<Goal> = self.ready_wires(v).into_iter().map(Goal::Wire).collect();
         let t_lb = if d.needs_t(v) && self.sp[v as usize].t_done.is_none() {
             self.t_bound(v)
@@ -630,6 +1216,11 @@ impl<'a> Vol<'a> {
                 fix_lb = tt + 1;
             }
         }
+        let lb_of = |g: Goal, fix_lb: u32| match g {
+            Goal::T => t_lb.unwrap_or(u32::MAX),
+            Goal::Fix => fix_lb,
+            _ => 1,
+        };
         let mut done = 0usize;
         // Seed: with no cells yet, start from every cell that meets one goal.
         if self.sp[v as usize].cells.is_empty() && !goals.is_empty() {
@@ -638,18 +1229,26 @@ impl<'a> Vol<'a> {
                     .pending
                     .iter()
                     .any(|&wi| !self.sp[self.d.other(wi, v) as usize].placed);
+            self.fresh();
             for g in goals.clone() {
-                let lb = match g {
-                    Goal::T => t_lb.unwrap(),
-                    Goal::Fix => fix_lb,
-                    _ => 1,
-                };
-                let mut seeds = Vec::new();
+                let lb = lb_of(g, fix_lb);
+                let mut seeds: Vec<(u32, u8, u8)> = Vec::new();
                 for t in tmin..=self.top {
                     for xy in 0..self.a as u32 {
                         let c = self.cell(xy, t);
-                        if self.passable(v, c) && self.hits(v, c, g, lb).is_some() {
-                            seeds.push(c);
+                        if !self.free(v, c) {
+                            continue;
+                        }
+                        let (ps, k) = self.partners(v, c, g, lb);
+                        for &(f, p) in &ps[..k] {
+                            let s = match g {
+                                Goal::Wire(wi) => match self.add_leg(p, f ^ 1) {
+                                    None => continue,
+                                    Some(r) => flip(r, u8::from(self.d.wires[wi as usize].2)),
+                                },
+                                _ => FREE,
+                            };
+                            seeds.push((c, f, s));
                         }
                     }
                 }
@@ -658,18 +1257,23 @@ impl<'a> Vol<'a> {
                 }
                 // Nearest pair: from this goal's cells to any other goal (or a column).
                 let others: Vec<Goal> = goals.iter().copied().filter(|&x| x != g).collect();
-                let top = self.top;
-                let hit = self.bfs(v, &seeds, tmin, |s, c| {
+                let hit = self.search(v, &seeds, tmin, |s, c, inf, fr| {
                     others.iter().any(|&o| {
-                        let lb = match o {
-                            Goal::T => t_lb.unwrap_or(u32::MAX),
-                            Goal::Fix => fix_lb,
-                            _ => 1,
-                        };
-                        s.hits(v, c, o, lb).is_some()
-                    }) || (need_col && s.t_of(c) == top && s.column_ok(v, s.xy_of(c)))
+                        let (ps, k) = s.partners(v, c, o, lb_of(o, fix_lb));
+                        ps[..k].iter().any(|&(f, p)| s.meet_new(inf, fr, f, o, p))
+                    }) || (need_col && s.col_new(v, c, inf, fr))
                 });
-                let end = hit.unwrap_or(seeds[0]);
+                let end = match hit {
+                    Some(st) => st,
+                    None => {
+                        // Just the seed cell: mark it as a lone search state.
+                        let (c, f, s) = seeds[0];
+                        let st = c * 9 + u32::from(f / 2) * 3 + u32::from(s);
+                        self.spar[st as usize] = NONE;
+                        self.ssrc[st as usize] = SEED + u32::from(f);
+                        st
+                    }
+                };
                 self.claim_path(v, end, &mut m);
                 break;
             }
@@ -680,25 +1284,25 @@ impl<'a> Vol<'a> {
                 break;
             }
             // Record goals the tree already meets.
+            self.fresh();
             let mut met = None;
             'scan: for (gi, &g) in goals.iter().enumerate() {
-                let lb = match g {
-                    Goal::T => t_lb.unwrap(),
-                    Goal::Fix => fix_lb,
-                    _ => 1,
-                };
+                let lb = lb_of(g, fix_lb);
                 for &c in &self.sp[v as usize].cells {
                     if self.t_of(c) >= tmin {
-                        if let Some(p) = self.hits(v, c, g, lb) {
-                            met = Some((gi, c, p));
-                            break 'scan;
+                        let (ps, k) = self.partners(v, c, g, lb);
+                        for &(f, p) in &ps[..k] {
+                            if self.meet_own(c, f, g, p) {
+                                met = Some((gi, c, f, p));
+                                break 'scan;
+                            }
                         }
                     }
                 }
             }
-            if let Some((gi, c, p)) = met {
+            if let Some((gi, c, f, p)) = met {
                 let g = goals.remove(gi);
-                self.realise(v, g, c, p, &mut m);
+                self.realise(v, g, c, f, p, &mut m);
                 done += 1;
                 if g == Goal::T && !self.o.external_fixes {
                     goals.push(Goal::Fix);
@@ -709,20 +1313,15 @@ impl<'a> Vol<'a> {
             if goals.is_empty() {
                 break;
             }
-            let sources: Vec<u32> = self.sp[v as usize].cells.clone();
             let gs = goals.clone();
-            let hit = self.bfs(v, &sources, tmin, |s, c| {
+            let hit = self.search(v, &[], tmin, |s, c, inf, fr| {
                 gs.iter().any(|&o| {
-                    let lb = match o {
-                        Goal::T => t_lb.unwrap(),
-                        Goal::Fix => fix_lb,
-                        _ => 1,
-                    };
-                    s.hits(v, c, o, lb).is_some()
+                    let (ps, k) = s.partners(v, c, o, lb_of(o, fix_lb));
+                    ps[..k].iter().any(|&(f, p)| s.meet_new(inf, fr, f, o, p))
                 })
             });
             match hit {
-                Some(c) => self.claim_path(v, c, &mut m),
+                Some(st) => self.claim_path(v, st, &mut m),
                 None => break,
             }
         }
@@ -744,44 +1343,53 @@ impl<'a> Vol<'a> {
             }
         }
         // Column.
-        let col_before = self.sp[v as usize].col;
         if self.owes(v) {
             let top = self.top;
-            let mut col = None;
-            for lanes in [false] {
-                let own_top =
-                    self.sp[v as usize].cells.iter().copied().find(|&c| {
-                        self.t_of(c) == top && self.column_ok_in(v, self.xy_of(c), lanes)
-                    });
-                col = match own_top {
-                    Some(c) => Some(c),
-                    None => {
-                        let mut sources: Vec<u32> = self.sp[v as usize].cells.clone();
-                        if sources.is_empty() {
+            self.fresh();
+            let keep = col_before.filter(|&xy| {
+                let c = self.cell(xy, top);
+                self.owner[c as usize] == v && self.col_own(v, c)
+            });
+            let col = match keep {
+                Some(xy) => Some(self.cell(xy, top)),
+                None => {
+                    self.sp[v as usize].col = None;
+                    self.fresh();
+                    let own_top = self.sp[v as usize]
+                        .cells
+                        .iter()
+                        .copied()
+                        .find(|&c| self.col_own(v, c));
+                    match own_top {
+                        Some(c) => Some(c),
+                        None if self.sp[v as usize].cells.is_empty() => {
                             // A bare column: any free column tile at the top.
-                            sources = (0..self.a as u32)
+                            let c = (0..self.a as u32)
                                 .map(|xy| self.cell(xy, top))
-                                .filter(|&c| {
-                                    self.passable(v, c)
-                                        && self.column_ok_in(v, self.xy_of(c), lanes)
-                                })
-                                .collect();
+                                .find(|&c| self.free(v, c) && self.column_ok(v, self.xy_of(c)));
+                            if let Some(c) = c {
+                                self.owner[c as usize] = v;
+                                self.sp[v as usize].cells.push(c);
+                                m.new_cells.push(c);
+                            }
+                            c
                         }
-                        let hit = self.bfs(v, &sources, tmin, |s, c| {
-                            s.t_of(c) == top && s.column_ok_in(v, s.xy_of(c), lanes)
-                        });
-                        if let Some(c) = hit {
-                            self.claim_path(v, c, &mut m);
+                        None => {
+                            let hit =
+                                self.search(v, &[], tmin, |s, c, inf, fr| s.col_new(v, c, inf, fr));
+                            hit.map(|st| {
+                                self.claim_path(v, st, &mut m);
+                                st / 9
+                            })
                         }
-                        hit
                     }
-                };
-                if col.is_some() {
-                    break;
                 }
-            }
+            };
             match col {
-                Some(c) => self.sp[v as usize].col = Some(self.xy_of(c)),
+                Some(c) => {
+                    self.sp[v as usize].col = Some(self.xy_of(c));
+                    m.touched.push(c);
+                }
                 None => {
                     let room = (0..self.a as u32).any(|xy| {
                         let c = self.cell(xy, top);
@@ -798,6 +1406,19 @@ impl<'a> Vol<'a> {
             self.sp[v as usize].placed = true;
         }
         self.prune(v);
+        // The search sees chains, not cycles through other spiders: check.
+        self.fresh();
+        let bad = m
+            .touched
+            .iter()
+            .any(|&c| self.owner[c as usize] != NONE && !self.cell_ok(c));
+        if bad {
+            if std::env::var_os("LATTICE_PLACE_DEBUG").is_some() {
+                eprintln!("blocks: undo a grow of spider {v}");
+            }
+            self.undo(v, m);
+            return Err(Fail::Blocks);
+        }
         let closed: Vec<u32> = m.closed.iter().map(|x| x.0).collect();
         for u in closed {
             self.log(u, "close");
@@ -806,20 +1427,32 @@ impl<'a> Vol<'a> {
         Ok(done + usize::from(moved && col_before.is_some()))
     }
 
-    /// Record a met goal: the Hadamard pipe of a wire, or an injection.
-    fn realise(&mut self, v: u32, g: Goal, c: u32, p: u32, m: &mut Mark) {
+    /// Record a met goal at cell `c`, face `f`: the pipe of a wire, or an
+    /// injection.
+    fn realise(&mut self, v: u32, g: Goal, c: u32, f: u8, p: u32, m: &mut Mark) {
         let t = self.t_of(c);
+        m.touched.push(c);
+        self.save(c);
         match g {
             Goal::Wire(wi) => {
-                let (a, _, _) = self.d.wires[wi as usize];
+                let (a, _, had) = self.d.wires[wi as usize];
                 let (ca, cb) = if a == v { (c, p) } else { (p, c) };
                 self.hpipes.push((wi, ca, cb));
+                self.save(p);
+                m.touched.push(p);
+                self.wm[c as usize] |= 1 << f;
+                self.wm[p as usize] |= 1 << (f ^ 1);
+                if had {
+                    self.wh[c as usize] |= 1 << f;
+                    self.wh[p as usize] |= 1 << (f ^ 1);
+                }
                 self.sp[v as usize].pending.retain(|&x| x != wi);
                 let u = self.d.other(wi, v);
                 self.sp[u as usize].pending.retain(|&x| x != wi);
                 m.wires.push((u, wi));
             }
             Goal::T => {
+                self.im[c as usize] |= 1 << f;
                 *self.port_uses[p as usize].entry(t).or_insert(0) += 1;
                 m.ports.push((true, p, t));
                 self.injections.push(Injection {
@@ -831,6 +1464,7 @@ impl<'a> Vol<'a> {
                 self.sp[v as usize].t_done = Some(t);
             }
             Goal::S | Goal::Fix => {
+                self.im[c as usize] |= 1 << f;
                 *self.src_uses[p as usize].entry(t).or_insert(0) += 1;
                 m.ports.push((false, p, t));
                 self.injections.push(Injection {
@@ -952,6 +1586,7 @@ impl<'a> Vol<'a> {
         }
         for &c in &gone {
             self.owner[c as usize] = NONE;
+            self.unlink_cell(c);
         }
         let sp = &mut self.sp[v as usize];
         sp.cells.retain(|c| !gone.contains(c));
@@ -1072,11 +1707,25 @@ impl<'a> Vol<'a> {
         while res.is_err() && tries < 3 {
             tries += 1;
             self.raise();
-            res = match self.grow(v, self.top) {
+            // One fresh layer cannot change a frame (turns inside a layer
+            // keep it); from the second try on, route in two or three.
+            let tmin = (self.top + 1).saturating_sub(tries).max(1);
+            res = match self.grow_in(v, tmin, tries > 1) {
                 Ok(k) if k > 0 || !force => Ok(k),
                 Err(Fail::NoRoom) => return Err(Fail::NoRoom),
                 _ => Err(Fail::NoColumn),
             };
+        }
+        if res.is_err() && std::env::var_os("LATTICE_PLACE_DEBUG").is_some() {
+            eprintln!(
+                "place {v} (force {force}) failed at top {}: {}",
+                self.top,
+                match res {
+                    Err(Fail::Blocks) => "blocks",
+                    Err(Fail::NoRoom) => "no room",
+                    _ => "no column",
+                }
+            );
         }
         let k = res?;
         self.sp[v as usize].placed = true;
@@ -1265,8 +1914,163 @@ impl<'a> Vol<'a> {
             || !self.r13_ok(v)
     }
 
+    /// Block types for every owned cell: solve the frame bits of all links
+    /// (parity union-find), then read each cell's letters off its links.
+    /// Free choices are made so that every spider keeps a Z-type block.
+    fn block_types(&self) -> Result<HashMap<u32, [u8; 3]>, String> {
+        let cells: Vec<u32> = (0..self.owner.len() as u32)
+            .filter(|&c| self.owner[c as usize] != NONE)
+            .collect();
+        let zero = (self.owner.len() * 6) as u32;
+        let mut up: HashMap<u32, (u32, u8)> = HashMap::new();
+        fn find(up: &mut HashMap<u32, (u32, u8)>, x: u32) -> (u32, u8) {
+            let mut path = Vec::new();
+            let mut y = x;
+            loop {
+                let (p, _) = *up.entry(y).or_insert((y, 0));
+                if p == y {
+                    break;
+                }
+                path.push(y);
+                y = p;
+            }
+            let root = y;
+            let mut acc = 0u8;
+            for &z in path.iter().rev() {
+                acc ^= up[&z].1;
+                up.insert(z, (root, acc));
+            }
+            (root, if x == root { 0 } else { up[&x].1 })
+        }
+        let mut conflicts = 0usize;
+        let mut first = None;
+        let mut unite = |up: &mut HashMap<u32, (u32, u8)>, x: u32, y: u32, rel: u8, c: u32| {
+            let (rx, px) = find(up, x);
+            let (ry, py) = find(up, y);
+            if rx == ry {
+                if px ^ py != rel {
+                    conflicts += 1;
+                    first.get_or_insert(c);
+                }
+            } else if ry == zero {
+                up.insert(rx, (ry, px ^ py ^ rel));
+            } else {
+                up.insert(ry, (rx, px ^ py ^ rel));
+            }
+        };
+        for &c in &cells {
+            let i = c as usize;
+            let m = self.legmask(c);
+            let ax = axes(m);
+            if ax == 7 {
+                return Err(format!("cell {c} has links on three axes"));
+            }
+            let faces: Vec<u8> = (0..6u8).filter(|&f| m >> f & 1 != 0).collect();
+            let leg = |f: u8| c * 6 + u32::from(f);
+            for &f in &faces {
+                let bit = 1u8 << f;
+                if (self.pm[i] | self.wm[i]) & bit != 0 {
+                    let n = self.nb(c, f).unwrap();
+                    let h = u8::from(self.wh[i] & bit != 0);
+                    unite(&mut up, leg(f), n * 6 + u32::from(f ^ 1), h, c);
+                } else if f == DOWN && self.im[i] & bit == 0 {
+                    unite(&mut up, leg(f), zero, self.input_pin(c).unwrap(), c);
+                } else if f == UP && self.im[i] & bit == 0 {
+                    let k = self.virt(c).unwrap();
+                    if k != FREE {
+                        unite(&mut up, leg(f), zero, k, c);
+                    }
+                }
+            }
+            if faces.len() >= 3 {
+                let normal = (0..3u8).find(|&q| ax >> q & 1 == 0).unwrap();
+                for &f in &faces {
+                    unite(&mut up, leg(f), zero, enc(f / 2, normal), c);
+                }
+            } else if let [f1, f2] = faces[..] {
+                unite(&mut up, leg(f1), leg(f2), tc(f1 / 2, f2 / 2), c);
+            }
+        }
+        if conflicts > 0 {
+            return Err(format!(
+                "{conflicts} block orientation conflicts, e.g. at cell {}",
+                first.unwrap()
+            ));
+        }
+        // Free components default to 0; flipped where a spider needs a Z.
+        let mut flipped: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        let mut kinds: HashMap<u32, [u8; 3]> = HashMap::new();
+        let kind_of = |up: &mut HashMap<u32, (u32, u8)>,
+                       flipped: &std::collections::HashSet<u32>,
+                       c: u32|
+         -> ([u8; 3], Option<u32>) {
+            let m = self.legmask(c);
+            let faces: Vec<u8> = (0..6u8).filter(|&f| m >> f & 1 != 0).collect();
+            let bit = |up: &mut HashMap<u32, (u32, u8)>, f: u8| {
+                let (r, p) = find(up, c * 6 + u32::from(f));
+                (p ^ u8::from(flipped.contains(&r)), r)
+            };
+            let (z, k, root) = match faces.len() {
+                0 => (true, 2u8, None),
+                n if n >= 3 => {
+                    let ax = axes(m);
+                    (true, (0..3u8).find(|&q| ax >> q & 1 == 0).unwrap(), None)
+                }
+                _ => {
+                    let f1 = faces[0];
+                    let (s1, r) = bit(up, f1);
+                    let chi = PERP[(f1 / 2) as usize][s1 as usize];
+                    match faces.get(1) {
+                        Some(&f2) if f2 / 2 != f1 / 2 => {
+                            let b = 3 - f1 / 2 - f2 / 2;
+                            (chi == b, b, Some(r))
+                        }
+                        _ => (true, chi, None),
+                    }
+                }
+            };
+            let (cz, co) = if z { (b'Z', b'X') } else { (b'X', b'Z') };
+            let mut l = [cz; 3];
+            l[k as usize] = co;
+            (l, root.filter(|&r| find(up, r).0 != find(up, zero).0))
+        };
+        for _round in 0..4 {
+            kinds.clear();
+            let mut has_z = vec![false; self.sp.len()];
+            let mut free_turns: Vec<Vec<u32>> = vec![Vec::new(); self.sp.len()];
+            for &c in &cells {
+                let (l, free_root) = kind_of(&mut up, &flipped, c);
+                let v = self.owner[c as usize] as usize;
+                if l.iter().filter(|&&x| x == b'Z').count() == 2 {
+                    has_z[v] = true;
+                } else if let Some(r) = free_root {
+                    free_turns[v].push(r);
+                }
+                kinds.insert(c, l);
+            }
+            let missing: Vec<usize> = (0..self.sp.len())
+                .filter(|&v| !has_z[v] && !self.sp[v].cells.is_empty())
+                .collect();
+            if missing.is_empty() {
+                return Ok(kinds);
+            }
+            for v in missing {
+                if let Some(&r) = free_turns[v].first() {
+                    if !flipped.insert(r) {
+                        flipped.remove(&r);
+                    }
+                } else {
+                    return Err(format!(
+                        "spider {v} has no Z-type block (all its cells are X-type turns)"
+                    ));
+                }
+            }
+        }
+        Err("could not give every spider a Z-type block".into())
+    }
+
     /// End: drop top layers that hold only output columns.
-    fn finish(mut self) -> Placed {
+    fn finish(mut self) -> Result<Placed, String> {
         let a = self.a as u32;
         let busy = |s: &Self, c: u32| s.owner[c as usize] != NONE;
         while self.top > 1 {
@@ -1291,9 +2095,14 @@ impl<'a> Vol<'a> {
                     let sp = &mut self.sp[v as usize];
                     sp.cells.retain(|&x| x != c);
                     sp.pipes.retain(|&(p, q)| p != c && q != c);
+                    self.pm[(c - a) as usize] &= !(1 << UP);
                 }
             }
-            self.owner.truncate(((t - 1) * a) as usize);
+            let keep = ((t - 1) * a) as usize;
+            self.owner.truncate(keep);
+            for m in [&mut self.pm, &mut self.wm, &mut self.wh, &mut self.im] {
+                m.truncate(keep);
+            }
             self.top -= 1;
         }
         for v in 0..self.sp.len() {
@@ -1303,7 +2112,8 @@ impl<'a> Vol<'a> {
             }
         }
         let used = self.owner.iter().filter(|&&o| o != NONE).count();
-        Placed {
+        let kinds = self.block_types()?;
+        Ok(Placed {
             order: self.o.order.label(),
             width: self.b.width,
             height: self.b.height,
@@ -1315,7 +2125,9 @@ impl<'a> Vol<'a> {
             spiders: self.sp,
             hpipes: self.hpipes,
             injections: self.injections,
-        }
+            kinds,
+            had: self.d.wires.iter().map(|w| w.2).collect(),
+        })
     }
 
     /// Pins other than the column top itself (a column top that is also a
@@ -1332,11 +2144,32 @@ impl<'a> Vol<'a> {
     }
 }
 
+/// Boards to place on, from a board search: its choice first, then its
+/// other finalists by volume, each with the heuristic's volume and steps on
+/// it. (A tight board can leave the placement no room to route.)
+pub fn search_boards(r: &crate::search::SearchResult) -> Result<Vec<(Board, u64, u32)>, String> {
+    let mut fins: Vec<&crate::search::Final> = r.finals.iter().collect();
+    fins.sort_by_key(|f| (f.candidate != r.best, f.schedule.volume));
+    let mut scheds: Vec<&crate::schedule::Schedule> = fins.iter().map(|f| &f.schedule).collect();
+    if scheds.is_empty() {
+        scheds.push(&r.schedule);
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for s in scheds {
+        let bj = serde_json::to_string(&s.board).map_err(|e| e.to_string())?;
+        if seen.insert(bj.clone()) {
+            out.push((Board::from_json(&bj)?, s.volume, s.steps));
+        }
+    }
+    Ok(out)
+}
+
 /// Place `d` on `b` with one order policy.
 pub fn place(d: &Diagram, b: &Board, o: &PlaceOptions) -> Result<Placed, String> {
     let mut v = Vol::new(d, b, o.clone())?;
     v.run()?;
-    Ok(v.finish())
+    v.finish()
 }
 
 /// Each order policy's outcome: its volume, or why it failed.
@@ -1407,6 +2240,7 @@ impl Placed {
                 json!({
                     "id": i,
                     "cells": cells.iter().map(|&c| self.xyt(c)).collect::<Vec<_>>(),
+                    "kinds": cells.iter().map(|c| String::from_utf8_lossy(&self.kinds[c]).into_owned()).collect::<Vec<_>>(),
                     "pipes": s.pipes.iter().map(|&(a, b)| [self.xyt(a), self.xyt(b)]).collect::<Vec<_>>(),
                     "end": s.end,
                 })
@@ -1415,7 +2249,7 @@ impl Placed {
         let wires: Vec<Value> = self
             .hpipes
             .iter()
-            .map(|&(wi, ca, cb)| json!({"wire": wi, "a": self.xyt(ca), "b": self.xyt(cb)}))
+            .map(|&(wi, ca, cb)| json!({"wire": wi, "a": self.xyt(ca), "b": self.xyt(cb), "hadamard": self.had[wi as usize]}))
             .collect();
         let inj: Vec<Value> = self
             .injections
@@ -1433,6 +2267,7 @@ impl Placed {
             "format": "lattice-volume",
             "version": 1,
             "fixes": if fixes_external { "external" } else { "reserved" },
+            "blocks": "letters per cell for its x, y, t boundaries; qubit patches at inputs and outputs have X boundaries on their x faces",
             "order": self.order,
             "steps": self.steps,
             "volume": self.volume,

@@ -1,6 +1,7 @@
-//! Spider placement (first version): every fixture places on the board the
-//! quick search picks, deterministically, with one Hadamard pipe per wire
-//! and every cell owned once. (The full checker is the Python one:
+//! Spider placement (first version): every fixture places on a board the
+//! search picks (its choice or, failing that, another finalist),
+//! deterministically, with one pipe per wire, every cell owned once and
+//! given a block type. (The full checker is the Python one:
 //! python/tests/test_volume_check.py.)
 
 use std::collections::HashSet;
@@ -37,9 +38,14 @@ fn every_fixture_places_and_is_sound() {
     for (name, text) in fixtures() {
         let d = Diagram::from_json(&text).unwrap();
         let r = search::search(&text, &SearchOptions::default()).unwrap();
-        let b = Board::from_json(&serde_json::to_string(&r.schedule.board).unwrap()).unwrap();
-        let (best, log) = place::place_best(&d, &b, &PlaceOptions::default());
-        let p = best.unwrap_or_else(|| panic!("{name}: no order finished: {log:?}"));
+        let mut found = None;
+        for (b, _, _) in place::search_boards(&r).unwrap() {
+            if let (Some(p), _) = place::place_best(&d, &b, &PlaceOptions::default()) {
+                found = Some((p, b));
+                break;
+            }
+        }
+        let (p, b) = found.unwrap_or_else(|| panic!("{name}: no board finished"));
         assert_eq!(p.volume, (b.width * b.height) as u64 * p.steps as u64);
         let f = p.to_json(&b.to_json(), &text, false).unwrap();
         // One Hadamard pipe per wire.
@@ -55,9 +61,18 @@ fn every_fixture_places_and_is_sound() {
             (0..d.wires.len() as u64).collect::<Vec<_>>(),
             "{name}"
         );
-        // Every cell owned once.
+        // Every cell owned once, with a valid block type.
         let mut seen = HashSet::new();
         for s in f["spiders"].as_array().unwrap() {
+            let kinds = s["kinds"].as_array().unwrap();
+            assert_eq!(kinds.len(), s["cells"].as_array().unwrap().len(), "{name}");
+            for k in kinds {
+                let k = k.as_str().unwrap();
+                assert!(
+                    k.len() == 3 && k.contains('X') && k.contains('Z'),
+                    "{name}: {k}"
+                );
+            }
             for c in s["cells"].as_array().unwrap() {
                 assert!(seen.insert(c.to_string()), "{name}: cell {c} owned twice");
             }
