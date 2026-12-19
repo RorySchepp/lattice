@@ -181,7 +181,8 @@ placed spiders in; the best ones are the imitation targets. Training then
 draws orders from the policy, packs them in parallel threads, and rewards
 `-log(volume / best known)`. `order_model.order.place_with(diagram, board,
 ModelOrder(path, samples=8))` packs with the policy's orders and keeps the
-best.
+best. In the GUI, choose **Learned order** under Packing (or start with
+`weave serve --order-model models/order.pt`).
 
 ### Benchmark
 

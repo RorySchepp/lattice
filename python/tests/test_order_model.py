@@ -97,3 +97,26 @@ def test_policy_orders_and_place_with(tmp_path):
     assert len(orders) == 3 and all(sorted(o) == list(range(g.n)) for o in orders)
     s = place_with(d, b, pol, instructions=False)
     assert s["volume"] > 0 and s["policy"]["tried"] == 3
+
+
+def test_gui_learned_order(tmp_path):
+    torch = pytest.importorskip("torch")
+    from lattice_weave import serve
+    from lattice_weave.order_model import features, policy
+    from lattice_weave.schedule_replay import check as replay
+    from lattice_weave.volume_check import check_volume
+    d = diagram()
+    g = features.graph(d)
+    net = policy.OrderNet(len(g.x[0]), hidden=8, layers=1)
+    net.set_scaling(torch.tensor(g.x))
+    policy.save(net, tmp_path / "o.pt")
+    app = serve.App(FIXTURES, order_model=str(tmp_path / "o.pt"))
+    assert app.state({})["order_model"] == str(tmp_path / "o.pt")
+    e = app.fixture({"name": "fusion-q4-s1"})
+    board = {"kind": "search", "t_factories": 2, "period": 10}
+    run = app.run({"diagram": e["id"], "board": board, "order": "model", "samples": 2})
+    assert run["order"].startswith("learned (its order") and "of 3" in run["order"]
+    sch = app.get_run(run["id"])["file"]
+    assert check_volume(sch) == [] and replay(sch)[0] != "differs"
+    with pytest.raises(serve.ApiError, match="no order model"):
+        app.run({"diagram": e["id"], "board": board, "order": "model", "order_model": str(tmp_path / "x.pt")})

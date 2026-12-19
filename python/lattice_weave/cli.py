@@ -5,7 +5,7 @@
     weave viz SCHEDULE [SCHEDULE] -o PAGE
     weave board check FILE...
     weave board show FILE
-    weave serve [--port 8765] [--open] [--model board.pt]
+    weave serve [--port 8765] [--open] [--model board.pt] [--order-model order.pt]
     weave bench [--set fixtures|scale|all] [-o RESULTS]
 
 Without ``--board`` the board search picks the board (its size, patterns,
@@ -132,7 +132,7 @@ def cmd_board(a: argparse.Namespace) -> int:
 
 def cmd_serve(a: argparse.Namespace) -> int:
     from .serve import serve
-    serve(a.port, a.examples, a.open, a.model)
+    serve(a.port, a.examples, a.open, a.model, a.order_model)
     return 0
 
 
@@ -185,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--examples", help="directory of example diagrams (default: the repository's fixtures)")
     p.add_argument("--open", action="store_true", help="open the page in the default browser")
     p.add_argument("--model", help="a trained board model (weave-board-train) for the learned board picker")
+    p.add_argument("--order-model", help="a trained order model (weave-order-train) for the learned order")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("bench", help="place the benchmark diagrams, check them and report")

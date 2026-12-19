@@ -189,8 +189,16 @@ h q[2];
         <option value="frontier">Frontier</option>
         <option value="index">Index</option>
         <option value="shuffled">Shuffled</option>
+        <option value="model">Learned order (trained model)</option>
       </select></div>
       <div id="seed-row" style="flex:0 0 76px" hidden><label>Seed</label><input type="number" id="seed" value="1" min="1"></div>
+    </div>
+    <div id="order-model" hidden>
+      <div class="info">A trained order model (<code>weave-order-train</code>) ranks the spiders; the board is packed with its most likely order and as many more drawn from it as asked, and the smallest volume is kept. Needs PyTorch on this machine.</div>
+      <div class="row">
+        <div><label>Model file</label><input type="text" id="o-path" placeholder="models/order.pt" title="A checkpoint on the machine running weave serve."></div>
+        <div style="flex:0 0 110px"><label>Extra orders</label><input type="number" id="o-samples" value="0" min="0" max="64" title="Orders drawn from the model on top of its most likely one."></div>
+      </div>
     </div>
     <label class="check" style="margin-top:10px"><input type="checkbox" id="auto-check" checked> Check each schedule (volume checker and replay against the circuit)</label>
     <button id="compile" class="primary" style="margin-top:10px;width:100%">Compile</button>
@@ -253,6 +261,7 @@ $("compile-opts").style.display = "none";
 async function refresh() {
   S = { ...S, ...(await api("state")) };
   if (S.model && !$("m-path").value) $("m-path").value = S.model;
+  if (S.order_model && !$("o-path").value) $("o-path").value = S.order_model;
   const f = $("fixture");
   if (!f.options.length) {
     f.innerHTML = S.fixtures.map((n) => `<option>${esc(n)}</option>`).join("");
@@ -336,16 +345,21 @@ function showBoard(r) {
 }
 
 // ---------------------------------------------------------------- compile
-$("order").onchange = () => ($("seed-row").hidden = $("order").value !== "shuffled");
+$("order").onchange = () => {
+  $("seed-row").hidden = $("order").value !== "shuffled";
+  $("order-model").hidden = $("order").value !== "model";
+};
 $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   clearBoard();
   status("Compiling the circuit…", false, true);
   const d = await circuitDiagram();
   showDiagram(d);
-  status({ search: "Searching boards and packing…", model: "Proposing boards with the model, then searching and packing…" }[$("b-kind").value] || "Packing…", false, true);
+  status(($("order").value === "model" ? "Packing with the learned order… " : "") +
+    ({ search: "Searching boards and packing…", model: "Proposing boards with the model, then searching and packing…" }[$("b-kind").value] || "Packing…"), false, true);
   const order = $("order").value === "shuffled" ? `shuffled-${Math.max(1, +$("seed").value)}` : $("order").value;
   const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked };
-  const r = await api("run", { ...args, order });
+  const extra = order === "model" ? { order_model: $("o-path").value.trim(), samples: Math.max(0, +$("o-samples").value || 0) } : {};
+  const r = await api("run", { ...args, order, ...extra });
   S.selected = [r.id];
   await refresh(); view();
   api("board", args).then(showBoard).catch(() => {});
@@ -384,7 +398,7 @@ function drawRuns() {
   ul.innerHTML = S.runs.slice().reverse().map((r) => {
     const sel = S.selected.includes(r.id);
     const used = r.volume && r.cells_used != null ? Math.round((100 * r.cells_used) / r.volume) : null;
-    const how = (r.mode === "opened" ? "opened" : `${esc(r.order)} order` + (used != null ? ` · ${used}% of cells used` : "") + (r.splits != null ? ` · ${r.splits} splits` : "") + (r.board ? ` · ${esc(r.board)}` : ""))
+    const how = (r.mode === "opened" ? "opened" : (String(r.order).startsWith("learned") ? esc(r.order) : `${esc(r.order)} order`) + (used != null ? ` · ${used}% of cells used` : "") + (r.splits != null ? ` · ${r.splits} splits` : "") + (r.board ? ` · ${esc(r.board)}` : ""))
       + (r.operations != null ? ` · ${r.operations} operations` : "");
     return `<li class="${sel ? "sel" : ""}"><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""} aria-label="Select">
       <div class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.width}×${r.height}×${r.steps}) · ${how}${r.fixes === "external" ? " · external fixes" : ""}</small></div>

@@ -24,9 +24,11 @@ class ApiError(Exception):
 
 
 class App:
-    def __init__(self, fixtures: Path | None, model: str | None = None):
+    def __init__(self, fixtures: Path | None, model: str | None = None,
+                 order_model: str | None = None):
         self.fixtures = fixtures
         self.model = model               # the board model's default path, if given
+        self.order_model = order_model   # the order model's default path, if given
         self.pickers: dict[tuple, Any] = {}
         self.lock = threading.Lock()
         self.diagrams: list[dict] = []   # {id, name, text, json}
@@ -53,13 +55,16 @@ class App:
         v["check"] = None if r["check"] is None else {"findings": len(r["check"]),
                                                       "first": r["check"][0] if r["check"] else None}
         v["replay"] = r["replay"]
+        if r["info"].get("learned"):
+            v["order"] = r["info"]["learned"]
         return v
 
     def state(self, a: dict) -> dict:
         names = sorted(p.stem for p in self.fixtures.glob("*.json")) if self.fixtures else []
         with self.lock:
             return {"fixtures": names, "diagrams": [self.diagram_info(e) for e in self.diagrams],
-                    "runs": [self.run_info(r) for r in self.runs], "model": self.model}
+                    "runs": [self.run_info(r) for r in self.runs], "model": self.model,
+                    "order_model": self.order_model}
 
     def add_diagram(self, name: str, text: str) -> dict:
         j = json.loads(text)
@@ -126,26 +131,40 @@ class App:
         info["message"] = msg
         return info
 
-    def picker(self, path: str, top_k: int) -> Any:
-        """The learned board picker for a checkpoint (loaded once per file
-        and version on disk)."""
+    def _model(self, what: str, path: str, make: Any, arg: int) -> Any:
+        """A learned model for a checkpoint, loaded once per file, version
+        on disk and setting."""
         p = Path(path).expanduser()
         if not p.is_file():
-            raise ApiError(f"no board model at {p}")
-        key = (str(p.resolve()), p.stat().st_mtime, top_k)
+            raise ApiError(f"no {what} at {p}")
+        key = (what, str(p.resolve()), p.stat().st_mtime, arg)
         with self.lock:
             if key in self.pickers:
                 return self.pickers[key]
         try:
-            from .board_model.picker import ModelPicker
-            picker = ModelPicker(p, top_k=top_k)
+            m = make(p, arg)
         except ImportError as e:
-            raise ApiError(f"the board model needs PyTorch ({e}): pip install -e '.[ml]'") from None
+            raise ApiError(f"the {what} needs PyTorch ({e}): pip install -e '.[ml]'") from None
         except Exception as e:  # noqa: BLE001 - a bad checkpoint is the user's to fix
-            raise ApiError(f"cannot load the board model {p}: {e}") from None
+            raise ApiError(f"cannot load the {what} {p}: {e}") from None
         with self.lock:
-            self.pickers[key] = picker
-        return picker
+            self.pickers[key] = m
+        return m
+
+    def picker(self, path: str, top_k: int) -> Any:
+        """The learned board picker for a checkpoint."""
+        def make(p: Path, k: int) -> Any:
+            from .board_model.picker import ModelPicker
+            return ModelPicker(p, top_k=k)
+        return self._model("board model", path, make, top_k)
+
+    def orderer(self, path: str, samples: int) -> Any:
+        """The learned placement order for a checkpoint: its most likely
+        order and ``samples`` more drawn from it."""
+        def make(p: Path, k: int) -> Any:
+            from .order_model.order import ModelOrder
+            return ModelOrder(p, samples=k)
+        return self._model("order model", path, make, samples)
 
     def searched_board(self, a: dict) -> tuple[dict, float]:
         e = self.get_diagram(a)
@@ -200,7 +219,28 @@ class App:
         ext = bool(a.get("external_fixes"))
         t0 = time.time()
         label = None
-        if self.is_search(a) and order == "all":
+        learned = None
+        if order == "model":
+            b = self.searched_board(a)[0]["board"] if self.is_search(a) else self.fixed_board(a)
+            problems = core.board_check(b)
+            if problems:
+                raise ApiError(f"the board is invalid: {problems[0]}")
+            if self.is_search(a):
+                label = self.searched_board(a)[0]["summary"]["label"]
+            from .board_model.features import needs_t
+            from .order_model.order import place_with
+            ba = a.get("board") or {}
+            policy = self.orderer(str(a.get("order_model") or self.order_model or ""),
+                                  max(0, int(a.get("samples", 0))))
+            t = int(ba.get("t_factories", 2)) if needs_t(e["json"]) else 0
+            try:
+                sch = place_with(e["json"], b, policy, t, int(ba.get("period", 10)), external_fixes=ext)
+            except ValueError as err:
+                raise ApiError(str(err)) from None
+            p = sch["policy"]
+            learned = (f"learned (its order {p['chosen'] + 1} of {p['tried']} won"
+                       + (f", {p['failed']} did not fit" if p["failed"] else "") + ")")
+        elif self.is_search(a) and order == "all":
             r, _ = self.searched_board(a)
             sch, label = r["schedule"], r["summary"]["label"]
         else:
@@ -210,8 +250,9 @@ class App:
                 raise ApiError(f"the board is invalid: {problems[0]}")
             sch = core.place(e["text"], b, order, None, ext)
         info = {"mode": "placement", "diagram": e["name"], "board": label, "seconds": time.time() - t0,
-                "orders": sch.get("orders", [])}
-        name = a.get("name") or (e["name"] if order == "all" else f"{e['name']} · {order}")
+                "orders": sch.get("orders", []), "learned": learned}
+        tag = "learned order" if order == "model" else order
+        name = a.get("name") or (e["name"] if order == "all" else f"{e['name']} · {tag}")
         return self.add_run(name, sch, info)
 
     def open(self, a: dict) -> dict:
@@ -321,9 +362,9 @@ def handler(app: App):
 
 
 def serve(port: int = 8765, examples: str | None = None, open_browser: bool = False,
-          model: str | None = None) -> None:
+          model: str | None = None, order_model: str | None = None) -> None:
     fixtures = Path(examples) if examples else (REPO_FIXTURES if REPO_FIXTURES.is_dir() else None)
-    app = App(fixtures, model)
+    app = App(fixtures, model, order_model)
     srv = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
     url = f"http://127.0.0.1:{port}/"
     print(f"GUI at {url}  (Ctrl-C to stop)")
@@ -331,6 +372,8 @@ def serve(port: int = 8765, examples: str | None = None, open_browser: bool = Fa
         print(f"  example diagrams: {fixtures}")
     if model:
         print(f"  board model: {model}")
+    if order_model:
+        print(f"  order model: {order_model}")
     if open_browser:
         webbrowser.open(url)
     try:
