@@ -264,6 +264,10 @@ struct Vol<'a> {
     in_flag: Vec<u8>,
     /// Output Hadamard flag (`FREE`: not an output), per spider.
     out_flag: Vec<u8>,
+    /// Lane tiles a column may take now (set per grow, only when no slot
+    /// is free): ones whose loss keeps the lanes connected and touching
+    /// every slot, port, source and column.
+    lane_ok: Vec<bool>,
     /// 1 if qubit patches at inputs and outputs have Z boundaries on their x
     /// faces (volumes read from a schedule), 0 for X (placements).
     rot: u8,
@@ -298,6 +302,7 @@ struct Mark {
     touched: Vec<u32>,
 }
 
+#[derive(Debug)]
 enum Fail {
     /// The block rules failed (a cycle the search did not see).
     Blocks,
@@ -378,6 +383,7 @@ impl<'a> Vol<'a> {
             in_flag: vec![FREE; a],
             out_flag: vec![FREE; n],
             rot: 0,
+            lane_ok: Vec::new(),
             memo: RefCell::new(Vec::new()),
             memo_gen: std::cell::Cell::new(1),
             sstamp: Vec::new(),
@@ -472,7 +478,11 @@ impl<'a> Vol<'a> {
         let xy = self.xy_of(c) as usize;
         match self.cls[xy] {
             Class::Slot | Class::Lane => self.res[xy] == NONE || self.res[xy] == v,
-            _ => false,
+            // A T port or S source tile is a lane, except in a layer it
+            // gives a state in.
+            Class::Port(p) => !self.port_uses[p as usize].contains_key(&self.t_of(c)),
+            Class::Source(s) => !self.src_uses[s as usize].contains_key(&self.t_of(c)),
+            Class::Dead => false,
         }
     }
 
@@ -486,10 +496,94 @@ impl<'a> Vol<'a> {
         if let Some(o) = self.out_tile[v as usize] {
             return xy == o;
         }
+        let own = self.sp[v as usize].col == Some(xy);
         let xy = xy as usize;
         (self.res[xy] == NONE
-            && (self.cls[xy] == Class::Slot || (lanes && self.cls[xy] == Class::Lane)))
+            && (self.cls[xy] == Class::Slot
+                || (self.cls[xy] == Class::Lane
+                    && (lanes || own || self.lane_ok.get(xy).copied().unwrap_or(false)))))
             || self.res[xy] == v
+    }
+
+    /// Set [`Self::lane_ok`] for `v`: empty while a slot is free for its
+    /// column at the top; else the lane tiles whose loss keeps the lanes
+    /// (T ports and S sources count as lanes) connected and touching every
+    /// slot, port, source and live column, so a path between any of them
+    /// still exists in a fresh layer.
+    fn set_lane_ok(&mut self, v: u32) {
+        self.lane_ok.clear();
+        if self.out_tile[v as usize].is_some() {
+            return;
+        }
+        let top = self.top;
+        let slot_free = (0..self.a as u32).any(|xy| {
+            self.column_ok(v, xy)
+                && matches!(self.owner[self.cell(xy, top) as usize], o if o == NONE || o == v)
+        });
+        if slot_free {
+            return;
+        }
+        let (w, h) = (self.w, self.b.height);
+        let mut col = vec![false; self.a];
+        for (u, sp) in self.sp.iter().enumerate() {
+            if let Some(xy) = sp.col {
+                if u as u32 != v {
+                    col[xy as usize] = true;
+                }
+            }
+        }
+        let is_lane = |s: &Self, i: usize| {
+            matches!(s.cls[i], Class::Lane | Class::Port(_) | Class::Source(_))
+        };
+        let nbs = |i: usize| {
+            let (x, y) = (i % w, i / w);
+            let mut out = Vec::with_capacity(4);
+            if x > 0 {
+                out.push(i - 1);
+            }
+            if x + 1 < w {
+                out.push(i + 1);
+            }
+            if y > 0 {
+                out.push(i - w);
+            }
+            if y + 1 < h {
+                out.push(i + w);
+            }
+            out
+        };
+        let mut ok = vec![false; self.a];
+        for x in 0..self.a {
+            if self.cls[x] != Class::Lane || col[x] || self.res[x] != NONE {
+                continue;
+            }
+            let road = |i: usize| is_lane(self, i) && !col[i] && i != x;
+            let Some(start) = (0..self.a).find(|&i| road(i)) else {
+                continue;
+            };
+            let mut seen = vec![false; self.a];
+            seen[start] = true;
+            let mut stack = vec![start];
+            let mut n = 1;
+            while let Some(i) = stack.pop() {
+                for j in nbs(i) {
+                    if !seen[j] && road(j) {
+                        seen[j] = true;
+                        n += 1;
+                        stack.push(j);
+                    }
+                }
+            }
+            if n != (0..self.a).filter(|&i| road(i)).count() {
+                continue;
+            }
+            // Everything that must stay reachable touches the road.
+            let must = |i: usize| i == x || col[i] || matches!(self.cls[i], Class::Slot);
+            ok[x] = (0..self.a)
+                .filter(|&i| must(i))
+                .all(|i| nbs(i).into_iter().any(|j| seen[j]));
+        }
+        self.lane_ok = ok;
     }
 
     /// Would one more T taken from port `p` at step `t` keep the stock legal?
@@ -545,12 +639,17 @@ impl<'a> Vol<'a> {
             let Some(n) = self.nb(c, f) else { continue };
             let hit = match g {
                 Goal::Wire(wi) => (self.owner[n as usize] == self.d.other(wi, v)).then_some(n),
+                // The port's tile must be free in that layer.
                 Goal::T => match self.cls[self.xy_of(n) as usize] {
-                    Class::Port(p) if self.port_ok(p, t) => Some(p),
+                    Class::Port(p) if self.owner[n as usize] == NONE && self.port_ok(p, t) => {
+                        Some(p)
+                    }
                     _ => None,
                 },
                 Goal::S | Goal::Fix => match self.cls[self.xy_of(n) as usize] {
-                    Class::Source(s) if self.src_ok(s, t) => Some(s),
+                    Class::Source(s) if self.owner[n as usize] == NONE && self.src_ok(s, t) => {
+                        Some(s)
+                    }
                     _ => None,
                 },
             };
@@ -853,6 +952,21 @@ impl<'a> Vol<'a> {
         }
     }
 
+    /// May a path leave cell `c` on face `f` (6: any), given its in-plane
+    /// links `plane` (a face mask)? On `v`'s own output tile at the top,
+    /// which keeps +t for the output, at most one in-plane link: a path may
+    /// end there or branch off once, not pass through (that would put links
+    /// on three axes, or pin the frame against the output's).
+    fn out_top_ok(&self, v: u32, c: u32, plane: u8, f: u8) -> bool {
+        if (f >= 4 && f != 6)
+            || self.out_tile[v as usize] != Some(self.xy_of(c))
+            || self.t_of(c) != self.top
+        {
+            return true;
+        }
+        plane == 0 && f != 6
+    }
+
     /// Would a new path cell `c` (entered on `inf`, frame `s`) do as `v`'s
     /// column top?
     fn col_new(&self, v: u32, c: u32, inf: u8, s: u8) -> bool {
@@ -913,6 +1027,9 @@ impl<'a> Vol<'a> {
                     continue;
                 }
                 for f in 0..6u8 {
+                    if !self.out_top_ok(v, c, self.legmask(c) & 15, f) {
+                        continue;
+                    }
                     let Some(n) = self.nb(c, f) else { continue };
                     if self.t_of(n) < tmin || !self.free(v, n) {
                         continue;
@@ -948,7 +1065,7 @@ impl<'a> Vol<'a> {
             }
             let a_in = (st / 3 % 3) as u8;
             for f in 0..6u8 {
-                if f == inf {
+                if f == inf || (inf < 4 && !self.out_top_ok(v, c, 1 << inf, 6)) {
                     continue;
                 }
                 let Some(n) = self.nb(c, f) else { continue };
@@ -1189,6 +1306,7 @@ impl<'a> Vol<'a> {
     /// to the window, so the column can come back by another way (and with
     /// another frame).
     fn grow_in(&mut self, v: u32, tmin: u32, reroute: bool) -> Result<usize, Fail> {
+        self.set_lane_ok(v);
         let mut m = self.mark(v);
         let d = self.d;
         // The column is chosen again after routing: its top may turn into
@@ -1338,6 +1456,13 @@ impl<'a> Vol<'a> {
                 None => break,
             }
         }
+        if !goals.is_empty() && std::env::var_os("LATTICE_PLACE_DEBUG").is_some() {
+            eprintln!(
+                "grow {v}: unmet {goals:?} (top {}, tmin {tmin}, cells {})",
+                self.top,
+                self.sp[v as usize].cells.len()
+            );
+        }
         // Neighbours this job finished close now, so their column tiles
         // are free for v's column.
         for &(u, _) in &m.wires.clone() {
@@ -1404,10 +1529,22 @@ impl<'a> Vol<'a> {
                     m.touched.push(c);
                 }
                 None => {
+                    // Cells of this attempt do not count: they are undone.
                     let room = (0..self.a as u32).any(|xy| {
                         let c = self.cell(xy, top);
-                        self.column_ok(v, xy) && self.owner[c as usize] == NONE
+                        self.column_ok(v, xy)
+                            && matches!(self.owner[c as usize], o if o == NONE || o == v)
                     });
+                    if std::env::var_os("LATTICE_PLACE_DEBUG").is_some() {
+                        let free: Vec<u32> = (0..self.a as u32)
+                            .filter(|&xy| self.column_ok(v, xy))
+                            .collect();
+                        let own: Vec<u32> = free
+                            .iter()
+                            .map(|&xy| self.owner[self.cell(xy, top) as usize])
+                            .collect();
+                        eprintln!("no column for {v} at top {top}: column tiles {free:?} owners {own:?} r13 {}", self.r13_ok(v));
+                    }
                     self.undo(v, m);
                     return Err(if room { Fail::NoColumn } else { Fail::NoRoom });
                 }
@@ -1425,6 +1562,19 @@ impl<'a> Vol<'a> {
             .touched
             .iter()
             .any(|&c| self.owner[c as usize] != NONE && !self.cell_ok(c));
+        // A finished spider made only of turns may have no Z-type block
+        // (its turns' colours are fixed by its neighbours): solve now.
+        let bad = bad
+            || {
+                let mut done: Vec<u32> = m.closed.iter().map(|x| x.0).collect();
+                if !self.owes(v) {
+                    done.push(v);
+                }
+                done.into_iter().any(|u| {
+                self.turns_only(u)
+                    && matches!(self.block_types(), Err(e) if e.starts_with(&format!("spider {u} ")))
+            })
+            };
         if bad {
             if std::env::var_os("LATTICE_PLACE_DEBUG").is_some() {
                 eprintln!("blocks: undo a grow of spider {v}");
@@ -2082,6 +2232,15 @@ impl<'a> Vol<'a> {
         Err("could not give every spider a Z-type block".into())
     }
 
+    /// Is every cell of `u` a two-legged turn (the only blocks that can be
+    /// forced to X type)?
+    fn turns_only(&self, u: u32) -> bool {
+        self.sp[u as usize].cells.iter().all(|&c| {
+            let m = self.legmask(c);
+            m.count_ones() == 2 && axes(m).count_ones() == 2
+        })
+    }
+
     /// End: drop top layers that hold only output columns.
     fn finish(mut self) -> Result<Placed, String> {
         let a = self.a as u32;
@@ -2124,8 +2283,16 @@ impl<'a> Vol<'a> {
                 self.sp[v].end = end;
             }
         }
+        // Trimming can leave an output spider with only turns, all forced
+        // to X type: one layer back gives its column a straight block.
+        let kinds = match self.block_types() {
+            Err(e) if e.contains("no Z-type block") => {
+                self.raise();
+                self.block_types()?
+            }
+            k => k?,
+        };
         let used = self.owner.iter().filter(|&&o| o != NONE).count();
-        let kinds = self.block_types()?;
         Ok(Placed {
             order: self.o.order.label(),
             width: self.b.width,

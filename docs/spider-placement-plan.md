@@ -389,3 +389,43 @@ each rule.
 55% relaxed; the rules cost a median 7% of volume, at most about twice on
 a few tiny circuits). The largest circuit takes 30 s for six orders (24 s
 relaxed).
+
+## 9. Not cornering itself (2026-12-19)
+
+Before this, one fixture (fusion q3-s1) only placed on the search's second
+finalist, and random orders failed on 37 of 600 runs (20 orders on each of
+30 searched boards). What fixed it, in order of effect:
+
+- **Idle ports are lanes.** A T port or S source tile may hold a spider's
+  cell in any layer it gives no state in (the volume checker allows the
+  same). On small boards the ports had cut the lanes in two. Alone, this
+  placed fusion q3-s1 on the searched board (364, was 420 on the second
+  finalist).
+- **Output tiles keep their +t link.** An output spider's route could pass
+  through its own output tile at the top layer, leaving no legal way up to
+  the output. Now a path may end there or branch off it once, never pass
+  through. A related bug: the "any room left?" test counted the failed
+  attempt's own cells as taken, so the job gave up instead of retrying in
+  fresh layers.
+- **Turn-only spiders.** A spider made only of two-legged turns can have
+  every block forced to X type by its neighbours' frames (a phase-free
+  spider joining two Hadamard wires at a right angle), leaving no Z block.
+  When a spider finishes and is all turns, the block types are solved at
+  once and the grow is undone if it has none. For output spiders, which
+  stay open, trimming the empty top layers can cause the same; finish then
+  puts one layer back (a straight column block is always Z).
+- **Lane columns.** When no slot is free, a waiting spider's column may sit
+  on a lane tile whose loss keeps the lanes (ports and sources included)
+  connected and touching every slot and live column. Any two of them can
+  still be joined in a fresh layer.
+
+What is still not guaranteed: the number of spiders waiting at once must
+fit the slots plus such lane tiles. When it does not (tiny boards whose
+slots are all input and output tiles), a single order can still get stuck;
+the portfolio of orders, then the search's other finalist boards, cover
+that, and the error says the board is too small. Results: 0 of 1800 random
+orders failed on the searched boards, 0 of 900 random boards with all
+orders, 6 to 7 of 900 with one fixed order. The 43-fixture sweep: all on
+the searched board, median 54% below the heuristic, same median volume as
+before against the previous placement (individual circuits -33% to +20%),
+slowest 49 s (orders that used to fail now finish).

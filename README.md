@@ -203,12 +203,22 @@ python -m lattice.volume_check volume.json
 Without `--board` it uses the board the quick search picks for the
 heuristic and prints both volumes; if the placement gets stuck on that
 board, it tries the search's other finalist boards. On the 43 test circuits
-every placement passes the checker, block rules and meaning included: 42 on
-the searched board, one (fusion q3-s1, a tight 4×7 board) on the second
-finalist. Volume is 12% to 91% below the heuristic's (median 50%; Clifford
-level median 46%, fusion level 58%; fusion scale circuits of 8 to 40 qubits
-drop from hundreds or thousands of steps to 62 to 161). The block rules cost
-a median 7% of volume against the earlier relaxed version. Still not
+every placement passes the checker, block rules and meaning included, all
+on the searched board. Volume is 12% to 91% below the heuristic's (median
+54%; Clifford level median 50%, fusion level 61%; fusion scale circuits of
+8 to 40 qubits drop from hundreds or thousands of steps to 53 to 161).
+
+The packer is built not to corner itself: T port and S source tiles are
+lanes except in a layer they give a state; a spider's own output tile at
+the top keeps its +t link free (a path may end there, not pass through);
+when no slot is free, a waiting spider's column may sit on a lane tile
+whose loss keeps the lanes connected and touching every slot, port and
+column; a finished spider whose blocks would all be X-type turns is
+rerouted. With all orders tried it finished every test circuit on 8
+random boards each (dead tiles, some with no free slot) in the tests, and
+900 of 900 in a wider run; a single fixed order failed in under 1% of
+random boards, where waiting spiders outnumber the places they can wait.
+Still not
 modelled: port reaction time beyond one step, and a board family of its own.
 
 Fix decisions and output corrections for a complete schedule, with random

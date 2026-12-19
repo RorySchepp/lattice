@@ -1,5 +1,5 @@
-//! Spider placement (first version): every fixture places on a board the
-//! search picks (its choice or, failing that, another finalist),
+//! Spider placement (first version): every fixture places on the board the
+//! search picks, and on random boards (dead tiles, few or no free slots),
 //! deterministically, with one pipe per wire, every cell owned once and
 //! given a block type. (The full checker is the Python one:
 //! python/tests/test_volume_check.py.)
@@ -38,14 +38,11 @@ fn every_fixture_places_and_is_sound() {
     for (name, text) in fixtures() {
         let d = Diagram::from_json(&text).unwrap();
         let r = search::search(&text, &SearchOptions::default()).unwrap();
-        let mut found = None;
-        for (b, _, _) in place::search_boards(&r).unwrap() {
-            if let (Some(p), _) = place::place_best(&d, &b, &PlaceOptions::default()) {
-                found = Some((p, b));
-                break;
-            }
-        }
-        let (p, b) = found.unwrap_or_else(|| panic!("{name}: no board finished"));
+        // The search's own choice, not a fallback finalist.
+        let (b, _, _) = place::search_boards(&r).unwrap().remove(0);
+        let p = place::place_best(&d, &b, &PlaceOptions::default())
+            .0
+            .unwrap_or_else(|| panic!("{name}: the search's board did not finish"));
         assert_eq!(p.volume, (b.width * b.height) as u64 * p.steps as u64);
         let f = p.to_json(&b.to_json(), &text, false).unwrap();
         // One Hadamard pipe per wire.
@@ -78,6 +75,24 @@ fn every_fixture_places_and_is_sound() {
             }
         }
         assert_eq!(seen.len(), p.cells_used, "{name}");
+    }
+}
+
+/// The cases that used to corner the packer: random boards, some with no
+/// free slot at all (every slot an input or output tile), where waiting
+/// spiders must sit on lane tiles that keep the lanes connected.
+#[test]
+fn random_boards_place() {
+    use lattice_core::generate::random_board;
+    use lattice_core::rng::Rng;
+    for (name, text) in fixtures() {
+        let d = Diagram::from_json(&text).unwrap();
+        for seed in 0..8 {
+            let b = random_board(&mut Rng::new(seed), d.inputs.len(), d.outputs.len());
+            let (p, log) = place::place_best(&d, &b, &PlaceOptions::default());
+            let p = p.unwrap_or_else(|| panic!("{name}, board seed {seed}: {log:?}"));
+            p.to_json(&b.to_json(), &text, false).unwrap();
+        }
     }
 }
 
