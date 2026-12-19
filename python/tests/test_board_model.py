@@ -100,6 +100,36 @@ def test_model_picker_round_trip(tmp_path):
     assert search_with(diagram(), p, instructions=False)["summary"]["volume"] > 0
 
 
+def test_failed_boards_are_learned_and_ranked_last(tmp_path):
+    pytest.importorskip("torch")
+    from lattice_weave.board_model import data, model, train
+    from lattice_weave.board_model.picker import ModelPicker
+    key = {"cols": "single", "rows": "single", "c": 4, "r": 4, "width": 8, "height": 8, "random": False}
+    grid = [{**key, "volume": 100, "steps": 2, "error": None},
+            {**key, "c": 2, "width": 4, "volume": None, "steps": None, "error": "no room"}]
+    recs = [{"name": f"d{i}", "diagram": diagram(), "t_factories": 2, "period": 10, "grid": grid,
+             "search": {"candidates": []}} for i in range(8)]
+    assert [k["c"] for k, _ in train.examples(recs[0])] == [4]
+    assert [k["c"] for k in train.failures(recs[0])] == [2]
+    (tmp_path / "d.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+    out = tmp_path / "m.pt"
+    assert train.main([str(tmp_path / "d.jsonl"), "-o", str(out), "--epochs", "150", "--device", "cpu"]) == 0
+    rep = model.checkpoint(out)["meta"]["report"]
+    assert rep["first_choice_fails"] == 0 and rep["failed_boards_caught"] == 1
+    assert model.ranking([1.0, 3.0, 2.0, 0.0], [0.9, 0.1, 0.2, 0.7]) == [2, 1, 3, 0]
+    # A model without the failure output still loads, and expects no failures.
+    old = model.BoardScorer(25, hidden=8, layers=1)
+    old.config.pop("fail_head")
+    model.save(old, tmp_path / "old.pt")
+    p = ModelPicker(tmp_path / "old.pt")
+    assert p.propose(diagram(), 2, 10) and model.predict_fail(p.model, [[0.0] * 25]) == [0.0]
+    # The data step can add a model's own proposals to the grid.
+    got = tmp_path / "p.jsonl"
+    assert data.main(["-o", str(got), "--circuits", "1", "--qubits", "3-3", "--depth", "20-20", "--grid", "0",
+                      "--random-boards", "0", "--workers", "1", "--propose", str(out), "--propose-k", "4"]) == 0
+    assert any(g.get("proposed") for g in data.load(got)[0]["grid"])
+
+
 def test_gui_board_from_a_picker(monkeypatch, tmp_path):
     from lattice_weave import serve
 

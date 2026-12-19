@@ -1,6 +1,8 @@
 """The board scorer: a small PyTorch network that predicts the log of a
 board's greedy volume from the diagram's and the board's features
 (``features.vector``). The picker proposes the boards it scores lowest.
+With ``fail_head`` it also predicts whether the board fails (the greedy
+order does not pack it); the picker puts those boards last.
 
 A checkpoint holds the weights, the feature lists it was trained on (a
 mismatch is refused on load), the input scaling and the training run's
@@ -21,9 +23,11 @@ Json = dict[str, Any]
 
 
 class BoardScorer(nn.Module):
-    def __init__(self, n_in: int, hidden: int = 64, layers: int = 3, dropout: float = 0.0):
+    def __init__(self, n_in: int, hidden: int = 64, layers: int = 3, dropout: float = 0.0,
+                 fail_head: bool = False):
         super().__init__()
-        self.config = {"n_in": n_in, "hidden": hidden, "layers": layers, "dropout": dropout}
+        self.config = {"n_in": n_in, "hidden": hidden, "layers": layers, "dropout": dropout,
+                       "fail_head": fail_head}
         self.register_buffer("mean", torch.zeros(n_in))
         self.register_buffer("std", torch.ones(n_in))
         mods: list[nn.Module] = []
@@ -33,7 +37,7 @@ class BoardScorer(nn.Module):
             if dropout:
                 mods.append(nn.Dropout(dropout))
             width = hidden
-        mods.append(nn.Linear(width, 1))
+        mods.append(nn.Linear(width, 2 if fail_head else 1))
         self.net = nn.Sequential(*mods)
 
     def set_scaling(self, x: torch.Tensor) -> None:
@@ -48,7 +52,13 @@ class BoardScorer(nn.Module):
             self.std.copy_(std)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.net((x - self.mean) / self.std).squeeze(-1)
+        """Predicted log volumes."""
+        return self.net((x - self.mean) / self.std)[..., 0]
+
+    def both(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Predicted log volumes and the logits of failing (``fail_head``)."""
+        y = self.net((x - self.mean) / self.std)
+        return y[..., 0], y[..., 1]
 
 
 def save(m: BoardScorer, path: str | Path, meta: Json | None = None) -> None:
@@ -82,3 +92,20 @@ def predict(m: BoardScorer, xs: list[list[float]]) -> list[float]:
         return []
     dev = next(m.parameters()).device
     return m(torch.tensor(xs, dtype=torch.float32, device=dev)).tolist()
+
+
+@torch.no_grad()
+def predict_fail(m: BoardScorer, xs: list[list[float]]) -> list[float]:
+    """Predicted chance that each board fails (0 for a model trained
+    without failures)."""
+    if not xs or not m.config["fail_head"]:
+        return [0.0] * len(xs)
+    dev = next(m.parameters()).device
+    return torch.sigmoid(m.both(torch.tensor(xs, dtype=torch.float32, device=dev))[1]).tolist()
+
+
+def ranking(volumes: list[float], fails: list[float]) -> list[int]:
+    """Indices best first: the boards expected to pack by predicted volume,
+    then the others by their chance of failing."""
+    return sorted(range(len(volumes)),
+                  key=lambda i: (1, fails[i]) if fails[i] > 0.5 else (0, volumes[i]))

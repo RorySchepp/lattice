@@ -3,13 +3,16 @@
 
 Every board of a record with a greedy volume (the grid, and the boards the
 search packed) is one example: input ``features.vector``, target the log
-of its greedy volume. Boards no order fitted are left out. Records are
+of its greedy volume. Boards the greedy order failed to pack have no
+volume; they teach a second output, the chance that a board fails, which
+the picker uses to avoid them (``--no-failures`` leaves them out). Records are
 split into training and held-out sets by diagram, so held-out diagrams are
 never seen in training; the checkpoint lists them for ``weave-board-eval``.
 
 Reported on the held-out diagrams, choosing among each diagram's recorded
 boards: how often the model's first choice is the best board, how often
-the best is in its top 3, and the mean extra volume of its first choice.
+the best is in its top 3, the mean extra volume of its first choice (when
+it packs), and how often its first choice, or all of its first three, fail.
 
     weave-board-train data/boards.jsonl -o models/board.pt
 """
@@ -46,6 +49,13 @@ def examples(rec: Json) -> list[tuple[Json, float]]:
     return [(k, math.log(v)) for k, v in best.values()]
 
 
+def failures(rec: Json) -> list[Json]:
+    """The boards of a record the greedy order failed to pack."""
+    ok = {(k["cols"], k["rows"], k["c"], k["r"]) for k, _ in examples(rec)}
+    return [g for g in rec["grid"]
+            if g["volume"] is None and (g["cols"], g["rows"], g["c"], g["r"]) not in ok]
+
+
 def split(names: list[str], frac: float, seed: int) -> tuple[set[str], set[str]]:
     names = sorted(names)
     random.Random(seed).shuffle(names)
@@ -66,6 +76,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--hidden", type=int, default=64)
     ap.add_argument("--layers", type=int, default=3)
     ap.add_argument("--dropout", type=float, default=0.0)
+    ap.add_argument("--no-failures", action="store_true", help="do not learn which boards fail")
+    ap.add_argument("--fail-weight", type=float, default=5.0,
+                    help="weight of a failed board against a packed one (failures are rare)")
+    ap.add_argument("--fail-loss", type=float, default=0.1,
+                    help="weight of the failure loss against the volume loss")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--device", default=None, help="cpu, cuda or mps (default: best available)")
     a = ap.parse_args(argv)
@@ -83,31 +98,49 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     train_names, val_names = split([r["name"] for r in recs], a.val, a.seed)
 
-    def tensors(rs: list[Json]) -> tuple[torch.Tensor, torch.Tensor]:
-        xs, ys = [], []
+    def tensors(rs: list[Json]) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Inputs, log volumes (0 for a failed board) and 1 for failed."""
+        xs, ys, fs = [], [], []
         for r in rs:
             df = features.diagram_features(r["diagram"])
             for key, y in examples(r):
                 xs.append(features.vector(df, features.board_features(key, r["t_factories"], r["period"])))
                 ys.append(y)
-        return torch.tensor(xs, dtype=torch.float32), torch.tensor(ys, dtype=torch.float32)
+                fs.append(0.0)
+            for key in [] if a.no_failures else failures(r):
+                xs.append(features.vector(df, features.board_features(key, r["t_factories"], r["period"])))
+                ys.append(0.0)
+                fs.append(1.0)
+        return tuple(torch.tensor(v, dtype=torch.float32) for v in (xs, ys, fs))
 
     train_recs = [r for r in recs if r["name"] in train_names]
     val_recs = [r for r in recs if r["name"] in val_names]
-    xt, yt = tensors(train_recs)
-    xv, yv = tensors(val_recs) if val_recs else (xt[:0], yt[:0])
-    print(f"{len(train_recs)} training diagrams ({len(yt)} boards), "
-          f"{len(val_recs)} held out ({len(yv)} boards), on {dev}", file=sys.stderr)
+    xt, yt, ft = tensors(train_recs)
+    xv, yv, fv = tensors(val_recs) if val_recs else (xt[:0], yt[:0], ft[:0])
+    print(f"{len(train_recs)} training diagrams ({len(yt)} boards, {int(ft.sum())} failed), "
+          f"{len(val_recs)} held out ({len(yv)} boards, {int(fv.sum())} failed), on {dev}", file=sys.stderr)
 
-    m = model.BoardScorer(xt.shape[1], a.hidden, a.layers, a.dropout)
+    m = model.BoardScorer(xt.shape[1], a.hidden, a.layers, a.dropout, fail_head=not a.no_failures)
     m.set_scaling(xt)
     with torch.no_grad():  # start at the mean log volume, not at 0
-        m.net[-1].bias.fill_(yt.mean().item())
+        m.net[-1].bias[0] = yt[ft == 0].mean()
     m.to(dev)
-    xt, yt, xv, yv = xt.to(dev), yt.to(dev), xv.to(dev), yv.to(dev)
+    xt, yt, ft, xv, yv, fv = (v.to(dev) for v in (xt, yt, ft, xv, yv, fv))
     opt = torch.optim.AdamW(m.parameters(), lr=a.lr, weight_decay=a.weight_decay)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, a.epochs))
-    loss_fn = torch.nn.MSELoss()
+
+    def losses(x: torch.Tensor, y: torch.Tensor, f: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Squared error of the log volume over the packed boards, and the
+        cross entropy of failing over all of them."""
+        if a.no_failures:
+            return torch.nn.functional.mse_loss(m(x), y), torch.zeros((), device=dev)
+        vol, logit = m.both(x)
+        ok = 1 - f
+        mse = ((vol - y) ** 2 * ok).sum() / ok.sum().clamp(min=1)
+        bce = torch.nn.functional.binary_cross_entropy_with_logits(
+            logit, f, pos_weight=torch.tensor(a.fail_weight, device=dev))
+        return mse, bce
+
     for epoch in range(1, a.epochs + 1):
         m.train()
         perm = torch.randperm(len(yt), device=dev)
@@ -115,16 +148,17 @@ def main(argv: list[str] | None = None) -> int:
         for i in range(0, len(yt), a.batch):
             idx = perm[i:i + a.batch]
             opt.zero_grad()
-            loss = loss_fn(m(xt[idx]), yt[idx])
-            loss.backward()
+            mse, bce = losses(xt[idx], yt[idx], ft[idx])
+            (mse + a.fail_loss * bce).backward()
             opt.step()
-            total += loss.item() * len(idx)
+            total += mse.item() * len(idx)
         sched.step()
         if epoch % max(1, a.epochs // 20) == 0 or epoch == a.epochs:
             m.eval()
             with torch.no_grad():
-                vl = loss_fn(m(xv), yv).item() if len(yv) else float("nan")
-            print(f"epoch {epoch:4d}  train mse {total / len(yt):.4f}  held-out mse {vl:.4f}",
+                vl, vf = (v.item() for v in losses(xv, yv, fv)) if len(yv) else (float("nan"),) * 2
+            print(f"epoch {epoch:4d}  train mse {total / len(yt):.4f}  held-out mse {vl:.4f}  "
+                  f"held-out failure loss {vf:.4f}",
                   file=sys.stderr)
 
     m.eval().cpu()
@@ -142,27 +176,40 @@ def choice_report(m: Any, recs: list[Json]) -> Json:
     """How well the model ranks each held-out diagram's recorded boards."""
     from . import features, model
 
-    top1 = top3 = 0
+    top1 = top3 = fail1 = fail3 = caught = failed = wrong = packed = 0
+    n = 0
     extra = []
     for r in recs:
         ex = examples(r)
         if not ex:
             continue
         df = features.diagram_features(r["diagram"])
-        xs = [features.vector(df, features.board_features(k, r["t_factories"], r["period"])) for k, _ in ex]
-        pred = model.predict(m, xs)
+        keys = [k for k, _ in ex] + failures(r)
+        xs = [features.vector(df, features.board_features(k, r["t_factories"], r["period"])) for k in keys]
+        pf = model.predict_fail(m, xs)
+        rank = model.ranking(model.predict(m, xs), pf)
         true = [y for _, y in ex]
-        rank = sorted(range(len(ex)), key=lambda i: pred[i])
         best = min(range(len(ex)), key=lambda i: true[i])
+        n += 1
         top1 += rank[0] == best
         top3 += best in rank[:3]
-        extra.append(math.exp(true[rank[0]] - true[best]) - 1)
-    n = len(extra)
+        if rank[0] < len(ex):
+            extra.append(math.exp(true[rank[0]] - true[best]) - 1)
+        fail1 += rank[0] >= len(ex)
+        fail3 += all(i >= len(ex) for i in rank[:3])
+        failed += len(keys) - len(ex)
+        packed += len(ex)
+        caught += sum(p > 0.5 for p in pf[len(ex):])
+        wrong += sum(p > 0.5 for p in pf[:len(ex)])
     return {
         "held_out_diagrams": n,
         "first_choice_is_best": top1 / n if n else None,
         "best_in_top3": top3 / n if n else None,
-        "mean_extra_volume_of_first_choice": sum(extra) / n if n else None,
+        "mean_extra_volume_of_first_choice": sum(extra) / len(extra) if extra else None,
+        "first_choice_fails": fail1 / n if n else None,
+        "first_three_fail": fail3 / n if n else None,
+        "failed_boards_caught": caught / failed if failed else None,
+        "packed_boards_rejected": wrong / packed if packed else None,
     }
 
 

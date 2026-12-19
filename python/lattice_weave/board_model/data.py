@@ -12,6 +12,10 @@ search and records:
   surface the model learns, including boards the walk never visited and
   boards no order fits (``volume`` null, ``error`` set).
 
+With ``--propose MODEL`` the grid also holds the boards that model ranks
+first (``proposed`` true): packing them shows the next model where this one
+is wrong, above all the boards it likes that fail.
+
 One JSON object per line; the diagram is kept, so features can be
 recomputed. The run resumes: names already in the output are skipped.
 
@@ -21,6 +25,7 @@ recomputed. The run resumes: names already in the output are skipped.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import multiprocessing
 import os
@@ -67,6 +72,16 @@ def make_diagram(job: Json) -> Json:
     return frontend.circuit_to_diagram(c, job["level"], name=job["name"])
 
 
+@functools.lru_cache(maxsize=1)
+def _picker(path: str) -> Any:
+    import torch
+
+    from .picker import ModelPicker
+
+    torch.set_num_threads(1)  # one worker process per core already
+    return ModelPicker(path)
+
+
 def run(job: Json, opts: Json) -> Json:
     """One record (or ``{"name", "error"}`` if the diagram cannot be made
     or packed)."""
@@ -78,7 +93,7 @@ def run(job: Json, opts: Json) -> Json:
         t = opts["t_factories"] if features.needs_t(d) else 0
         t0 = time.time()
         r = core.search(d, instructions=False, t_factories=opts["t_factories"],
-                        period=opts["period"], threads=1)
+                        period=opts["period"], threads=1, finalists=opts["finalists"])
         secs = time.time() - t0
     except Exception as e:  # noqa: BLE001 - a bad diagram is recorded, not fatal
         return {"name": job["name"], "error": f"{type(e).__name__}: {e}"}
@@ -94,7 +109,13 @@ def run(job: Json, opts: Json) -> Json:
     for key in far:
         key["board"] = space.board(d, key, t, opts["period"])
         key["random"] = True
-    for key in near + far:
+    near_far = {(k["cols"], k["rows"], k["c"], k["r"]) for k in near + far}
+    top = []
+    if opts["propose"]:
+        for _, k in _picker(opts["propose"]).scores(d, t, opts["period"])[: opts["propose_k"]]:
+            if (k["cols"], k["rows"], k["c"], k["r"]) not in near_far:
+                top.append({**k, "board": space.board(d, k, t, opts["period"]), "proposed": True})
+    for key in near + far + top:
         b = key.pop("board")
         key.setdefault("random", False)
         try:
@@ -147,6 +168,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--grid", type=int, default=2, help="grid radius in slot-line steps (default 2)")
     ap.add_argument("--random-boards", type=int, default=6,
                     help="boards drawn from the whole space per diagram (default 6)")
+    ap.add_argument("--propose", metavar="MODEL", help="also pack the boards this model ranks first")
+    ap.add_argument("--propose-k", type=int, default=8, help="how many of them (default 8)")
+    ap.add_argument("--finalists", type=int, default=3,
+                    help="boards the search packs with every order (default 3; 1 is faster on large "
+                         "circuits, and training uses the greedy packs only)")
     ap.add_argument("--t-factories", type=int, default=2)
     ap.add_argument("--period", type=int, default=10)
     ap.add_argument("--seed", type=int, default=0)
@@ -161,7 +187,8 @@ def main(argv: list[str] | None = None) -> int:
             done = {json.loads(line)["name"] for line in f if line.strip()}
     jobs = [j for j in plan(a) if j["name"] not in done]
     opts = {"t_factories": a.t_factories, "period": a.period, "grid": a.grid,
-            "random_boards": a.random_boards}
+            "random_boards": a.random_boards, "propose": a.propose, "propose_k": a.propose_k,
+            "finalists": a.finalists}
     print(f"{len(jobs)} diagrams to do ({len(done)} already in {out})", file=sys.stderr)
     ok = bad = 0
     with open(out, "a") as f, ProcessPoolExecutor(max_workers=a.workers, mp_context=multiprocessing.get_context("spawn")) as ex:

@@ -37,7 +37,7 @@ class BuiltinPicker:
 class ModelPicker:
     """Scores every candidate board (``space.candidates``) with a trained
     ``model.BoardScorer`` and proposes the ``top_k`` with the smallest
-    predicted volume. Needs PyTorch."""
+    predicted volume, boards it expects to fail last. Needs PyTorch."""
 
     def __init__(self, path: str | Path, top_k: int = 3, device: str = "cpu"):
         from . import model
@@ -46,14 +46,16 @@ class ModelPicker:
         self.top_k = top_k
 
     def scores(self, diagram: Json, t_factories: int, period: int) -> list[tuple[float, Json]]:
-        """Every candidate with its predicted log volume, best first."""
+        """Every candidate with its predicted log volume, best first
+        (``model.ranking``)."""
         from . import model
 
         cands = space.candidates(diagram, t_factories, period)
         df = features.diagram_features(diagram)
         xs = [features.vector(df, features.board_features(k, t_factories, period)) for k in cands]
         pred = model.predict(self.model, xs)
-        return sorted(zip(pred, cands), key=lambda x: x[0])
+        order = model.ranking(pred, model.predict_fail(self.model, xs))
+        return [(pred[i], cands[i]) for i in order]
 
     def propose(self, diagram: Json, t_factories: int, period: int) -> list[Json]:
         best = self.scores(diagram, t_factories, period)[: self.top_k]

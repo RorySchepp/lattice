@@ -156,6 +156,17 @@ proposes the boards it scores lowest. A picker is any object with
 (`board_model.picker.BoardPicker`); `search_with(diagram, picker)` runs
 the search from them.
 
+Boards the greedy order fails to pack teach the model a second output, the
+chance that a board fails; the picker ranks those boards last. To learn
+from a model's own mistakes on larger circuits, pack the boards it likes
+and train on everything:
+
+```bash
+weave-board-data -o data/dense.jsonl --circuits 100 --qubits 8-32 --depth 500-1200 --t-factories 4 \
+  --grid 0 --random-boards 10 --finalists 1 --propose models/board.pt
+weave-board-train data/boards.jsonl data/dense.jsonl -o models/board-2.pt
+```
+
 In the GUI, pick **Learned board picker** under Board and give the model
 file (or start with `weave serve --model models/board.pt` to fill it in);
 the board panel shows the boards the model proposed.
