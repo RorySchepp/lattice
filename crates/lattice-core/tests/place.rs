@@ -10,7 +10,6 @@ use std::fs;
 use lattice_core::diagram::Diagram;
 use lattice_core::place::{self, Order, PlaceOptions};
 use lattice_core::search::{self, SearchOptions};
-use lattice_core::Board;
 
 fn fixtures() -> Vec<(String, String)> {
     let mut v: Vec<_> = fs::read_dir("tests/fixtures/diagrams")
@@ -37,12 +36,9 @@ fn fixtures() -> Vec<(String, String)> {
 fn every_fixture_places_and_is_sound() {
     for (name, text) in fixtures() {
         let d = Diagram::from_json(&text).unwrap();
-        let r = search::search(&text, &SearchOptions::default()).unwrap();
-        // The search's own choice, not a fallback finalist.
-        let (b, _, _) = place::search_boards(&r).unwrap().remove(0);
-        let p = place::place_best(&d, &b, &PlaceOptions::default())
-            .0
-            .unwrap_or_else(|| panic!("{name}: the search's board did not finish"));
+        let r =
+            search::search(&d, &SearchOptions::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (b, p) = (r.board().clone(), r.placed.clone());
         assert_eq!(p.volume, (b.width * b.height) as u64 * p.steps as u64);
         let f = p.to_json(&b.to_json(), &text, false).unwrap();
         // One Hadamard pipe per wire.
@@ -101,8 +97,8 @@ fn placement_is_deterministic() {
     for name in ["clifford-q5-s1", "fusion-q5-s2"] {
         let text = fs::read_to_string(format!("tests/fixtures/diagrams/{name}.json")).unwrap();
         let d = Diagram::from_json(&text).unwrap();
-        let r = search::search(&text, &SearchOptions::default()).unwrap();
-        let b = Board::from_json(&serde_json::to_string(&r.schedule.board).unwrap()).unwrap();
+        let r = search::search(&d, &SearchOptions::default()).unwrap();
+        let b = r.board().clone();
         for order in place::portfolio() {
             let o = PlaceOptions {
                 order,

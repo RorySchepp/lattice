@@ -1,4 +1,4 @@
-// Headless check of viewer pages written by `lattice viz` (M3 acceptance).
+// Headless check of layer viewer pages written by `lattice viz --layers`.
 //
 //   node check.js PAGE.html... [--shot DIR]
 //

@@ -13,8 +13,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: cargo run --release --bin lattice -- stress crates/lattice-core/tests/fixtures/diagrams/*.json --rollouts 10000
-      - run: cargo run --release --bin lattice -- bench crates/lattice-core/tests/fixtures/diagrams/bench20-clifford.json --seconds 3
+      - run: cargo run --release --bin lattice -- place crates/lattice-core/tests/fixtures/diagrams/bench20-clifford.json
   viz:
     runs-on: ubuntu-latest
     steps:
@@ -38,6 +37,6 @@ jobs:
           python-version: "3.12"
       - uses: dtolnay/rust-toolchain@stable
       - run: pip install -e '.[dev]'
-      # The checker tests (M5) check schedules made by the Rust tool.
+      # The volume checker tests check placements made by the Rust tool.
       - run: cargo build --release --bin lattice
       - run: python -m pytest -q

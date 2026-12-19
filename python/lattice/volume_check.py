@@ -3,7 +3,7 @@
 A ``lattice-volume`` file gives, per spider, the spacetime cells it owns and
 the pipes between them, one Hadamard pipe per diagram wire, and the T/S
 injections. This checker shares no code with the compiler; it reuses only
-the board and diagram readers of the schedule checker. It checks:
+the board and diagram readers (readers.py). It checks:
 
 - Structure: cells inside the volume, on live tiles, never on a T port or
   S source tile in a step it gives a state (else it is a lane), each owned once; pipes join face-adjacent cells of one spider; every spider is one
@@ -27,9 +27,8 @@ the board and diagram readers of the schedule checker. It checks:
   so no cell has links on all three axes. A plain pipe joins cells whose
   letters agree on the two axes across the pipe; a Hadamard pipe joins cells
   whose letters there are swapped. Qubit patches at inputs and outputs have
-  the (x, y) boundary letters the file's ``patches`` field gives ("XZ", the
-  default, or "ZX" for volumes read from a schedule, whose model measures Z
-  on the patches' top and bottom edges): an input or output link is plain if
+  the (x, y) boundary letters the file's optional ``patches`` field gives
+  ("XZ", the default, or "ZX"): an input or output link is plain if
   the cell's (x, y) letters are those, Hadamard if they are swapped.
 - Meaning: the volume read as a ZX diagram (each cell a spider of its
   majority letter, pipes as plain or Hadamard edges, injections as phase
@@ -67,7 +66,7 @@ def _turn(a1: int, a2: int) -> int:
     n = _third(a1, a2)
     return PERP[a1].index(n) ^ PERP[a2].index(n)
 
-from .checker import Board, Diagram
+from .readers import Board, Diagram
 
 Finding = dict[str, Any]
 

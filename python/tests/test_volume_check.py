@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from lattice.checker import Diagram
+from lattice.readers import Diagram
 from lattice.volume_check import check_volume
 
 ROOT = Path(__file__).resolve().parents[2]

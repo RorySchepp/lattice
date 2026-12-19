@@ -1,8 +1,9 @@
 //! `lattice serve`: a local GUI. A small web server on this machine that
-//! keeps diagrams and runs in memory and serves a control page (`viz/app.html`)
-//! around the viewers (`viz/viz.html` for schedules, `viz/volume.html` for
-//! spider placements). Compiling circuits and the checkers are the Python
-//! package's; they are run as `python -m lattice.…`.
+//! keeps diagrams and placements in memory and serves a control page
+//! (`viz/app.html`) around the viewers (`viz/volume.html`, the 3D block
+//! volume; `viz/viz.html`, layer by layer). Compiling circuits and the
+//! volume checker are the Python package's; they are run as
+//! `python -m lattice.…`.
 
 use std::collections::HashMap;
 use std::fs;
@@ -14,16 +15,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-use lattice_core::audit::{audit, audit_file};
 use lattice_core::diagram::Diagram;
-use lattice_core::env::{Env, FixHandling, Settings};
 use lattice_core::generate::{self, Factory, FamilySpec, Pattern, Placement};
-use lattice_core::heuristic;
+use lattice_core::place::{self, Order, PlaceOptions};
 use lattice_core::rng::Rng;
-use lattice_core::rollout::{default_max_steps, rollout_then_fallback, Weights};
-use lattice_core::safety;
-use lattice_core::schedule::Schedule;
-use lattice_core::search::{self, SearchOptions};
+use lattice_core::search::{self, SearchOptions, SearchResult};
 use lattice_core::Board;
 
 const APP: &str = include_str!("../../../viz/app.html");
@@ -42,18 +38,11 @@ struct DiagramEntry {
     d: Diagram,
 }
 
-/// What a run produced: a schedule, or a spider placement (a
-/// `lattice-volume` file).
-enum Output {
-    Schedule(Schedule),
-    Volume(Value),
-}
-
+/// A placement: a `lattice-volume` file and what the GUI shows about it.
 struct RunEntry {
     id: usize,
     name: String,
-    out: Output,
-    audit: Vec<Value>,
+    file: Value,
     check: Option<Vec<Value>>,
     info: Value,
 }
@@ -62,11 +51,8 @@ struct RunEntry {
 struct State {
     diagrams: Vec<DiagramEntry>,
     runs: Vec<RunEntry>,
-    /// Boards chosen by the board search, by diagram, options and fixes.
-    searched: HashMap<String, Board>,
-    /// The search's finalist boards (choice first) with the heuristic's
-    /// volume and steps on each, for placements.
-    finalists: HashMap<String, Vec<(Board, u64, u32)>>,
+    /// Board search results, by diagram, options and fixes.
+    searched: HashMap<String, Arc<SearchResult>>,
 }
 
 struct Ctx {
@@ -86,7 +72,7 @@ pub fn serve(o: Options) -> Result<(), String> {
     let addr = format!("127.0.0.1:{}", o.port);
     let server = Server::http(&addr).map_err(|e| format!("cannot listen on {addr}: {e}"))?;
     let url = format!("http://{addr}/");
-    println!("lattice GUI at {url}  (Ctrl-C to stop)");
+    println!("GUI at {url}  (Ctrl-C to stop)");
     println!("  python: {python}");
     if let Some(f) = &fixtures {
         println!("  example diagrams: {}", f.display());
@@ -198,23 +184,14 @@ fn api(ctx: &Ctx, what: &str, a: &Value) -> R {
         "compile" => compile(ctx, a),
         "board" => board(ctx, a),
         "run" => run(ctx, a),
-        "search" => search_boards(ctx, a),
-        "schedule" => {
+        "volume" => {
             let text = s(a, "text")?;
-            let sch = Schedule::from_json(&text)?;
-            let findings = audit_file(&sch)?;
-            let name = a["name"]
-                .as_str()
-                .unwrap_or("uploaded schedule")
-                .to_string();
-            let info = json!({ "mode": "uploaded" });
-            Ok(add_run(
-                ctx,
-                name,
-                sch,
-                findings.iter().map(to_value).collect(),
-                info,
-            ))
+            let file: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            if file["format"] != "lattice-volume" {
+                return Err("not a placement (lattice-volume) file".into());
+            }
+            let name = a["name"].as_str().unwrap_or("uploaded").to_string();
+            Ok(add_run(ctx, name, file, json!({ "mode": "uploaded" })))
         }
         "check" => check(ctx, a),
         "delete" => {
@@ -242,10 +219,6 @@ fn uo(a: &Value, k: &str, default: u64) -> u64 {
     a[k].as_u64().unwrap_or(default)
 }
 
-fn to_value<T: serde::Serialize>(x: &T) -> Value {
-    serde_json::to_value(x).unwrap_or(Value::Null)
-}
-
 fn diagram_info(e: &DiagramEntry) -> Value {
     let v: Value = serde_json::from_str(&e.text).unwrap_or(Value::Null);
     json!({
@@ -261,33 +234,15 @@ fn diagram_info(e: &DiagramEntry) -> Value {
 }
 
 fn run_info(r: &RunEntry) -> Value {
+    let f = &r.file;
     let mut v = r.info.clone();
     v["id"] = json!(r.id);
     v["name"] = json!(r.name);
-    match &r.out {
-        Output::Schedule(sch) => {
-            v["steps"] = json!(sch.steps);
-            v["volume"] = json!(sch.volume);
-            v["complete"] = json!(sch.complete);
-            v["fixes"] = json!(sch.fixes);
-            v["merges"] = json!(sch.merges.len());
-            v["width"] = sch.board["width"].clone();
-            v["height"] = sch.board["height"].clone();
-        }
-        Output::Volume(f) => {
-            v["steps"] = f["steps"].clone();
-            v["volume"] = f["volume"].clone();
-            v["complete"] = json!(true);
-            v["fixes"] = f["fixes"].clone();
-            v["width"] = f["board"]["width"].clone();
-            v["height"] = f["board"]["height"].clone();
-            v["cells_used"] = f["cells_used"].clone();
-            v["splits"] = f["splits"].clone();
-            v["order"] = f["order"].clone();
-            v["kind"] = json!("volume");
-        }
+    for k in ["steps", "volume", "fixes", "cells_used", "splits", "order"] {
+        v[k] = f[k].clone();
     }
-    v["audit"] = json!(r.audit.len());
+    v["width"] = f["board"]["width"].clone();
+    v["height"] = f["board"]["height"].clone();
     v["check"] = match &r.check {
         None => Value::Null,
         Some(f) => json!({ "findings": f.len(), "first": f.first() }),
@@ -429,62 +384,12 @@ fn factory(a: &Value) -> Factory {
     }
 }
 
-fn search_options(o: &Value, fix: FixHandling) -> SearchOptions {
-    SearchOptions {
-        n_t: uo(o, "t_ports", 2) as usize,
-        n_s: uo(o, "s_sources", 1) as usize,
-        factory: factory(o),
-        fix,
-        max_width: o["max_width"].as_u64().map(|x| x as usize),
-        max_height: o["max_height"].as_u64().map(|x| x as usize),
-        finalists: uo(o, "finalists", 3) as usize,
-        threads: 0,
-        full: o["full"].as_bool().unwrap_or(false),
-        quick_all: search::QUICK_ALL,
-    }
-}
-
-/// The board for a request: `a["board"]`, with kind `search` (the default)
-/// the board the board search chooses (cached).
-fn request_board(ctx: &Ctx, a: &Value) -> Result<Board, String> {
-    let (d, text, _) = get_diagram(ctx, a)?;
-    let b = &a["board"];
-    if b["kind"].as_str().unwrap_or("search") != "search" {
-        return make_board(&d, b);
-    }
-    let fix = settings(a).fix;
-    let key = format!("{}|{}|{:?}", u(a, "diagram")?, b, fix);
-    if let Some(board) = ctx.state.lock().unwrap().searched.get(&key) {
-        return Ok(board.clone());
-    }
-    let r = search::search(&text, &search_options(b, fix))?;
-    let board = r.candidates[r.best].board.clone();
-    ctx.state
-        .lock()
-        .unwrap()
-        .searched
-        .insert(key, board.clone());
-    Ok(board)
-}
-
 fn make_board(d: &Diagram, a: &Value) -> Result<Board, String> {
     let (ni, no) = (d.inputs.len(), d.outputs.len());
     match a["kind"].as_str().unwrap_or("column") {
         "column" => {
             let c = uo(a, "columns", (d.n() + 8) as u64) as usize;
             generate::column_layout(c, ni, no, factory(a))
-        }
-        "column-min" => {
-            // The narrowest column layout the diagram fits.
-            for c in 2..=(4 * d.n() + 16) {
-                if let Ok(b) = generate::column_layout(c, ni, no, factory(a)) {
-                    let env = Env::new(b.clone(), d.clone(), settings(a))?;
-                    if env.fits() {
-                        return Ok(b);
-                    }
-                }
-            }
-            Err("no column layout fits".into())
         }
         "family" => {
             let pat = |k: &str| match a[k].as_str().unwrap_or("single") {
@@ -519,263 +424,181 @@ fn make_board(d: &Diagram, a: &Value) -> Result<Board, String> {
     }
 }
 
-fn settings(a: &Value) -> Settings {
-    Settings::with_fix(if a["external_fixes"].as_bool().unwrap_or(false) {
-        FixHandling::External
-    } else {
-        FixHandling::Reserved
-    })
+fn external(a: &Value) -> bool {
+    a["external_fixes"].as_bool().unwrap_or(false)
 }
 
+fn search_options(o: &Value, external_fixes: bool) -> SearchOptions {
+    SearchOptions {
+        n_t: uo(o, "t_ports", 2) as usize,
+        n_s: uo(o, "s_sources", 1) as usize,
+        factory: factory(o),
+        external_fixes,
+        max_width: o["max_width"].as_u64().map(|x| x as usize),
+        max_height: o["max_height"].as_u64().map(|x| x as usize),
+        finalists: uo(o, "finalists", 3) as usize,
+        threads: 0,
+        full: o["full"].as_bool().unwrap_or(false),
+        quick_all: search::QUICK_ALL,
+    }
+}
+
+fn is_search(a: &Value) -> bool {
+    a["board"]["kind"].as_str().unwrap_or("search") == "search"
+}
+
+/// The board search for a request (cached).
+fn searched(ctx: &Ctx, a: &Value) -> Result<(Arc<SearchResult>, f64), String> {
+    let (d, _, _) = get_diagram(ctx, a)?;
+    let key = format!("{}|{}|{}", u(a, "diagram")?, a["board"], external(a));
+    if let Some(r) = ctx.state.lock().unwrap().searched.get(&key) {
+        return Ok((r.clone(), 0.0));
+    }
+    let t0 = std::time::Instant::now();
+    let r = Arc::new(search::search(
+        &d,
+        &search_options(&a["board"], external(a)),
+    )?);
+    let secs = t0.elapsed().as_secs_f64();
+    ctx.state.lock().unwrap().searched.insert(key, r.clone());
+    Ok((r, secs))
+}
+
+fn board_value(b: &Board) -> Result<Value, String> {
+    serde_json::from_str::<Value>(&b.to_json()).map_err(|e| e.to_string())
+}
+
+/// The board for a request; with the board search, its choice and summary.
 fn board(ctx: &Ctx, a: &Value) -> R {
     let (d, _, _) = get_diagram(ctx, a)?;
-    let b = request_board(ctx, a)?;
+    let (b, extra) = if is_search(a) {
+        let (r, secs) = searched(ctx, a)?;
+        let extra = json!({
+            "search": r.summary(), "label": r.candidates[r.best].label(), "seconds": secs,
+        });
+        (r.board().clone(), extra)
+    } else {
+        (make_board(&d, &a["board"])?, json!({}))
+    };
     let problems = b.validate();
     let mut v = json!({
-        "board": serde_json::from_str::<Value>(&b.to_json()).map_err(|e| e.to_string())?,
+        "board": board_value(&b)?,
         "text": b.render(),
         "width": b.width, "height": b.height,
+        "slots": b.count(lattice_core::Tile::Slot),
         "problems": problems.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
     });
-    if problems.is_empty() {
-        let env = Env::new(b, d, settings(a))?;
-        v["fits"] = json!(env.fits());
-        v["fallback_steps"] = json!(safety::predict(&env));
-        v["slots"] = json!(env.board_slot_capacity());
+    if let (Some(o), Some(x)) = (v.as_object_mut(), extra.as_object()) {
+        o.extend(x.clone());
     }
     Ok(v)
 }
 
+/// Place a diagram: with the board search, its choice (every order on its
+/// best boards); on another board, every order or the one asked for.
 fn run(ctx: &Ctx, a: &Value) -> R {
-    if a["mode"].as_str() == Some("placement") {
-        return place_run(ctx, a);
-    }
     let (d, text, dname) = get_diagram(ctx, a)?;
-    let b = request_board(ctx, a)?;
-    let mut env = Env::new(b, d, settings(a))?;
-    if !env.fits() {
-        return Err(format!(
-            "{dname} does not fit this {}x{} board: the fallback cannot finish from the start",
-            env.board.width, env.board.height
-        ));
-    }
-    let seed = uo(a, "seed", 1);
-    let mode = a["mode"].as_str().unwrap_or("random");
-    let max = match mode {
-        "fallback" => 0,
-        _ => a["max_steps"]
-            .as_u64()
-            .map(|x| x as u32)
-            .unwrap_or_else(|| default_max_steps(&env.diagram)),
+    let ext = external(a);
+    let order = match a["order"].as_str().unwrap_or("all") {
+        "all" => None,
+        "greedy" => Some(Order::Greedy),
+        "frontier" => Some(Order::Frontier),
+        "index" => Some(Order::Index),
+        s => Some(Order::Shuffled(
+            s.parse().map_err(|_| format!("unknown order {s:?}"))?,
+        )),
     };
-    let (random_steps, fallback_steps, predicted, extra) = if mode == "heuristic" {
-        let bound = safety::predict(&env);
-        let h = heuristic::run(&mut env)?;
+    let t0 = std::time::Instant::now();
+    let (p, log, b, label) = if is_search(a) && order.is_none() {
+        let (r, _) = searched(ctx, a)?;
         (
-            0,
-            h.fallback_steps,
-            bound,
-            json!({ "heuristic_steps": h.greedy_steps, "bound": h.bound }),
+            r.placed.clone(),
+            r.log.clone(),
+            r.board().clone(),
+            Some(r.candidates[r.best].label()),
         )
     } else {
-        let mut rng = Rng::new(seed);
-        let h = rollout_then_fallback(&mut env, &mut rng, &Weights::default(), max);
-        if let Some(e) = h.error {
-            return Err(format!("fallback failed: {e}"));
-        }
-        (h.random.steps, h.fallback_steps, h.predicted, json!({}))
-    };
-    let sch = Schedule::from_env(&env, &text)?;
-    let findings: Vec<Value> = audit(&env.board, &env.diagram, &sch)
-        .iter()
-        .map(to_value)
-        .collect();
-    let st = &env.safety_stats;
-    let mut info = json!({
-        "mode": mode, "seed": seed, "diagram": dname,
-        "random_steps": random_steps, "fallback_steps": fallback_steps, "predicted": predicted,
-        "r12": { "checks": st.checks, "exact": st.exact, "refused": st.refused,
-                 "ns": st.nanos as f64 / st.checks.max(1) as f64 },
-    });
-    if let (Some(o), Some(x)) = (info.as_object_mut(), extra.as_object()) {
-        o.extend(x.clone());
-    }
-    let name = a["name"]
-        .as_str()
-        .filter(|x| !x.is_empty())
-        .map(String::from)
-        .unwrap_or_else(|| match mode {
-            "random" => format!("{dname} · random · seed {seed}"),
-            m => format!("{dname} · {m}"),
-        });
-    Ok(add_run(ctx, name, sch, findings, info))
-}
-
-/// M6: the board search. Adds the chosen schedule and, beside it, the
-/// fallback's on the same board; returns the summary and the chosen board.
-fn search_boards(ctx: &Ctx, a: &Value) -> R {
-    let (_, text, dname) = get_diagram(ctx, a)?;
-    let opts = search_options(&a["options"], settings(a).fix);
-    let t0 = std::time::Instant::now();
-    let r = search::search(&text, &opts)?;
-    let secs = t0.elapsed().as_secs_f64();
-    let best = &r.candidates[r.best];
-    let label = best.label();
-    let mut ids = vec![];
-    let info =
-        json!({ "mode": format!("search: {}", best.policy), "diagram": dname, "board": label });
-    let v = add_run(
-        ctx,
-        format!("{dname} · search · {} on {label}", best.policy),
-        r.schedule.clone(),
-        vec![],
-        info,
-    );
-    ids.push(v["id"].clone());
-    if best.policy != "fallback" {
-        if let Some(f) = r.fallback_on_best() {
-            let info = json!({ "mode": "fallback", "diagram": dname, "board": label });
-            let v = add_run(
-                ctx,
-                format!("{dname} · fallback on {label}"),
-                f.clone(),
-                vec![],
-                info,
-            );
-            ids.push(v["id"].clone());
-        }
-    }
-    Ok(json!({
-        "summary": r.summary(),
-        "runs": ids,
-        "seconds": secs,
-        "board": serde_json::from_str::<Value>(&best.board.to_json()).map_err(|e| e.to_string())?,
-        "board_text": best.board.render(),
-        "label": label,
-    }))
-}
-
-/// Spider placement: on the requested board, or with the board search on
-/// its choice and, if the placement gets stuck there, its other finalists.
-fn place_run(ctx: &Ctx, a: &Value) -> R {
-    use lattice_core::place::{self, PlaceOptions};
-    let (d, text, dname) = get_diagram(ctx, a)?;
-    let external = a["external_fixes"].as_bool().unwrap_or(false);
-    let b = &a["board"];
-    let boards: Vec<(Board, Option<(u64, u32)>)> =
-        if b["kind"].as_str().unwrap_or("search") == "search" {
-            let fix = settings(a).fix;
-            let key = format!("{}|{}|{:?}", u(a, "diagram")?, b, fix);
-            let cached = ctx.state.lock().unwrap().finalists.get(&key).cloned();
-            let list = match cached {
-                Some(l) => l,
-                None => {
-                    let r = search::search(&text, &search_options(b, fix))?;
-                    let l = place::search_boards(&r)?;
-                    ctx.state.lock().unwrap().finalists.insert(key, l.clone());
-                    l
-                }
-            };
-            list.into_iter()
-                .map(|(b, v, n)| (b, Some((v, n))))
-                .collect()
+        let b = if is_search(a) {
+            searched(ctx, a)?.0.board().clone()
         } else {
-            vec![(make_board(&d, b)?, None)]
+            make_board(&d, &a["board"])?
         };
-    let base = PlaceOptions {
-        external_fixes: external,
-        ..PlaceOptions::default()
-    };
-    let t0 = std::time::Instant::now();
-    let mut errors = Vec::new();
-    for (i, (board, heur)) in boards.iter().enumerate() {
-        let (best, log) = place::place_best(&d, board, &base);
+        let problems = b.validate();
+        if let Some(p) = problems.first() {
+            return Err(format!("the board is invalid: {p}"));
+        }
+        let base = PlaceOptions {
+            external_fixes: ext,
+            ..PlaceOptions::default()
+        };
+        let (best, log) = match order {
+            None => place::place_best(&d, &b, &base),
+            Some(order) => {
+                let o = PlaceOptions { order, ..base };
+                match place::place(&d, &b, &o) {
+                    Ok(p) => {
+                        let v = p.volume;
+                        (Some(p), vec![(order.label(), Ok(v))])
+                    }
+                    Err(e) => (None, vec![(order.label(), Err(e))]),
+                }
+            }
+        };
         let Some(p) = best else {
             let why = log
                 .iter()
                 .filter_map(|(o, r)| r.as_ref().err().map(|e| format!("{o}: {e}")))
-                .next()
-                .unwrap_or_default();
-            errors.push(format!(
-                "board {} ({}x{}): {why}",
-                i + 1,
-                board.width,
-                board.height
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(format!(
+                "no order found room on this {}x{} board ({why})",
+                b.width, b.height
             ));
-            continue;
         };
-        let mut file = p.to_json(&board.to_json(), &text, external)?;
-        if let Some((hv, hs)) = heur {
-            file["compare"] = json!({"heuristic_volume": hv, "heuristic_steps": hs});
-        }
-        let info = json!({
-            "mode": "placement", "diagram": dname,
-            "heuristic_volume": heur.map(|h| h.0), "heuristic_steps": heur.map(|h| h.1),
-            "board_fallback": i, "seconds": t0.elapsed().as_secs_f64(),
-            "orders": log.iter().map(|(o, r)| json!({"order": o, "volume": r.as_ref().ok()})).collect::<Vec<_>>(),
+        (p, log, b, None)
+    };
+    let file = p.to_json(&b.to_json(), &text, ext)?;
+    let info = json!({
+        "mode": "placement", "diagram": dname, "board": label,
+        "seconds": t0.elapsed().as_secs_f64(),
+        "orders": log.iter().map(|(o, r)| json!({"order": o, "volume": r.as_ref().ok(), "error": r.as_ref().err()})).collect::<Vec<_>>(),
+    });
+    let name = a["name"]
+        .as_str()
+        .filter(|x| !x.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| match order {
+            Some(o) => format!("{dname} · {}", o.label()),
+            None => dname.clone(),
         });
-        let name = format!("{dname} · placement");
-        return Ok(add_output(ctx, name, Output::Volume(file), vec![], info));
-    }
-    Err(format!(
-        "the placement found no room on any board: {}",
-        errors.join("; ")
-    ))
+    Ok(add_run(ctx, name, file, info))
 }
 
-fn add_run(ctx: &Ctx, name: String, schedule: Schedule, audit: Vec<Value>, info: Value) -> Value {
-    add_output(ctx, name, Output::Schedule(schedule), audit, info)
-}
-
-fn add_output(ctx: &Ctx, name: String, out: Output, audit: Vec<Value>, info: Value) -> Value {
+fn add_run(ctx: &Ctx, name: String, file: Value, info: Value) -> Value {
     let mut st = ctx.state.lock().unwrap();
     let id = st.runs.iter().map(|r| r.id + 1).max().unwrap_or(0);
     st.runs.push(RunEntry {
         id,
         name,
-        out,
-        audit,
+        file,
         check: None,
         info,
     });
     run_info(st.runs.last().unwrap())
 }
 
+/// The volume checker on a placement.
 fn check(ctx: &Ctx, a: &Value) -> R {
     let id = u(a, "run")?;
-    let samples = uo(a, "samples", 8);
-    let (text, volume) = {
+    let text = {
         let st = ctx.state.lock().unwrap();
-        match &st
-            .runs
-            .iter()
-            .find(|r| r.id == id)
-            .ok_or("no such run")?
-            .out
-        {
-            Output::Schedule(sch) => (sch.to_json(), false),
-            Output::Volume(f) => (f.to_string(), true),
-        }
+        let r = st.runs.iter().find(|r| r.id == id).ok_or("no such run")?;
+        r.file.to_string()
     };
     let f = tmp("run.json");
     fs::write(&f, text).map_err(|e| e.to_string())?;
     let fs_ = f.to_string_lossy().into_owned();
-    let samples_s = samples.to_string();
-    let (out, err, _) = if volume {
-        python(ctx, &["-m", "lattice.volume_check", &fs_, "--json"])?
-    } else {
-        python(
-            ctx,
-            &[
-                "-m",
-                "lattice.checker",
-                &fs_,
-                "--json",
-                "--samples",
-                &samples_s,
-            ],
-        )?
-    };
+    let (out, err, _) = python(ctx, &["-m", "lattice.volume_check", &fs_, "--json"])?;
     let _ = fs::remove_file(&f);
     let v: Value = serde_json::from_str(out.trim()).map_err(|_| {
         format!(
@@ -794,41 +617,30 @@ fn check(ctx: &Ctx, a: &Value) -> R {
     Ok(run_info(r))
 }
 
+/// The viewer: mode `3d` (the default) shows the last selected placement in
+/// the 3D viewer; mode `layers` shows one or two layer by layer.
 fn view(ctx: &Ctx, q: &HashMap<String, String>) -> Result<String, String> {
     let ids: Vec<usize> = q
         .get("runs")
         .map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect())
         .unwrap_or_default();
+    let layers = q.get("mode").is_some_and(|m| m == "layers");
     let st = ctx.state.lock().unwrap();
-    // In mode 3d (the default for a bare /view link is 2d) a placement is
-    // shown alone in the 3D viewer, the last one selected; in mode 2d it is
-    // shown layer by layer in the schedule viewer, beside the other run.
-    let three_d = q.get("mode").is_some_and(|m| m == "3d");
-    for id in ids.iter().take(2).rev().filter(|_| three_d) {
-        let r = st.runs.iter().find(|r| r.id == *id).ok_or("no such run")?;
-        if let Output::Volume(f) = &r.out {
-            return Ok(super::volume_page(f));
-        }
-    }
     let mut runs = vec![];
     for id in ids.iter().take(2) {
         let r = st.runs.iter().find(|r| r.id == *id).ok_or("no such run")?;
-        // The checker's findings once it has run, else the audit's.
-        let findings = r.check.clone().unwrap_or_else(|| r.audit.clone());
-        match &r.out {
-            Output::Schedule(sch) => {
-                runs.push(json!({ "name": r.name, "schedule": sch, "findings": findings }))
-            }
-            // The volume checker's findings are not schedule findings.
-            Output::Volume(f) => {
-                runs.push(json!({ "name": r.name, "schedule": f, "findings": null }))
-            }
+        runs.push(json!({ "name": r.name, "volume": r.file }));
+    }
+    if layers {
+        if runs.is_empty() {
+            return Ok(super::viz_template().to_string());
         }
+        return super::viz_page_values(runs);
     }
-    if runs.is_empty() {
-        return Ok(super::viz_template().to_string());
-    }
-    super::viz_page_values(runs)
+    Ok(match runs.last() {
+        Some(r) => super::volume_page(&r["volume"]),
+        None => super::volume_page(&Value::Null),
+    })
 }
 
 fn download(ctx: &Ctx, id: &str) -> Result<(String, String), String> {
@@ -838,8 +650,8 @@ fn download(ctx: &Ctx, id: &str) -> Result<(String, String), String> {
         .map_err(|_| "bad id".to_string())?;
     let st = ctx.state.lock().unwrap();
     let r = st.runs.iter().find(|r| r.id == id).ok_or("no such run")?;
-    Ok(match &r.out {
-        Output::Schedule(sch) => (format!("run-{id}.json"), sch.to_json() + "\n"),
-        Output::Volume(f) => (format!("run-{id}.vol.json"), f.to_string() + "\n"),
-    })
+    Ok((
+        format!("placement-{id}.vol.json"),
+        r.file.to_string() + "\n",
+    ))
 }

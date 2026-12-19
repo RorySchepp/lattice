@@ -133,6 +133,9 @@ pub struct PlaceOptions {
     pub window: u32,
     /// Fixes done off the board (no S contact after a T).
     pub external_fixes: bool,
+    /// Give up once more than this many layers are needed (0: no limit),
+    /// so a board search can drop boards that cannot win.
+    pub max_steps: u32,
 }
 
 impl Default for PlaceOptions {
@@ -141,6 +144,7 @@ impl Default for PlaceOptions {
             order: Order::Greedy,
             window: 0,
             external_fixes: false,
+            max_steps: 0,
         }
     }
 }
@@ -226,8 +230,6 @@ pub struct Placed {
 
     /// Block type per cell: letters for its x, y and t boundaries.
     kinds: HashMap<u32, [u8; 3]>,
-    /// The (x, y) boundary letters of qubit patches at inputs and outputs.
-    patches: &'static str,
 }
 
 struct Vol<'a> {
@@ -268,9 +270,6 @@ struct Vol<'a> {
     /// is free): ones whose loss keeps the lanes connected and touching
     /// every slot, port, source and column.
     lane_ok: Vec<bool>,
-    /// 1 if qubit patches at inputs and outputs have Z boundaries on their x
-    /// faces (volumes read from a schedule), 0 for X (placements).
-    rot: u8,
     /// Chain requirements per link `cell * 6 + face`, valid while stamped
     /// with the current `memo_gen`.
     memo: RefCell<Vec<(u32, Req)>>,
@@ -382,7 +381,6 @@ impl<'a> Vol<'a> {
             journal: Vec::new(),
             in_flag: vec![FREE; a],
             out_flag: vec![FREE; n],
-            rot: 0,
             lane_ok: Vec::new(),
             memo: RefCell::new(Vec::new()),
             memo_gen: std::cell::Cell::new(1),
@@ -427,10 +425,6 @@ impl<'a> Vol<'a> {
 
     fn cell(&self, xy: u32, t: u32) -> u32 {
         (t - 1) * self.a as u32 + xy
-    }
-    fn xyz(&self, c: u32) -> [u32; 3] {
-        let xy = self.xy_of(c);
-        [xy % self.w as u32, xy / self.w as u32, self.t_of(c)]
     }
     fn t_of(&self, c: u32) -> u32 {
         c / self.a as u32 + 1
@@ -729,10 +723,7 @@ impl<'a> Vol<'a> {
         if o == NONE || self.t_of(c) != self.top {
             return None;
         }
-        (self.sp[o as usize].col == Some(self.xy_of(c))).then(|| match self.out_flag[o as usize] {
-            FREE => FREE,
-            f => f ^ self.rot,
-        })
+        (self.sp[o as usize].col == Some(self.xy_of(c))).then(|| self.out_flag[o as usize])
     }
 
     /// The -t link of an input cell: its Hadamard flag.
@@ -741,7 +732,7 @@ impl<'a> Vol<'a> {
             return None;
         }
         let f = self.in_flag[self.xy_of(c) as usize];
-        (f != FREE).then_some(f ^ self.rot)
+        (f != FREE).then_some(f)
     }
 
     fn legmask(&self, c: u32) -> u8 {
@@ -1944,6 +1935,9 @@ impl<'a> Vol<'a> {
         };
         let mut stuck = 0;
         loop {
+            if self.o.max_steps > 0 && self.top > self.o.max_steps {
+                return Err(format!("over the limit of {} steps", self.o.max_steps));
+            }
             self.settle();
             if (0..self.sp.len()).all(|v| {
                 self.sp[v].closed
@@ -2307,7 +2301,6 @@ impl<'a> Vol<'a> {
             injections: self.injections,
             kinds,
             had: self.d.wires.iter().map(|w| w.2).collect(),
-            patches: "XZ",
         })
     }
 
@@ -2325,331 +2318,7 @@ impl<'a> Vol<'a> {
     }
 }
 
-/// Boards to place on, from a board search: its choice first, then its
-/// other finalists by volume, each with the heuristic's volume and steps on
-/// it. (A tight board can leave the placement no room to route.)
-pub fn search_boards(r: &crate::search::SearchResult) -> Result<Vec<(Board, u64, u32)>, String> {
-    let mut fins: Vec<&crate::search::Final> = r.finals.iter().collect();
-    fins.sort_by_key(|f| (f.candidate != r.best, f.schedule.volume));
-    let mut scheds: Vec<&crate::schedule::Schedule> = fins.iter().map(|f| &f.schedule).collect();
-    if scheds.is_empty() {
-        scheds.push(&r.schedule);
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for s in scheds {
-        let bj = serde_json::to_string(&s.board).map_err(|e| e.to_string())?;
-        if seen.insert(bj.clone()) {
-            out.push((Board::from_json(&bj)?, s.volume, s.steps));
-        }
-    }
-    Ok(out)
-}
-
 /// Place `d` on `b` with one order policy.
-/// Read a finished schedule (the heuristic's or the fallback's output) as a
-/// block volume, step by step: every patch owns its tile in each step it is
-/// alive, every merge owns its region's lane tiles in its step (a T port or
-/// S source tile in a region is left to the port: the injection comes from
-/// the region cell beside it). A spider's cells are joined by a spanning
-/// forest of plain pipes (region tiles to each other and to the spider's own
-/// contacted patches, patches to themselves in the next step); a contact
-/// with another spider's patch is that wire's pipe. Block types are then
-/// solved as for a placement. The volume is the schedule's own, W * H * N.
-pub fn from_schedule(
-    s: &crate::schedule::Schedule,
-    d: &Diagram,
-    b: &Board,
-) -> Result<Placed, String> {
-    use crate::env::{Edge, MergeKind, Realise};
-    if !s.complete {
-        return Err("the schedule is not complete".into());
-    }
-    let n_steps = s.steps.max(1);
-    let mut v = Vol::new(d, b, PlaceOptions::default())?;
-    // Start from an empty volume of N layers.
-    for sp in v.sp.iter_mut() {
-        *sp = Sp::default();
-        sp.placed = true;
-        sp.closed = true;
-    }
-    for o in v.owner.iter_mut() {
-        *o = NONE;
-    }
-    while v.top < n_steps {
-        v.raise();
-    }
-    // The schedule's model measures Z on a patch's top and bottom edges.
-    v.rot = u8::from(std::env::var_os("LATTICE_CONVERT_ROT0").is_none());
-    let w = b.width as u32;
-    let own = |v: &mut Vol, sp: u32, c: u32| -> Result<(), String> {
-        match v.owner[c as usize] {
-            NONE => {
-                v.owner[c as usize] = sp;
-                v.sp[sp as usize].cells.push(c);
-                Ok(())
-            }
-            o if o == sp => Ok(()),
-            o => Err(format!(
-                "cell {:?} is used by spiders {o} and {sp}",
-                v.xyz(c)
-            )),
-        }
-    };
-    // Patches.
-    let mut span: Vec<(u32, u32, u32)> = Vec::new(); // (tile, first, last)
-    for p in &s.patches {
-        let xy = p.tile[1] * w + p.tile[0];
-        let a = p.created.max(1);
-        let z = p.removed.unwrap_or(n_steps).min(n_steps);
-        for t in a..=z {
-            let c = v.cell(xy, t);
-            own(&mut v, p.spider, c)?;
-        }
-        span.push((xy, a, z));
-    }
-    // Regions. A region may pass a T port or S source tile (the schedule
-    // uses them as lanes), but not the one its own state comes from.
-    let lane = |v: &Vol, xy: u32| !matches!(v.cls[xy as usize], Class::Dead);
-    let src_tile = |m: &crate::env::Merge| -> Option<u32> {
-        match (m.t_port, m.s_source) {
-            (Some(pi), _) => Some(b.idx(b.t_ports[pi as usize].pos) as u32),
-            (None, Some(si)) => Some(b.idx(b.s_sources[si as usize].pos) as u32),
-            _ => None,
-        }
-    };
-    for m in &s.merges {
-        for &xy in &m.region {
-            if lane(&v, xy) && src_tile(m) != Some(xy) {
-                let c = v.cell(xy, m.step);
-                own(&mut v, m.owner, c)?;
-            }
-        }
-    }
-    // Candidate plain pipes, in order of preference.
-    let mut cand: Vec<(u32, u32)> = Vec::new();
-    let adj = |v: &Vol, c: u32, q: u32| -> bool { (0..4u8).any(|f| v.nb(c, f) == Some(q)) };
-    // The region cell beside a tile, on the side the edge says (smooth:
-    // above or below; rough: left or right; any: either).
-    let beside = |v: &Vol, m: &crate::env::Merge, tile: u32, edge: Option<Edge>| -> Option<u32> {
-        let target = v.cell(tile, m.step);
-        m.region
-            .iter()
-            .filter(|&&xy| lane(v, xy) && src_tile(m) != Some(xy))
-            .map(|&xy| v.cell(xy, m.step))
-            .find(|&c| {
-                (0..4u8).any(|f| {
-                    let ok = match edge {
-                        Some(Edge::Smooth) => f / 2 == 1,
-                        Some(Edge::Rough) => f / 2 == 0,
-                        None => true,
-                    };
-                    ok && v.nb(c, f) == Some(target)
-                })
-            })
-    };
-    let mut wires_done = vec![false; d.wires.len()];
-    let mut hp: Vec<(u32, u32, u32)> = Vec::new();
-    let mut inj: Vec<Injection> = Vec::new();
-    for m in &s.merges {
-        let cells: Vec<u32> = m
-            .region
-            .iter()
-            .filter(|&&xy| lane(&v, xy) && src_tile(m) != Some(xy))
-            .map(|&xy| v.cell(xy, m.step))
-            .collect();
-        for (i, &c) in cells.iter().enumerate() {
-            for &q in &cells[i + 1..] {
-                if adj(&v, c, q) {
-                    cand.push((c, q));
-                }
-            }
-        }
-        let mut wanted: Vec<u32> = m
-            .realises
-            .iter()
-            .filter_map(|r| {
-                if let Realise::Wire(wi) = r {
-                    Some(*wi)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        for ct in &m.contacts {
-            let p = &s.patches[ct.patch as usize];
-            let (tile, ..) = span[ct.patch as usize];
-            let c = beside(&v, m, tile, Some(ct.edge))
-                .or_else(|| beside(&v, m, tile, None))
-                .ok_or_else(|| {
-                    format!(
-                        "merge in step {} of spider {}: no region tile beside patch {}",
-                        m.step, m.owner, p.id
-                    )
-                })?;
-            let pc = v.cell(tile, m.step);
-            if p.spider == m.owner {
-                cand.push((c, pc));
-                continue;
-            }
-            // Another spider's patch: a wire between the two.
-            let wi = p
-                .wire
-                .filter(|wi| wanted.contains(wi))
-                .or_else(|| {
-                    wanted.iter().copied().find(|&wi| {
-                        let (a, bb, _) = d.wires[wi as usize];
-                        (a, bb) == (m.owner, p.spider) || (bb, a) == (m.owner, p.spider)
-                    })
-                })
-                .ok_or_else(|| {
-                    format!(
-                        "merge in step {} of spider {}: contact with patch {} realises no wire",
-                        m.step, m.owner, p.id
-                    )
-                })?;
-            wanted.retain(|&x| x != wi);
-            let (a, ..) = d.wires[wi as usize];
-            let (ca, cb) = if a == m.owner { (c, pc) } else { (pc, c) };
-            if wires_done[wi as usize] {
-                return Err(format!("wire {wi} is realised twice"));
-            }
-            wires_done[wi as usize] = true;
-            hp.push((wi, ca, cb));
-        }
-        if !wanted.is_empty() {
-            return Err(format!(
-                "merge in step {} of spider {}: wires {wanted:?} have no contact",
-                m.step, m.owner
-            ));
-        }
-        let src = match (m.t_port, m.s_source) {
-            (Some(pi), _) => Some((InjKind::T, pi, b.idx(b.t_ports[pi as usize].pos) as u32)),
-            (None, Some(si)) => Some((
-                if m.kind == MergeKind::Fix {
-                    InjKind::Fix
-                } else {
-                    InjKind::S
-                },
-                si,
-                b.idx(b.s_sources[si as usize].pos) as u32,
-            )),
-            _ => None,
-        };
-        if let Some((kind, source, tile)) = src {
-            let c = beside(&v, m, tile, None).ok_or_else(|| {
-                format!(
-                    "merge in step {} of spider {}: no region tile beside its source",
-                    m.step, m.owner
-                )
-            })?;
-            inj.push(Injection {
-                spider: m.owner,
-                kind,
-                source,
-                cell: c,
-            });
-        }
-    }
-    if let Some(wi) = wires_done.iter().position(|&x| !x) {
-        return Err(format!("wire {wi} is never realised"));
-    }
-    for &(xy, a, z) in &span {
-        for t in a..z {
-            cand.push((v.cell(xy, t), v.cell(xy, t + 1)));
-        }
-    }
-    // Spanning forest per spider.
-    let mut up: HashMap<u32, u32> = HashMap::new();
-    fn root(up: &mut HashMap<u32, u32>, mut x: u32) -> u32 {
-        while let Some(&p) = up.get(&x) {
-            if p == x {
-                break;
-            }
-            let g = *up.get(&p).unwrap_or(&p);
-            up.insert(x, g);
-            x = p;
-        }
-        x
-    }
-    for (p, q) in cand {
-        let (rp, rq) = (root(&mut up, p), root(&mut up, q));
-        if rp == rq {
-            continue;
-        }
-        up.insert(rp, rq);
-        up.entry(rq).or_insert(rq);
-        let o = v.owner[p as usize];
-        v.link_plain(p, q);
-        v.sp[o as usize].pipes.push((p, q));
-    }
-    for (i, sp) in v.sp.iter().enumerate() {
-        if sp.cells.is_empty() {
-            return Err(format!("spider {i} has no cells"));
-        }
-        let r = root(&mut up, sp.cells[0]);
-        if sp.cells.iter().any(|&c| root(&mut up, c) != r) {
-            return Err(format!("spider {i} is not one connected region"));
-        }
-    }
-    for &(wi, ca, cb) in &hp {
-        let f = v.face_to(ca, cb);
-        let h = u8::from(d.wires[wi as usize].2);
-        v.wm[ca as usize] |= 1 << f;
-        v.wm[cb as usize] |= 1 << (f ^ 1);
-        v.wh[ca as usize] |= h << f;
-        v.wh[cb as usize] |= h << (f ^ 1);
-    }
-    for i in &inj {
-        let src = match i.kind {
-            InjKind::T => b.idx(b.t_ports[i.source as usize].pos),
-            _ => b.idx(b.s_sources[i.source as usize].pos),
-        } as u32;
-        let f = v.face_to(i.cell, v.cell(src, v.t_of(i.cell)));
-        v.im[i.cell as usize] |= 1 << f;
-    }
-    v.hpipes = hp;
-    v.injections = inj;
-    // Output spiders continue up from their output tile at the top.
-    for (q, &(sp, _)) in d.outputs.iter().enumerate() {
-        v.sp[sp as usize].col = Some(b.idx(b.outputs[q]) as u32);
-    }
-    for sp in v.sp.iter_mut() {
-        sp.end = sp
-            .cells
-            .iter()
-            .map(|&c| c / v.a as u32 + 1)
-            .max()
-            .unwrap_or(0);
-    }
-    v.splits = s
-        .merges
-        .iter()
-        .filter(|m| m.kind == MergeKind::Split)
-        .count();
-    let used = v.owner.iter().filter(|&&o| o != NONE).count();
-    let kinds = match v.block_types() {
-        Err(_) if std::env::var_os("LATTICE_CONVERT_RAW").is_some() => HashMap::new(),
-        k => k?,
-    };
-    Ok(Placed {
-        order: "from schedule".into(),
-        width: b.width,
-        height: b.height,
-        steps: v.top,
-        volume: (b.width * b.height) as u64 * u64::from(v.top),
-        cells_used: used,
-        splits: v.splits,
-        jobs: Vec::new(),
-        spiders: v.sp,
-        hpipes: v.hpipes,
-        injections: v.injections,
-        kinds,
-        had: d.wires.iter().map(|w| w.2).collect(),
-        patches: "ZX",
-    })
-}
-
 pub fn place(d: &Diagram, b: &Board, o: &PlaceOptions) -> Result<Placed, String> {
     let mut v = Vol::new(d, b, o.clone())?;
     v.run()?;
@@ -2751,8 +2420,7 @@ impl Placed {
             "format": "lattice-volume",
             "version": 1,
             "fixes": if fixes_external { "external" } else { "reserved" },
-            "blocks": "letters per cell for its x, y, t boundaries; qubit patches at inputs and outputs have the x, y boundary letters patches gives",
-            "patches": self.patches,
+            "blocks": "letters per cell for its x, y, t boundaries; qubit patches at inputs and outputs have X boundaries on their x faces",
             "order": self.order,
             "steps": self.steps,
             "volume": self.volume,

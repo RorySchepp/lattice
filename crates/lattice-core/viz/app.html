@@ -3,77 +3,102 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>lattice</title>
+<title>Lattice Weave</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23312e81%22/%3E%3Cg%20stroke-width%3D%223.4%22%20stroke-linecap%3D%22round%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M11%206V17.8M11%2024.2V26%22%20stroke%3D%22%23a5b4fc%22/%3E%3Cpath%20d%3D%22M21%206V7.8M21%2014.2V26%22%20stroke%3D%22%23a5b4fc%22/%3E%3Cpath%20d%3D%22M6%2011H7.8M14.2%2011H26%22%20stroke%3D%22%23fbbf24%22/%3E%3Cpath%20d%3D%22M6%2021H17.8M24.2%2021H26%22%20stroke%3D%22%23fbbf24%22/%3E%3C/g%3E%3C/svg%3E">
 <style>
 :root {
-  color-scheme: light dark;
-  --surface-0: #f6f6f4; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666;
-  --border: #d8d8d3; --accent: #257de0; --good: #008a17; --bad: #dc3c3d; --warn: #b87400;
+  color-scheme: light;
+  --paper: #f5f3ee; --panel: #fffdf9; --ink: #1c1b22; --ink-2: #5f5d68; --ink-3: #8d8a95;
+  --rule: #e3dfd6; --field: #f9f7f2;
+  --accent: #4338ca; --accent-ink: #ffffff; --accent-soft: #e0e0fb;
+  --thread: #d97706;
+  --good: #047857; --bad: #c2410c; --warn: #a16207;
+  --shadow: 0 1px 2px rgba(28,27,34,.06), 0 4px 16px rgba(28,27,34,.06);
 }
 @media (prefers-color-scheme: dark) {
-  :root { --surface-0: #111111; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
-          --border: #333331; --accent: #338ced; --good: #0aac23; --bad: #eb6263; --warn: #d28e05; }
+  :root {
+    color-scheme: dark;
+    --paper: #121118; --panel: #1a1922; --ink: #ecebf2; --ink-2: #a9a7b4; --ink-3: #75737f;
+    --rule: #2c2a36; --field: #15141c;
+    --accent: #818cf8; --accent-ink: #14132b; --accent-soft: #2a2a55;
+    --thread: #fbbf24;
+    --good: #34d399; --bad: #fb923c; --warn: #facc15;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
+  }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--surface-0); color: var(--text-primary);
-       display: grid; grid-template-columns: 340px 1fr; }
-aside { background: var(--surface-1); border-right: 1px solid var(--border); overflow-y: auto; height: 100vh; }
-aside > h1 { font-size: 15px; margin: 0; padding: 12px 14px 4px; }
-aside > p.sub { margin: 0; padding: 0 14px 8px; color: var(--text-secondary); }
-section { border-top: 1px solid var(--border); padding: 10px 14px 12px; }
-section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); margin: 0 0 8px; font-weight: 600; }
-section h2 .n { display: inline-block; width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 50%;
-                background: var(--accent); color: #fff; font-size: 11px; margin-right: 6px; }
-label { display: block; margin: 6px 0 2px; color: var(--text-secondary); font-size: 12px; }
+body { font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--paper); color: var(--ink);
+       display: grid; grid-template-columns: 352px 1fr; }
+aside { background: var(--panel); border-right: 1px solid var(--rule); overflow-y: auto; height: 100vh; }
+.brand { display: flex; gap: 10px; align-items: center; padding: 16px 16px 12px; }
+.brand svg { flex: none; }
+.brand h1 { font-size: 17px; letter-spacing: -.01em; margin: 0; font-weight: 650; }
+.brand p { margin: 0; color: var(--ink-2); font-size: 12px; }
+section { border-top: 1px solid var(--rule); padding: 12px 16px 14px; }
+section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-2); margin: 0 0 8px; font-weight: 650;
+             display: flex; align-items: center; gap: 8px; }
+section h2 .n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px;
+                background: var(--accent-soft); color: var(--accent); font-size: 11px; letter-spacing: 0; }
+label { display: block; margin: 8px 0 3px; color: var(--ink-2); font-size: 12px; }
+label.check { display: flex; gap: 6px; align-items: center; color: var(--ink); }
 input, select, textarea, button { font: inherit; color: inherit; }
-input[type=number], input[type=text], select, textarea { width: 100%; background: var(--surface-0); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
-textarea { height: 90px; font-family: ui-monospace, monospace; font-size: 11px; resize: vertical; }
+input[type=number], input[type=text], select, textarea { width: 100%; background: var(--field); border: 1px solid var(--rule); border-radius: 7px; padding: 5px 7px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+textarea { height: 96px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; resize: vertical; }
 .row { display: flex; gap: 8px; } .row > * { flex: 1; min-width: 0; }
-button { background: var(--surface-0); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer; margin-top: 8px; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-button:disabled { opacity: .5; cursor: default; }
-.tabs { display: flex; gap: 4px; margin-bottom: 6px; }
-.tabs button { margin: 0; flex: 1; padding: 3px 4px; font-size: 12px; }
-.tabs button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+button { background: var(--field); border: 1px solid var(--rule); border-radius: 7px; padding: 5px 11px; cursor: pointer; margin-top: 8px; }
+button:hover { border-color: var(--ink-3); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+button.primary:hover { filter: brightness(1.08); }
+button:disabled { opacity: .55; cursor: default; }
+.seg { display: flex; background: var(--field); border: 1px solid var(--rule); border-radius: 8px; padding: 2px; gap: 2px; margin-bottom: 8px; }
+.seg button { margin: 0; flex: 1; padding: 3px 4px; font-size: 12px; border: 0; background: transparent; border-radius: 6px; color: var(--ink-2); }
+.seg button.on { background: var(--panel); color: var(--ink); box-shadow: var(--shadow); font-weight: 600; }
 .pane { display: none; } .pane.on { display: block; }
-.info { margin-top: 8px; font-size: 12px; color: var(--text-secondary); }
-.info b { color: var(--text-primary); font-weight: 600; }
+.info { margin-top: 8px; font-size: 12px; color: var(--ink-2); }
+.info b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .ok { color: var(--good); } .err { color: var(--bad); } .warn { color: var(--warn); }
-pre.board { font: 10px/1.05 ui-monospace, monospace; background: var(--surface-0); border: 1px solid var(--border); border-radius: 6px;
-            padding: 6px; max-height: 160px; overflow: auto; margin: 8px 0 0; }
-.runs { width: 100%; border-collapse: collapse; font-size: 12px; }
-.runs td { padding: 4px 3px; border-top: 1px solid var(--border); vertical-align: top; }
-.runs tr.sel td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.runs .name { cursor: pointer; }
-.runs .name small { color: var(--text-secondary); display: block; }
-.runs button { margin: 0 2px 0 0; padding: 1px 6px; font-size: 11px; }
-.cands { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 6px; font-variant-numeric: tabular-nums; }
-.cands th { text-align: left; font-weight: 600; color: var(--text-secondary); padding: 2px 3px; }
-.cands td { padding: 2px 3px; border-top: 1px solid var(--border); }
-.cands td.n { text-align: right; }
-.cands tr.best td { background: color-mix(in srgb, var(--good) 14%, transparent); }
-.badge { display: inline-block; border-radius: 9px; padding: 0 6px; font-size: 11px; border: 1px solid currentColor; }
+pre.board { font: 10px/1.05 ui-monospace, Menlo, monospace; background: var(--field); border: 1px solid var(--rule); border-radius: 7px;
+            padding: 8px; max-height: 170px; overflow: auto; margin: 8px 0 0; }
+.cands { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.cands th { text-align: left; font-weight: 600; color: var(--ink-2); padding: 2px 4px; }
+.cands td { padding: 3px 4px; border-top: 1px solid var(--rule); }
+.cands .n { text-align: right; }
+.cands tr.best td { background: var(--accent-soft); }
+.runs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.runs li { border: 1px solid var(--rule); border-radius: 9px; padding: 7px 9px; display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; }
+.runs li.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.runs .name { cursor: pointer; overflow-wrap: anywhere; font-weight: 600; }
+.runs .name small { color: var(--ink-2); display: block; font-weight: 400; margin-top: 2px; }
+.runs .acts { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+.runs .acts div { display: flex; gap: 3px; }
+.runs .acts button { margin: 0; padding: 1px 7px; font-size: 11px; }
+.runs input[type=checkbox] { margin-top: 3px; accent-color: var(--accent); }
+.badge { display: inline-block; border-radius: 9px; padding: 0 7px; font-size: 11px; border: 1px solid currentColor; white-space: nowrap; }
+.empty-runs { color: var(--ink-2); font-size: 12px; }
 main { height: 100vh; display: flex; flex-direction: column; min-width: 0; }
-main .bar { background: var(--surface-1); border-bottom: 1px solid var(--border); padding: 6px 12px; display: flex; gap: 10px; align-items: center; min-height: 37px; }
-main .bar span { color: var(--text-secondary); }
-main .bar a { color: var(--accent); margin-left: auto; }
-main .bar label { color: var(--text-secondary); white-space: nowrap; }
-main .bar select { width: auto; }
-iframe { flex: 1; border: 0; width: 100%; background: var(--surface-0); }
-#status { position: fixed; right: 14px; bottom: 14px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
-          padding: 8px 12px; max-width: 460px; box-shadow: 0 2px 10px rgba(0,0,0,.15); display: none; white-space: pre-wrap; }
+main .bar { background: var(--panel); border-bottom: 1px solid var(--rule); padding: 7px 14px; display: flex; gap: 12px; align-items: center; min-height: 44px; }
+main .bar span { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+main .bar .seg { margin: 0; flex: none; }
+main .bar .seg button { padding: 3px 12px; white-space: nowrap; }
+main .bar a { color: var(--accent); margin-left: auto; white-space: nowrap; }
+iframe { flex: 1; border: 0; width: 100%; background: var(--paper); }
+#status { position: fixed; right: 16px; bottom: 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px;
+          padding: 9px 13px; max-width: 460px; box-shadow: var(--shadow); display: none; white-space: pre-wrap; }
 #status.err { border-color: var(--bad); }
 </style>
 </head>
 <body>
 <aside>
-  <h1>lattice</h1>
-  <p class="sub">Circuit → board → schedule → check, on this machine.</p>
+  <div class="brand">
+    <svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#312e81"/><g stroke-width="3.4" stroke-linecap="round" fill="none"><path d="M11 6V17.8M11 24.2V26" stroke="#a5b4fc"/><path d="M21 6V7.8M21 14.2V26" stroke="#a5b4fc"/><path d="M6 11H7.8M14.2 11H26" stroke="#fbbf24"/><path d="M6 21H17.8M24.2 21H26" stroke="#fbbf24"/></g></svg>
+    <div><h1>Lattice Weave</h1><p>ZX spiders woven into lattice-surgery spacetime</p></div>
+  </div>
 
   <section>
     <h2><span class="n">1</span>Circuit</h2>
-    <div class="tabs" data-tabs="circ">
+    <div class="seg" data-tabs="circ">
       <button data-pane="c-example" class="on">Example</button>
       <button data-pane="c-qasm">QASM</button>
       <button data-pane="c-random">Random</button>
@@ -120,16 +145,14 @@ h q[2];
 
   <section>
     <h2><span class="n">2</span>Board</h2>
-    <label>Layout</label>
-    <select id="b-kind">
-      <option value="search" selected>Smallest-volume board (board search)</option>
-      <option value="column-min">Narrowest column layout that fits</option>
-      <option value="column">Column layout</option>
+    <select id="b-kind" aria-label="Board">
+      <option value="search" selected>Board search (smallest packed volume)</option>
       <option value="family">Board family</option>
+      <option value="column">Column layout</option>
       <option value="random">Random board</option>
     </select>
     <div class="pane" id="b-search">
-      <div class="info" style="margin-top:2px">Screens the family's boards with the heuristic (quick: seed boards and their better neighbours; full: every board), compiles the best three with the heuristic and the fallback, keeps the smallest volume. Preview and Run use the board it chooses.</div>
+      <div class="info">Packs every candidate board of the family once (greedy order), then the best three with every order, and keeps the smallest volume.</div>
       <div class="row">
         <div><label>T ports</label><input type="number" id="s-t" value="2" min="0"></div>
         <div><label>S sources</label><input type="number" id="s-s" value="1" min="0"></div>
@@ -138,7 +161,7 @@ h q[2];
         <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
         <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
       </div>
-      <label><input type="checkbox" id="s-full"> Full search (every board; much slower)</label>
+      <label class="check"><input type="checkbox" id="s-full"> Full search (every board; slower)</label>
     </div>
     <div class="pane" id="b-column"><label>Slot columns</label><input type="number" id="b-columns" value="20" min="2"></div>
     <div class="pane" id="b-family">
@@ -161,52 +184,52 @@ h q[2];
       <div><label>Factory rate</label><input type="number" id="b-rate" value="1" min="1"></div>
       <div><label>Storage</label><input type="number" id="b-storage" value="1" min="1"></div>
     </div>
-    <label><input type="checkbox" id="external"> External fixes (for comparison only)</label>
+    <label class="check"><input type="checkbox" id="external"> External fixes (for comparison only)</label>
     <button id="preview">Preview board</button>
     <div class="info" id="board-info"></div>
     <pre class="board" id="board-text" hidden></pre>
-    <div class="pane" id="b-search2">
-      <button id="search">Search and compare</button>
-      <div class="info">Adds the chosen schedule and the fallback's on the same board, side by side, with the candidate table.</div>
-      <div class="info" id="search-info"></div>
-      <div id="search-table"></div>
-    </div>
+    <div id="search-table"></div>
   </section>
 
   <section>
-    <h2><span class="n">3</span>Run</h2>
+    <h2><span class="n">3</span>Place</h2>
     <div class="row">
-      <div><label>Policy</label><select id="mode">
-        <option value="heuristic">Heuristic (M6)</option>
-        <option value="random">Random, then fallback</option>
-        <option value="fallback">Fallback only</option>
-        <option value="placement">Spider placement (3D)</option>
+      <div><label>Order</label><select id="order">
+        <option value="all">Every order, keep the best</option>
+        <option value="greedy">Greedy</option>
+        <option value="frontier">Frontier</option>
+        <option value="index">Index</option>
+        <option value="shuffled">Shuffled</option>
       </select></div>
-      <div><label>Seed</label><input type="number" id="seed" value="1" min="0"></div>
+      <div id="seed-row" style="flex:0 0 76px" hidden><label>Seed</label><input type="number" id="seed" value="1" min="1"></div>
     </div>
-    <div id="max-row"><label>Random steps before the fallback (empty: default)</label><input type="number" id="max-steps" min="0" placeholder="default"></div>
-    <button id="run" class="primary">Run</button>
-    <p class="info" id="place-note" style="display:none">Places spiders as regions of spacetime cells, block rules enforced; tries six orders and keeps the smallest volume. With the board search, uses its board (or, if there is no room to route, its next finalist) and compares with the heuristic there. Shown in the 3D viewer.</p>
-    <label><input type="checkbox" id="auto-check" checked> Check each run (M5 checker; placements: volume checker)</label>
+    <button id="run" class="primary">Place spiders</button>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="auto-check" checked> Check each placement (volume checker)</label>
   </section>
 
   <section>
-    <h2><span class="n">4</span>Runs</h2>
-    <table class="runs"><tbody id="runs"><tr><td class="info">No runs yet. Select one or two to view; two are shown side by side.</td></tr></tbody></table>
-    <label style="margin-top:10px">Open a schedule file</label>
-    <input type="file" id="schedule-file" accept=".json">
+    <h2><span class="n">4</span>Placements</h2>
+    <ul class="runs" id="runs"></ul>
+    <label style="margin-top:10px">Open a placement file</label>
+    <input type="file" id="volume-file" accept=".json">
   </section>
 </aside>
 <main>
-  <div class="bar"><span id="viewing">Viewer: no run selected</span><label id="vmode-l" hidden title="How to show a spider placement: layer by layer in the schedule viewer (board per step, diagram, circuit, spacetime; side by side with another run), or as the block volume in the 3D viewer (block types, pipes; shown alone)">Placement view <select id="vmode"><option value="2d">Layers (schedule viewer)</option><option value="3d">Volume (3D blocks)</option></select></label><a id="open-tab" href="/view" target="_blank">Open in new tab</a></div>
+  <div class="bar">
+    <div class="seg" id="vmode" role="tablist" aria-label="View">
+      <button data-mode="3d" class="on" title="The block volume: cells, block types, pipes">3D volume</button>
+      <button data-mode="layers" title="Layer by layer: board per layer, diagram, circuit; two placements side by side">Layers</button>
+    </div>
+    <span id="viewing">No placement selected</span>
+    <a id="open-tab" href="/view" target="_blank">Open in new tab ↗</a>
+  </div>
   <iframe id="viewer" src="/view" title="Viewer"></iframe>
 </main>
 <div id="status"></div>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-let S = { fixtures: [], diagrams: [], runs: [], selected: [] };
-let boardCache = null;
+let S = { fixtures: [], diagrams: [], runs: [], selected: [], mode: "3d" };
 
 async function api(what, args = {}) {
   const r = await fetch(`/api/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
@@ -228,6 +251,7 @@ async function busy(btn, label, fn) {
   catch (e) { status(e.message, true); }
   finally { btn.disabled = false; btn.textContent = old; }
 }
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 
 // ---------------------------------------------------------------- tabs
 document.querySelectorAll("[data-tabs]").forEach((t) => {
@@ -245,26 +269,28 @@ async function refresh() {
   S = { ...S, ...(await api("state")) };
   const f = $("fixture");
   if (!f.options.length) {
-    f.innerHTML = S.fixtures.map((n) => `<option>${n}</option>`).join("");
+    f.innerHTML = S.fixtures.map((n) => `<option>${esc(n)}</option>`).join("");
     const pref = S.fixtures.find((n) => n === "fusion-q4-s1"); if (pref) f.value = pref;
   }
   const d = $("diagram"), keep = d.value;
   d.innerHTML = S.diagrams.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("");
   if (keep !== "" && S.diagrams.some((x) => String(x.id) === keep)) d.value = keep; else if (S.diagrams.length) d.value = S.diagrams.at(-1).id;
-  showDiagram(); drawRuns();
+  showDiagram(false); drawRuns();
 }
-function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 function diagram() { return S.diagrams.find((x) => String(x.id) === $("diagram").value); }
-function showDiagram() {
+let shownDiagram = null;
+function showDiagram(reset = true) {
   const x = diagram();
   if (!x) { $("diagram-info").textContent = "No diagram yet."; return; }
   const st = x.stats || {};
   $("diagram-info").innerHTML = `<b>${x.spiders}</b> spiders, <b>${st.wires ?? "?"}</b> wires, <b>${st.t_spiders ?? 0}</b> T, <b>${st.s_spiders ?? 0}</b> S · ` +
-    `${x.inputs} in / ${x.outputs} out · level ${x.level}` + (x.source?.gates ? ` · circuit: ${x.source.qubits} qubits, ${x.source.gates} gates` : "");
+    `${x.inputs} in / ${x.outputs} out · ${esc(x.level ?? "")}` + (x.source?.gates ? ` · circuit: ${x.source.qubits} qubits, ${x.source.gates} gates` : "");
   if (!$("b-columns").dataset.touched) $("b-columns").value = x.spiders + 8;
-  boardCache = null; $("board-info").textContent = ""; $("board-text").hidden = true;
+  if (reset || shownDiagram !== x.id) clearBoard();
+  shownDiagram = x.id;
 }
-$("diagram").addEventListener("change", showDiagram);
+function clearBoard() { $("board-info").textContent = ""; $("board-text").hidden = true; $("search-table").innerHTML = ""; }
+$("diagram").addEventListener("change", () => showDiagram());
 $("b-columns").addEventListener("input", () => ($("b-columns").dataset.touched = "1"));
 
 // ---------------------------------------------------------------- circuit
@@ -297,115 +323,81 @@ function boardArgs() {
   if (kind === "family") Object.assign(b, { cols: $("b-cols").value, rows: $("b-rows").value, c: +$("b-c").value, r: +$("b-r").value,
     t_ports: +$("b-t").value, s_sources: +$("b-s").value, placement: $("b-place").value });
   if (kind === "random") b.seed = +$("b-seed").value;
-  if (kind === "search") Object.assign(b, searchOptions());
+  if (kind === "search") {
+    Object.assign(b, { t_ports: +$("s-t").value, s_sources: +$("s-s").value });
+    if ($("s-w").value !== "") b.max_width = +$("s-w").value;
+    if ($("s-h").value !== "") b.max_height = +$("s-h").value;
+    if ($("s-full").checked) b.full = true;
+  }
   return b;
-}
-function searchOptions() {
-  const o = { t_ports: +$("s-t").value, s_sources: +$("s-s").value, rate: +$("b-rate").value, storage: +$("b-storage").value };
-  if ($("s-w").value !== "") o.max_width = +$("s-w").value;
-  if ($("s-h").value !== "") o.max_height = +$("s-h").value;
-  if ($("s-full").checked) o.full = true;
-  return o;
 }
 function showKind() {
   const k = $("b-kind").value;
   ["column", "family", "random", "search"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
-  $("b-search2").classList.toggle("on", k === "search");
   $("b-factory").style.display = k === "random" ? "none" : "";
-  boardCache = null;
+  clearBoard();
 }
 $("b-kind").onchange = showKind; showKind();
 function needDiagram() { const d = diagram(); if (!d) throw new Error("Load or compile a circuit first."); return d; }
+function showBoard(r) {
+  let msg = (r.label ? `Board search: <b>${esc(r.label)}</b>` : `<b>${r.width}×${r.height}</b>`) + ` · ${r.slots} slots`;
+  if (r.problems.length) msg += ` · <span class="err">invalid: ${esc(r.problems[0])}</span>`;
+  if (r.search) msg += ` · best packing <b>${r.search.steps}</b> layers, volume <b>${r.search.volume}</b>` + (r.seconds ? ` (${r.seconds.toFixed(1)} s)` : "");
+  $("board-info").innerHTML = msg;
+  $("board-text").textContent = r.text; $("board-text").hidden = false;
+  if (!r.search) { $("search-table").innerHTML = ""; return; }
+  const sm = r.search, top = sm.candidates.slice().sort((a, b) => a.volume - b.volume || a.index - b.index).slice(0, 8);
+  $("search-table").innerHTML = `<table class="cands"><tr><th>Board</th><th>Size</th><th class="n">Greedy</th><th class="n">Best</th><th>Order</th></tr>` +
+    top.map((c) => `<tr class="${c.index === sm.best ? "best" : ""}" title="${esc(`${c.cols}/${c.rows}, ${c.c}×${c.r} slots, ${c.placement}, slack ${c.sigma}`)}">` +
+      `<td>${c.cols[0]}/${c.rows[0]} ${c.c}×${c.r} ${esc(c.placement)}</td><td>${c.width}×${c.height}</td>` +
+      `<td class="n">${c.screen_volume}</td><td class="n">${c.finalist ? c.volume : ""}</td><td>${c.finalist ? esc(c.order) : ""}</td></tr>`).join("") +
+    `</table><div class="info">${sm.candidates.length} boards packed; the 8 smallest by volume. Finalists got every order; the chosen board is highlighted.</div>`;
+}
 $("preview").onclick = () => busy($("preview"), "Building…", async () => {
   const d = needDiagram();
   if ($("b-kind").value === "search") status("Searching boards…", false, true);
-  const r = await api("board", { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked });
-  status("");
-  boardCache = r;
-  let msg = ($("b-kind").value === "search" ? "Chosen by the board search: " : "") + `<b>${r.width}×${r.height}</b>`;
-  if (r.problems.length) msg += ` · <span class="err">invalid: ${esc(r.problems[0])}</span>`;
-  else if (r.fits) msg += ` · ${r.slots} slots · <span class="ok">fits</span> · fallback alone takes <b>${r.fallback_steps}</b> steps (volume ${r.width * r.height * r.fallback_steps})`;
-  else msg += ` · <span class="err">does not fit</span>: the fallback cannot finish on it`;
-  $("board-info").innerHTML = msg;
-  $("board-text").textContent = r.text; $("board-text").hidden = false;
+  showBoard(await api("board", { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked }));
 });
 
-// ---------------------------------------------------------------- search
-$("search").onclick = () => busy($("search"), "Searching…", async () => {
+// ---------------------------------------------------------------- place
+$("order").onchange = () => ($("seed-row").hidden = $("order").value !== "shuffled");
+$("run").onclick = () => busy($("run"), "Placing…", async () => {
   const d = needDiagram();
-  const options = searchOptions();
-  status("Searching boards (screening every candidate with the heuristic)…", false, true);
-  const r = await api("search", { diagram: d.id, options, external_fixes: $("external").checked });
-  status("");
-  const sm = r.summary, cands = sm.candidates;
-  const best = cands[sm.best];
-  const fb = best.fallback_steps;
-  $("search-info").innerHTML = `${cands.length} candidate boards in ${r.seconds.toFixed(2)} s. Chosen: <b>${esc(r.label)}</b>, ` +
-    `<b>${best.steps}</b> steps by the ${esc(best.policy)}, volume <b>${best.volume}</b>` +
-    (fb != null ? ` (the fallback takes ${fb} steps there, volume ${best.width * best.height * fb})` : "") +
-    `. Smallest fitting: ` + sm.smallest.map((x) => `${x.cols}/${x.rows} ${x.slots ?? "–"}`).join(", ") + " slots.";
-  const top = cands.slice().sort((a, b) => a.heuristic_volume - b.heuristic_volume || a.index - b.index).slice(0, 8);
-  $("search-table").innerHTML = `<table class="cands"><tr><th>Board</th><th>Size</th><th class="n">Steps</th><th class="n">Volume</th><th class="n">Fallback</th></tr>` +
-    top.map((c) => `<tr class="${c.index === sm.best ? "best" : ""}" title="${c.cols}/${c.rows}, ${c.c}×${c.r} slots, ${c.placement}, slack ${c.sigma}">` +
-      `<td>${c.cols[0]}/${c.rows[0]} ${c.c}×${c.r} ${esc(c.placement)}</td><td>${c.width}×${c.height}</td>` +
-      `<td class="n">${c.heuristic_steps}</td><td class="n">${c.heuristic_volume}</td><td class="n">${c.fallback_steps ?? ""}</td></tr>`).join("") +
-    `</table><div class="info">Best 8 by heuristic volume; finalists show the fallback's steps; the chosen board is highlighted. Run uses this board while the layout is the board search.</div>`;
-  S.selected = r.runs.slice(0, 2);
-  await refresh(); view();
-  if ($("auto-check").checked) for (const id of r.runs) await check(id);
-});
-
-// ---------------------------------------------------------------- run
-$("mode").onchange = () => {
-  $("max-row").style.display = $("mode").value === "random" ? "" : "none";
-  $("place-note").style.display = $("mode").value === "placement" ? "" : "none";
-};
-$("mode").onchange();
-$("run").onclick = () => busy($("run"), "Running…", async () => {
-  const d = needDiagram();
-  if ($("b-kind").value === "search") status("Searching boards, then running…", false, true);
-  else if ($("mode").value === "placement") status("Placing…", false, true);
-  const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked, mode: $("mode").value, seed: +$("seed").value };
-  if ($("max-steps").value !== "") args.max_steps = +$("max-steps").value;
-  const r = await api("run", args);
+  status($("b-kind").value === "search" ? "Searching boards and placing…" : "Placing…", false, true);
+  const order = $("order").value === "shuffled" ? String(Math.max(1, +$("seed").value)) : $("order").value;
+  const r = await api("run", { diagram: d.id, board: boardArgs(), order, external_fixes: $("external").checked });
   S.selected = [r.id];
   await refresh(); view();
+  if ($("b-kind").value === "search") api("board", { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked }).then(showBoard).catch(() => {});
   if ($("auto-check").checked) await check(r.id);
 });
 async function check(id) {
-  status("Checking (replay, rebuild, matrix, sampling)…", false, true);
-  try { await api("check", { run: id, samples: 8 }); status(""); } catch (e) { status(e.message, true); }
-  await refresh(); view();
+  status("Checking: block rules, schedule order, meaning…", false, true);
+  try { await api("check", { run: id }); status(""); } catch (e) { status(e.message, true); }
+  await refresh();
 }
-$("schedule-file").onchange = async (e) => {
+$("volume-file").onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
-  try { const r = await api("schedule", { text: await f.text(), name: f.name }); S.selected = [r.id]; await refresh(); view(); }
+  try { const r = await api("volume", { text: await f.text(), name: f.name.replace(/(\.vol)?\.json$/, "") }); S.selected = [r.id]; await refresh(); view(); }
   catch (err) { status(err.message, true); }
 };
 
-// ---------------------------------------------------------------- runs
+// ---------------------------------------------------------------- placements
 function checkBadge(r) {
-  if (!r.check) return r.audit ? `<span class="badge err">audit ${r.audit}</span>` : `<span class="badge">not checked</span>`;
+  if (!r.check) return `<span class="badge" style="color:var(--ink-3)">not checked</span>`;
   if (!r.check.findings) return `<span class="badge ok">checked ✓</span>`;
   return `<span class="badge err" title="${esc(r.check.first?.message || "")}">${r.check.findings} finding${r.check.findings > 1 ? "s" : ""}</span>`;
 }
 function drawRuns() {
-  const tb = $("runs");
-  if (!S.runs.length) { tb.innerHTML = `<tr><td class="info">No runs yet. Select one or two to view; two are shown side by side.</td></tr>`; return; }
-  tb.innerHTML = S.runs.slice().reverse().map((r) => {
+  const ul = $("runs");
+  if (!S.runs.length) { ul.innerHTML = `<li class="empty-runs" style="display:block">No placements yet. Select one to view it; in Layers, two are shown side by side.</li>`; return; }
+  ul.innerHTML = S.runs.slice().reverse().map((r) => {
     const sel = S.selected.includes(r.id);
-    const how = r.mode === "uploaded" ? "uploaded" :
-      r.mode === "placement" ? `placement (${esc(r.order)}), ${Math.round((100 * r.cells_used) / r.volume)}% of cells used, ${r.splits} splits` +
-        (r.heuristic_volume ? `; heuristic ${r.heuristic_volume} (${r.volume <= r.heuristic_volume ? "" : "+"}${(100 * (r.volume / r.heuristic_volume - 1)).toFixed(1)}%)` : "") +
-        (r.board_fallback ? `; on finalist board ${r.board_fallback + 1}` : "") :
-      String(r.mode).startsWith("search") ? `board search: ${esc(r.mode.slice(8))}` :
-      r.mode === "fallback" ? `fallback, ${r.steps} steps` :
-      r.mode === "heuristic" ? `heuristic${r.fallback_steps ? ` (${r.fallback_steps} steps by the fallback guard)` : ""}; the fallback alone takes ${r.bound}` :
-      `${r.random_steps} random + ${r.fallback_steps} fallback steps`;
-    return `<tr class="${sel ? "sel" : ""}"><td><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""}></td>
-      <td class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.width}×${r.height}×${r.steps}) · ${how}${r.fixes === "external" ? " · external fixes" : ""}</small></td>
-      <td style="white-space:nowrap">${checkBadge(r)}<br>
-        <button data-check="${r.id}" title="${r.kind === "volume" ? "Run the volume checker" : "Run the M5 checker"}">Check</button><a href="/download/${r.id}.json" title="Download the schedule"><button>↓</button></a><button data-del="${r.id}" title="Remove">×</button></td></tr>`;
+    const used = r.volume ? Math.round((100 * r.cells_used) / r.volume) : 0;
+    const how = r.mode === "uploaded" ? "uploaded" : `${esc(r.order)} order · ${used}% of cells used · ${r.splits} splits` + (r.board ? ` · ${esc(r.board)}` : "");
+    return `<li class="${sel ? "sel" : ""}"><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""} aria-label="Select">
+      <div class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.width}×${r.height}×${r.steps}) · ${how}${r.fixes === "external" ? " · external fixes" : ""}</small></div>
+      <div class="acts">${checkBadge(r)}<div><button data-check="${r.id}" title="Run the volume checker">Check</button><a href="/download/${r.id}.json" title="Download the placement"><button tabindex="-1">↓</button></a><button data-del="${r.id}" title="Remove">×</button></div></div></li>`;
   }).join("");
 }
 $("runs").addEventListener("click", async (e) => {
@@ -418,16 +410,18 @@ $("runs").addEventListener("click", async (e) => {
   else if (t.dataset.check != null) { t.disabled = true; await check(+t.dataset.check); }
   else if (t.dataset.del != null) { S.selected = S.selected.filter((x) => x !== +t.dataset.del); await api("delete", { run: +t.dataset.del }); await refresh(); view(); }
 });
-$("vmode").onchange = () => view();
+$("vmode").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  S.mode = b.dataset.mode;
+  $("vmode").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+  view();
+});
 function view() {
-  const mode = $("vmode").value;
-  const url = S.selected.length ? `/view?runs=${S.selected.join(",")}&mode=${mode}` : "/view";
+  const url = S.selected.length ? `/view?runs=${S.selected.join(",")}&mode=${S.mode}` : `/view?mode=${S.mode}`;
   $("viewer").src = url; $("open-tab").href = url;
   const names = S.selected.map((id) => S.runs.find((r) => r.id === id)?.name).filter(Boolean);
-  const vol = S.selected.slice().reverse().map((id) => S.runs.find((r) => r.id === id)).find((r) => r?.kind === "volume");
-  $("vmode-l").hidden = !vol;
-  $("viewing").textContent = vol && mode === "2d" ? `Viewing: ${names.join("  vs  ")}` : vol ? `Viewing (3D): ${vol.name}${names.length > 1 ? " (placements are shown alone)" : ""}` :
-    names.length ? `Viewing: ${names.join("  vs  ")}` : "Viewer: no run selected";
+  $("viewing").textContent = !names.length ? "No placement selected" :
+    S.mode === "layers" ? names.join("  vs  ") : names.at(-1) + (names.length > 1 ? "  (the 3D view shows one; Layers shows both)" : "");
 }
 
 refresh().catch((e) => status(e.message, true));

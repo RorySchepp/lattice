@@ -1219,7 +1219,7 @@ function renderNow() {
 }
 
 function setRuns(list) {
-  S.runs = list.map((x) => buildRun(x.name, x.schedule, x.findings));
+  S.runs = list.map((x) => buildRun(x.name, x.volume ?? x.schedule, x.findings ?? null));
   S.maxStep = Math.max(1, ...S.runs.map((r) => r.N));
   S.step = 0; S.spider = null; S.patch = null; S.fault = null;
   buildViews();
@@ -1234,8 +1234,8 @@ function loadFiles(files) {
       try {
         const j = JSON.parse(t);
         if (j.format === "lattice-viz") runs.push(...j.runs);
-        else if (j.format === "lattice-schedule" || j.format === "lattice-volume") runs.push({ name, schedule: j, findings: null });
-        else throw new Error("not a lattice-schedule or lattice-volume file");
+        else if (j.format === "lattice-volume") runs.push({ name, volume: j });
+        else throw new Error("not a placement (lattice-volume) file");
       } catch (e) { alert(`${name}: ${e.message}`); }
     }
     if (runs.length) setRuns(runs.slice(0, 2));

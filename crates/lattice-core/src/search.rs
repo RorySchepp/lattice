@@ -1,45 +1,39 @@
-//! M6: the board search (spec, "Choosing the board").
+//! The board search: which board of the family to pack a diagram on.
 //!
 //! 1. **Smallest size.** For each of the four column/row pattern pairs, the
-//!    smallest slot count `M` whose near-square board passes B1--B4 and the
-//!    exact feasibility test.
+//!    smallest slot count `M` whose near-square board passes B1--B4.
 //! 2. **Candidates.** For each pattern pair and slack factor
 //!    `sigma in {1, 1.25, 1.5, 2}`, every `(C, R)` with
 //!    `sigma M <= C R < sigma M + max(C, R)`, aspect ratio of the board between
 //!    1:4 and 4:1 and within the size limit, with each of the three port
-//!    placements; boards failing B1--B4 or the feasibility test are dropped.
-//! 3. **Screening.** Each candidate screened is compiled with the heuristic,
-//!    in parallel. The full search screens every candidate. The quick search
-//!    (the default) screens every candidate only when there are at most
-//!    [`QUICK_ALL`] (an option); otherwise it screens seed boards (the squarest board for
-//!    each pattern pair and slack), then every shape of the best seed's
-//!    pattern pair and slack, then walks to better neighbouring boards (two
-//!    slots either way, any placement) until none improves. A run that can
-//!    no longer beat the best volume so far is abandoned.
-//! 4. **Final.** The three candidates with the smallest heuristic volume are
-//!    compiled with the fallback as well (and the model, once there is one).
-//!    Every schedule is audited; the clean one with the smallest volume wins,
-//!    ties broken by fewer steps, then by the candidate order (pattern pair,
-//!    sigma, size, placement), so the result is deterministic.
+//!    placements; boards failing B1--B4 are dropped.
+//! 3. **Screening.** Each candidate screened is packed once, with the greedy
+//!    order, in parallel. The full search screens every candidate. The quick
+//!    search (the default) screens every candidate only when there are at
+//!    most [`QUICK_ALL`]; otherwise it screens seed boards (the squarest
+//!    board for each pattern pair and slack), then every shape of the best
+//!    seed's pattern pair and slack, then walks to better neighbouring boards
+//!    (two slots either way, any placement) until none improves. A packing
+//!    that can no longer beat the best volume so far is cut short.
+//! 4. **Final.** The candidates with the smallest screening volume (three by
+//!    default) are packed with every order of the portfolio. The smallest
+//!    volume wins, ties broken by fewer steps, then by the candidate order
+//!    (pattern pair, sigma, size, placement), so the result is deterministic.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::audit::audit;
 use crate::board::Board;
 use crate::diagram::Diagram;
-use crate::env::{Env, FixHandling, Settings};
 use crate::generate::{
     family, family_size, Factory, FamilySpec, Pattern, Placement, PATTERNS, PLACEMENTS,
 };
-use crate::heuristic;
-use crate::safety;
-use crate::schedule::Schedule;
+use crate::place::{self, Order, PlaceOptions, Placed};
 
 pub const SLACK: [f64; 4] = [1.0, 1.25, 1.5, 2.0];
 
 /// By default the quick search screens every candidate when there are at
-/// most this many (a fraction of a second on such small diagrams).
+/// most this many.
 pub const QUICK_ALL: usize = 300;
 
 #[derive(Clone, Debug)]
@@ -47,7 +41,8 @@ pub struct SearchOptions {
     pub n_t: usize,
     pub n_s: usize,
     pub factory: Factory,
-    pub fix: FixHandling,
+    /// Fixes done off the board (for comparison only).
+    pub external_fixes: bool,
     /// Size limit on the board (tiles), if any.
     pub max_width: Option<usize>,
     pub max_height: Option<usize>,
@@ -68,7 +63,7 @@ impl Default for SearchOptions {
             n_t: 2,
             n_s: 1,
             factory: Factory::FREE_MAGIC,
-            fix: FixHandling::Reserved,
+            external_fixes: false,
             max_width: None,
             max_height: None,
             finalists: 3,
@@ -88,15 +83,14 @@ pub struct Candidate {
     pub r: usize,
     pub placement: Placement,
     pub board: Board,
-    pub heuristic_steps: u32,
-    pub heuristic_volume: u64,
-    /// Steps the fallback takes on this board (finalists only).
-    pub fallback_steps: Option<u32>,
+    /// The screening packing (greedy order).
+    pub screen_steps: u32,
+    pub screen_volume: u64,
     pub finalist: bool,
-    /// The best clean schedule on this board: its steps, volume and policy.
+    /// The best packing on this board: its steps, volume and order.
     pub steps: u32,
     pub volume: u64,
-    pub policy: String,
+    pub order: String,
 }
 
 impl Candidate {
@@ -125,25 +119,21 @@ pub struct SmallestSize {
 #[derive(Clone, Debug)]
 pub struct SearchResult {
     pub smallest: Vec<SmallestSize>,
-    /// Every screened candidate, in candidate order.
+    /// Every screened candidate that packed, in candidate order.
     pub candidates: Vec<Candidate>,
     /// Index of the chosen candidate.
     pub best: usize,
-    /// The chosen schedule (complete, audited clean).
-    pub schedule: Schedule,
-    /// Every clean finalist schedule, the chosen one included.
-    pub finals: Vec<Final>,
-}
-
-/// One compiled finalist: a board (candidate index), a policy, its schedule.
-#[derive(Clone, Debug)]
-pub struct Final {
-    pub candidate: usize,
-    pub policy: String,
-    pub schedule: Schedule,
+    /// The chosen packing.
+    pub placed: Placed,
+    /// Each order's outcome on the chosen board.
+    pub log: place::OrderLog,
 }
 
 impl SearchResult {
+    pub fn board(&self) -> &Board {
+        &self.candidates[self.best].board
+    }
+
     /// A JSON summary: smallest sizes, every candidate, the choice.
     pub fn summary(&self) -> serde_json::Value {
         use serde_json::json;
@@ -162,13 +152,12 @@ impl SearchResult {
                     "placement": c.placement.to_string(),
                     "width": c.board.width,
                     "height": c.board.height,
-                    "heuristic_steps": c.heuristic_steps,
-                    "heuristic_volume": c.heuristic_volume,
-                    "fallback_steps": c.fallback_steps,
+                    "screen_steps": c.screen_steps,
+                    "screen_volume": c.screen_volume,
                     "finalist": c.finalist,
                     "steps": c.steps,
                     "volume": c.volume,
-                    "policy": c.policy,
+                    "order": c.order,
                 })
             })
             .collect();
@@ -181,17 +170,10 @@ impl SearchResult {
             "smallest": smallest,
             "candidates": cands,
             "best": self.best,
-            "steps": self.schedule.steps,
-            "volume": self.schedule.volume,
+            "steps": self.placed.steps,
+            "volume": self.placed.volume,
+            "order": self.placed.order,
         })
-    }
-
-    /// The fallback's schedule on the chosen board (for side-by-side viewing).
-    pub fn fallback_on_best(&self) -> Option<&Schedule> {
-        self.finals
-            .iter()
-            .find(|f| f.candidate == self.best && f.policy == "fallback")
-            .map(|f| &f.schedule)
     }
 }
 
@@ -234,23 +216,13 @@ fn io_ok(c: usize, r: usize, d: &Diagram) -> bool {
     r > 0 && c >= d.inputs.len().div_ceil(r) + d.outputs.len().div_ceil(r)
 }
 
-/// Build a family board and check B1--B4 and feasibility.
-fn build(s: &FamilySpec, d: &Diagram, settings: Settings) -> Option<Board> {
+/// Build a family board and check B1--B4.
+fn build(s: &FamilySpec) -> Option<Board> {
     let b = family(s).ok()?;
-    if !b.validate().is_empty() {
-        return None;
-    }
-    let env = Env::new(b.clone(), d.clone(), settings).ok()?;
-    env.fits().then_some(b)
+    b.validate().is_empty().then_some(b)
 }
 
-fn smallest(
-    cols: Pattern,
-    rows: Pattern,
-    d: &Diagram,
-    o: &SearchOptions,
-    settings: Settings,
-) -> Option<usize> {
+fn smallest(cols: Pattern, rows: Pattern, d: &Diagram, o: &SearchOptions) -> Option<usize> {
     let start = d.inputs.len() + d.outputs.len();
     let cap = start + d.n() + 16;
     for m in start.max(1)..=cap {
@@ -263,13 +235,7 @@ fn smallest(
         if !within(w, h, o) {
             continue;
         }
-        if build(
-            &spec(cols, rows, c, r, Placement::Spread, d, o),
-            d,
-            settings,
-        )
-        .is_some()
-        {
+        if build(&spec(cols, rows, c, r, Placement::Spread, d, o)).is_some() {
             return Some(c * r);
         }
     }
@@ -280,16 +246,17 @@ fn area(p: &Pending) -> u64 {
     (p.board.width * p.board.height) as u64
 }
 
-/// Compile the boards `idx` with the heuristic on `threads` threads. With a
-/// volume `beat`, a run is abandoned (`None`) once its volume must exceed it.
+/// Pack the boards `idx` once (greedy order) on `threads` threads. With a
+/// volume `beat`, a packing is cut short (`None`) once its volume must
+/// exceed it.
 fn screen(
     pending: &[Pending],
     idx: &[usize],
     beat: Option<u64>,
     d: &Diagram,
-    settings: Settings,
+    o: &SearchOptions,
     threads: usize,
-) -> Result<Vec<(usize, Option<u32>)>, String> {
+) -> Vec<(usize, Option<u32>)> {
     let threads = threads.clamp(1, idx.len().max(1));
     let next = AtomicUsize::new(0);
     let mut out = Vec::new();
@@ -301,12 +268,17 @@ fn screen(
                     loop {
                         let k = next.fetch_add(1, Ordering::Relaxed);
                         let Some(&i) = idx.get(k) else { break };
-                        let limit = beat.map_or(u32::MAX, |v| {
-                            u32::try_from(v / area(&pending[i])).unwrap_or(u32::MAX)
-                        });
-                        let r = Env::new(pending[i].board.clone(), d.clone(), settings)
-                            .and_then(|mut env| heuristic::run_limited(&mut env, limit))
-                            .map(|h| h.map(|h| h.steps));
+                        let limit =
+                            beat.map_or(0, |v| u32::try_from(v / area(&pending[i])).unwrap_or(0));
+                        let po = PlaceOptions {
+                            order: Order::Greedy,
+                            external_fixes: o.external_fixes,
+                            max_steps: limit,
+                            ..PlaceOptions::default()
+                        };
+                        let r = place::place(d, &pending[i].board, &po)
+                            .ok()
+                            .map(|p| p.steps);
                         got.push((i, r));
                     }
                     got
@@ -318,21 +290,21 @@ fn screen(
         }
     });
     out.sort_by_key(|x| x.0);
-    out.into_iter().map(|(i, r)| r.map(|r| (i, r))).collect()
+    out
 }
 
 /// Quick screening. Seeds: for each pattern pair and slack, the
 /// squarest board with the spread placement. Then every shape of the best
 /// seed's pattern pair and slack. Then, while it improves, every
 /// board within two slots per side of the best (same pattern pair, any
-/// placement), abandoning runs that cannot beat the best.
+/// placement), cutting short packings that cannot beat the best.
 fn quick_screen(
     pending: &[Pending],
     d: &Diagram,
-    settings: Settings,
+    o: &SearchOptions,
     threads: usize,
     screened: &mut [Option<u32>],
-) -> Result<(), String> {
+) {
     let mut tried = vec![false; pending.len()];
     let squareness = |p: &Pending| {
         let (w, h) = (p.board.width as f64, p.board.height as f64);
@@ -370,7 +342,7 @@ fn quick_screen(
             tried[i] = true;
         }
         let beat = best.map(|b| b.0);
-        for (i, r) in screen(pending, &batch, beat, d, settings, threads)? {
+        for (i, r) in screen(pending, &batch, beat, d, o, threads) {
             screened[i] = r;
             if let Some(s) = r {
                 if best.is_none_or(|b| key(i, s) < b) {
@@ -409,7 +381,6 @@ fn quick_screen(
             })
             .collect();
     }
-    Ok(())
 }
 
 struct Pending {
@@ -422,11 +393,8 @@ struct Pending {
     board: Board,
 }
 
-/// Run the whole search on a diagram (given as its JSON text).
-pub fn search(diagram_json: &str, o: &SearchOptions) -> Result<SearchResult, String> {
-    let d = Diagram::from_json(diagram_json)?;
-    let settings = Settings::with_fix(o.fix);
-
+/// Run the whole search on a diagram.
+pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
     // 1. Smallest size per pattern pair.
     let mut sizes = Vec::new();
     for cols in PATTERNS {
@@ -434,7 +402,7 @@ pub fn search(diagram_json: &str, o: &SearchOptions) -> Result<SearchResult, Str
             sizes.push(SmallestSize {
                 cols,
                 rows,
-                m: smallest(cols, rows, &d, o, settings),
+                m: smallest(cols, rows, d, o),
             });
         }
     }
@@ -457,7 +425,7 @@ pub fn search(diagram_json: &str, o: &SearchOptions) -> Result<SearchResult, Str
                         continue;
                     }
                     let a = (c * r) as f64;
-                    if a < lo || a >= lo + c.max(r) as f64 || !io_ok(c, r, &d) {
+                    if a < lo || a >= lo + c.max(r) as f64 || !io_ok(c, r, d) {
                         continue;
                     }
                     let (w, h) = family_size(sz.cols, sz.rows, c, r);
@@ -468,8 +436,7 @@ pub fn search(diagram_json: &str, o: &SearchOptions) -> Result<SearchResult, Str
                         if !seen.insert((sz.cols, sz.rows, c, r, pl)) {
                             continue;
                         }
-                        let s = spec(sz.cols, sz.rows, c, r, pl, &d, o);
-                        if let Some(board) = build(&s, &d, settings) {
+                        if let Some(board) = build(&spec(sz.cols, sz.rows, c, r, pl, d, o)) {
                             pending.push(Pending {
                                 cols: sz.cols,
                                 rows: sz.rows,
@@ -489,8 +456,7 @@ pub fn search(diagram_json: &str, o: &SearchOptions) -> Result<SearchResult, Str
         return Err("no candidate board passed the checks".into());
     }
 
-    // 3. Screening with the heuristic, in parallel: every candidate, or (quick)
-    // seeds and then neighbours of the best, abandoning runs that cannot win.
+    // 3. Screening: one packing per board, in parallel.
     let threads = if o.threads == 0 {
         std::thread::available_parallelism().map_or(1, |n| n.get())
     } else {
@@ -498,10 +464,10 @@ pub fn search(diagram_json: &str, o: &SearchOptions) -> Result<SearchResult, Str
     };
     let mut screened: Vec<Option<u32>> = vec![None; pending.len()];
     if !o.full && pending.len() > o.quick_all {
-        quick_screen(&pending, &d, settings, threads, &mut screened)?;
+        quick_screen(&pending, d, o, threads, &mut screened);
     } else {
         let all: Vec<usize> = (0..pending.len()).collect();
-        for (i, r) in screen(&pending, &all, None, &d, settings, threads)? {
+        for (i, r) in screen(&pending, &all, None, d, o, threads) {
             screened[i] = r;
         }
     }
@@ -517,69 +483,47 @@ pub fn search(diagram_json: &str, o: &SearchOptions) -> Result<SearchResult, Str
             r: p.r,
             placement: p.placement,
             board: p.board,
-            heuristic_steps: steps,
-            heuristic_volume: v,
-            fallback_steps: None,
+            screen_steps: steps,
+            screen_volume: v,
             finalist: false,
             steps,
             volume: v,
-            policy: "heuristic".into(),
+            order: Order::Greedy.label(),
         });
     }
+    if candidates.is_empty() {
+        return Err("no candidate board could be packed".into());
+    }
 
-    // 4. Final: the smallest heuristic volumes, with every policy, audited.
+    // 4. Final: every order on the best screened boards.
     let mut order: Vec<usize> = (0..candidates.len()).collect();
-    order.sort_by_key(|&i| {
-        (
-            candidates[i].heuristic_volume,
-            candidates[i].heuristic_steps,
-            i,
-        )
-    });
-    let mut best: Option<(u64, u32, usize, usize)> = None; // volume, steps, candidate, final
-    let mut finals: Vec<Final> = Vec::new();
+    order.sort_by_key(|&i| (candidates[i].screen_volume, candidates[i].screen_steps, i));
+    let po = PlaceOptions {
+        external_fixes: o.external_fixes,
+        ..PlaceOptions::default()
+    };
+    let mut best: Option<(u64, u32, usize, Placed, place::OrderLog)> = None;
     for &i in order.iter().take(o.finalists.max(1)) {
         let c = &mut candidates[i];
         c.finalist = true;
-        let mut on_board: Option<(u64, u32, usize)> = None;
-        for (k, policy) in ["heuristic", "fallback"].into_iter().enumerate() {
-            let mut env = Env::new(c.board.clone(), d.clone(), settings)?;
-            if policy == "heuristic" {
-                heuristic::run(&mut env)?;
-            } else {
-                let cap = 4 * safety::fallback_bound(&d, &c.board) + 10;
-                safety::fallback_finish(&mut env, cap)?;
-                c.fallback_steps = Some(env.steps_done());
-            }
-            let s = Schedule::from_env(&env, diagram_json)?;
-            if !(s.complete && audit(&c.board, &d, &s).is_empty()) {
-                continue;
-            }
-            // Best on this board: smaller volume, then fewer steps, then policy order.
-            if on_board.is_none_or(|b| (s.volume, s.steps, k) < b) {
-                on_board = Some((s.volume, s.steps, k));
-                c.steps = s.steps;
-                c.volume = s.volume;
-                c.policy = policy.into();
-            }
-            let key = (s.volume, s.steps, i);
-            if best.is_none_or(|b| key < (b.0, b.1, b.2)) {
-                best = Some((s.volume, s.steps, i, finals.len()));
-            }
-            finals.push(Final {
-                candidate: i,
-                policy: policy.into(),
-                schedule: s,
-            });
+        let (p, log) = place::place_best(d, &c.board, &po);
+        let Some(p) = p else { continue };
+        c.steps = p.steps;
+        c.volume = p.volume;
+        c.order.clone_from(&p.order);
+        if best
+            .as_ref()
+            .is_none_or(|b| (p.volume, p.steps, i) < (b.0, b.1, b.2))
+        {
+            best = Some((p.volume, p.steps, i, p, log));
         }
     }
-    let (_, _, bi, fi) = best.ok_or("no finalist produced a clean schedule (a bug)")?;
-    let schedule = finals[fi].schedule.clone();
+    let (_, _, bi, placed, log) = best.ok_or("no finalist board could be packed")?;
     Ok(SearchResult {
         smallest: sizes,
         candidates,
         best: bi,
-        schedule,
-        finals,
+        placed,
+        log,
     })
 }

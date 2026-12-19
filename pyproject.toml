@@ -14,7 +14,6 @@ dev = ["pytest"]
 
 [project.scripts]
 lattice-frontend = "lattice.frontend:main"
-lattice-check = "lattice.checker:main"
 lattice-check-volume = "lattice.volume_check:main"
 
 [tool.setuptools.packages.find]
