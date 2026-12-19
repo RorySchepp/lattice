@@ -260,6 +260,8 @@ struct Vol<'a> {
     /// Per tile, whether a neighbour tile is a T port (bit 0): T goals
     /// skip every other cell at once.
     near: Vec<u8>,
+    /// The tiles with a T port beside them (`near` bit 0).
+    port_near: Vec<u32>,
     w: usize,
     a: usize,
     top: u32,
@@ -303,6 +305,9 @@ struct Vol<'a> {
     sstamp: Vec<u32>,
     /// Per cell, for the reachability pre-check.
     cstamp: Vec<u32>,
+    /// Per cell: stamped with `tgen` when a search's `stop` may accept it.
+    tstamp: Vec<u32>,
+    tgen: u32,
     spar: Vec<u32>,
     ssrc: Vec<u32>,
     /// Weighted search: cost so far per state (valid while stamped).
@@ -401,6 +406,9 @@ impl<'a> Vol<'a> {
             o: o.clone(),
             window,
             am: fdiv_magic(a as u32),
+            port_near: (0..a as u32)
+                .filter(|&xy| near[xy as usize] & 1 != 0)
+                .collect(),
             near,
             edges: (0..a)
                 .map(|xy| {
@@ -438,6 +446,8 @@ impl<'a> Vol<'a> {
             memo_gen: std::cell::Cell::new(1),
             sstamp: Vec::new(),
             cstamp: Vec::new(),
+            tstamp: Vec::new(),
+            tgen: 0,
             spar: Vec::new(),
             ssrc: Vec::new(),
             sdist: Vec::new(),
@@ -483,6 +493,10 @@ impl<'a> Vol<'a> {
     fn t_of(&self, c: u32) -> u32 {
         fdiv(c, self.am) + 1
     }
+    /// Is cell `c` in a layer below `t` (`t_of(c) < t`, without the division)?
+    fn below(&self, c: u32, t: u32) -> bool {
+        c < t.saturating_sub(1) * self.a as u32
+    }
     fn xy_of(&self, c: u32) -> u32 {
         c - fdiv(c, self.am) * self.a as u32
     }
@@ -497,6 +511,7 @@ impl<'a> Vol<'a> {
         }
         self.sstamp.extend(std::iter::repeat_n(0, 9 * self.a));
         self.cstamp.extend(std::iter::repeat_n(0, self.a));
+        self.tstamp.extend(std::iter::repeat_n(0, self.a));
         self.spar.extend(std::iter::repeat_n(NONE, 9 * self.a));
         self.ssrc.extend(std::iter::repeat_n(NONE, 9 * self.a));
         self.sdist.extend(std::iter::repeat_n(0.0, 9 * self.a));
@@ -1046,17 +1061,32 @@ impl<'a> Vol<'a> {
     /// cells of `v` (each link a new path may leave by) or `seeds`
     /// (`(cell, face, frame)`: a path that starts at a goal). Stops at the
     /// first state `stop(cell, incoming face, frame)` accepts.
+    ///
+    /// `targets`, when given, holds every cell `stop` may accept (and maybe
+    /// more); `stop` is then asked only about those.
     fn search(
         &mut self,
         v: u32,
         seeds: &[(u32, u8, u8)],
         tmin: u32,
+        targets: Option<&[u32]>,
         mut stop: impl FnMut(&Self, u32, u8, u8) -> bool,
     ) -> Option<u32> {
         self.fresh();
-        if !self.reachable(v, seeds, tmin, &mut stop) {
+        if !self.reachable(v, seeds, tmin, targets, &mut stop) {
             return None;
         }
+        self.tgen += 1;
+        let tg = self.tgen;
+        if let Some(ts) = targets {
+            for &c in ts {
+                self.tstamp[c as usize] = tg;
+            }
+        }
+        let all = targets.is_none();
+        let mut stop = |s: &Self, c: u32, inf: u8, fr: u8| {
+            (all || s.tstamp[c as usize] == tg) && stop(s, c, inf, fr)
+        };
         if let Some(w) = self.o.height_weight {
             return self.search_weighted(v, seeds, tmin, w, stop);
         }
@@ -1082,7 +1112,7 @@ impl<'a> Vol<'a> {
                         continue;
                     }
                     let Some(n) = self.nb(c, f) else { continue };
-                    if self.t_of(n) < tmin || !self.free(v, n) {
+                    if self.below(n, tmin) || !self.free(v, n) {
                         continue;
                     }
                     if let Some(s) = self.add_leg(c, f) {
@@ -1120,7 +1150,7 @@ impl<'a> Vol<'a> {
                     continue;
                 }
                 let Some(n) = self.nb(c, f) else { continue };
-                if self.t_of(n) < tmin || !self.free(v, n) {
+                if self.below(n, tmin) || !self.free(v, n) {
                     continue;
                 }
                 let s2 = flip(s, tc(a_in, f / 2));
@@ -1215,7 +1245,7 @@ impl<'a> Vol<'a> {
                         continue;
                     }
                     let Some(n) = self.nb(c, f) else { continue };
-                    if self.t_of(n) < tmin || !self.free(v, n) {
+                    if self.below(n, tmin) || !self.free(v, n) {
                         continue;
                     }
                     if let Some(s) = self.add_leg(c, f) {
@@ -1249,7 +1279,7 @@ impl<'a> Vol<'a> {
                     continue;
                 }
                 let Some(n) = self.nb(c, f) else { continue };
-                if self.t_of(n) < tmin || !self.free(v, n) {
+                if self.below(n, tmin) || !self.free(v, n) {
                     continue;
                 }
                 let s2 = flip(s, tc(a_in, f / 2));
@@ -1263,13 +1293,26 @@ impl<'a> Vol<'a> {
 
     /// Cheap necessary condition for [`Self::search`]: is a cell that
     /// `stop` could accept (frames ignored) reachable at all?
+    ///
+    /// `targets`, when given, holds every cell `stop` could accept (and
+    /// maybe more): when none of them is a free cell of the window that
+    /// `stop` accepts, nothing is reachable, and the flood is skipped.
     fn reachable(
         &mut self,
         v: u32,
         seeds: &[(u32, u8, u8)],
         tmin: u32,
+        targets: Option<&[u32]>,
         stop: &mut impl FnMut(&Self, u32, u8, u8) -> bool,
     ) -> bool {
+        if let Some(ts) = targets {
+            let any = ts
+                .iter()
+                .any(|&c| self.t_of(c) >= tmin && self.free(v, c) && stop(self, c, 6, FREE));
+            if !any {
+                return false;
+            }
+        }
         self.gen += 1;
         let gen = self.gen;
         let mut q = VecDeque::new();
@@ -1281,7 +1324,7 @@ impl<'a> Vol<'a> {
                 }
                 for f in 0..6u8 {
                     if let Some(n) = self.nb(c, f) {
-                        if self.t_of(n) >= tmin && self.free(v, n) && self.cstamp[n as usize] != gen
+                        if !self.below(n, tmin) && self.free(v, n) && self.cstamp[n as usize] != gen
                         {
                             self.cstamp[n as usize] = gen;
                             q.push_back(n);
@@ -1303,7 +1346,7 @@ impl<'a> Vol<'a> {
             }
             for f in 0..6u8 {
                 if let Some(n) = self.nb(c, f) {
-                    if self.t_of(n) >= tmin && self.free(v, n) && self.cstamp[n as usize] != gen {
+                    if !self.below(n, tmin) && self.free(v, n) && self.cstamp[n as usize] != gen {
                         self.cstamp[n as usize] = gen;
                         q.push_back(n);
                     }
@@ -1311,6 +1354,37 @@ impl<'a> Vol<'a> {
             }
         }
         false
+    }
+
+    /// Push every cell of layers `tmin..=top` where goal `g` (step bound
+    /// `lb`) could be met by a new path cell: beside a T port from step
+    /// `lb` on, or beside the wire's other spider. `false` (nothing pushed
+    /// that counts) for goals met beside a lane, which are everywhere.
+    fn goal_cells(&self, v: u32, g: Goal, lb: u32, tmin: u32, out: &mut Vec<u32>) -> bool {
+        match g {
+            Goal::T => {
+                for t in lb.max(tmin)..=self.top {
+                    out.extend(self.port_near.iter().map(|&xy| self.cell(xy, t)));
+                }
+                true
+            }
+            Goal::Wire(wi) => {
+                let u = self.d.other(wi, v);
+                for &o in &self.sp[u as usize].cells {
+                    if self.t_of(o) >= tmin {
+                        out.extend((0..4u8).filter_map(|f| self.nb(o, f)));
+                    }
+                }
+                true
+            }
+            Goal::S | Goal::Fix => false,
+        }
+    }
+
+    /// The cells of the top layer (where a column may start).
+    fn top_cells(&self, out: &mut Vec<u32>) {
+        let top = self.top;
+        out.extend((0..self.a as u32).map(|xy| self.cell(xy, top)));
     }
 
     /// A free cell `v` may route through.
@@ -1540,23 +1614,29 @@ impl<'a> Vol<'a> {
             for g in goals.clone() {
                 let lb = lb_of(g, fix_lb);
                 let mut seeds: Vec<(u32, u8, u8)> = Vec::new();
-                for t in tmin..=self.top {
-                    for xy in 0..self.a as u32 {
-                        let c = self.cell(xy, t);
-                        if !self.free(v, c) {
-                            continue;
-                        }
-                        let (ps, k) = self.partners(v, c, g, lb);
-                        for &(f, p) in &ps[..k] {
-                            let s = match g {
-                                Goal::Wire(wi) => match self.add_leg(p, f ^ 1) {
-                                    None => continue,
-                                    Some(r) => flip(r, u8::from(self.d.wires[wi as usize].2)),
-                                },
-                                _ => FREE,
-                            };
-                            seeds.push((c, f, s));
-                        }
+                // Only cells beside the goal can meet it: list those when the
+                // goal allows, in cell order (layer, then tile) like the scan.
+                let mut cand = Vec::new();
+                if self.goal_cells(v, g, lb, tmin, &mut cand) {
+                    cand.sort_unstable();
+                    cand.dedup();
+                } else {
+                    cand.extend(self.cell(0, tmin)..self.cell(0, self.top + 1));
+                }
+                for c in cand {
+                    if !self.free(v, c) {
+                        continue;
+                    }
+                    let (ps, k) = self.partners(v, c, g, lb);
+                    for &(f, p) in &ps[..k] {
+                        let s = match g {
+                            Goal::Wire(wi) => match self.add_leg(p, f ^ 1) {
+                                None => continue,
+                                Some(r) => flip(r, u8::from(self.d.wires[wi as usize].2)),
+                            },
+                            _ => FREE,
+                        };
+                        seeds.push((c, f, s));
                     }
                 }
                 if seeds.is_empty() {
@@ -1564,7 +1644,14 @@ impl<'a> Vol<'a> {
                 }
                 // Nearest pair: from this goal's cells to any other goal (or a column).
                 let others: Vec<Goal> = goals.iter().copied().filter(|&x| x != g).collect();
-                let hit = self.search(v, &seeds, tmin, |s, c, inf, fr| {
+                let mut ts = Vec::new();
+                let all = others
+                    .iter()
+                    .all(|&o| self.goal_cells(v, o, lb_of(o, fix_lb), tmin, &mut ts));
+                if need_col {
+                    self.top_cells(&mut ts);
+                }
+                let hit = self.search(v, &seeds, tmin, all.then_some(&ts[..]), |s, c, inf, fr| {
                     others.iter().any(|&o| {
                         let (ps, k) = s.partners(v, c, o, lb_of(o, fix_lb));
                         ps[..k].iter().any(|&(f, p)| s.meet_new(inf, fr, f, o, p))
@@ -1632,7 +1719,11 @@ impl<'a> Vol<'a> {
                 .copied()
                 .filter(|g| !(defer && state(g)))
                 .collect();
-            let hit = self.search(v, &[], tmin, |s, c, inf, fr| {
+            let mut ts = Vec::new();
+            let all = gs
+                .iter()
+                .all(|&o| self.goal_cells(v, o, lb_of(o, fix_lb), tmin, &mut ts));
+            let hit = self.search(v, &[], tmin, all.then_some(&ts[..]), |s, c, inf, fr| {
                 gs.iter().any(|&o| {
                     let (ps, k) = s.partners(v, c, o, lb_of(o, fix_lb));
                     ps[..k].iter().any(|&(f, p)| s.meet_new(inf, fr, f, o, p))
@@ -1693,8 +1784,11 @@ impl<'a> Vol<'a> {
                             c
                         }
                         None => {
-                            let hit =
-                                self.search(v, &[], tmin, |s, c, inf, fr| s.col_new(v, c, inf, fr));
+                            let mut ts = Vec::new();
+                            self.top_cells(&mut ts);
+                            let hit = self.search(v, &[], tmin, Some(&ts[..]), |s, c, inf, fr| {
+                                s.col_new(v, c, inf, fr)
+                            });
                             hit.map(|st| {
                                 self.claim_path(v, st, &mut m);
                                 st / 9
@@ -2257,29 +2351,30 @@ impl<'a> Vol<'a> {
             .filter(|&c| self.owner[c as usize] != NONE)
             .collect();
         let zero = (self.owner.len() * 6) as u32;
-        let mut up: HashMap<u32, (u32, u8)> = HashMap::new();
-        fn find(up: &mut HashMap<u32, (u32, u8)>, x: u32) -> (u32, u8) {
-            let mut path = Vec::new();
-            let mut y = x;
-            loop {
-                let (p, _) = *up.entry(y).or_insert((y, 0));
-                if p == y {
-                    break;
-                }
-                path.push(y);
-                y = p;
+        // Parity union-find over links (cell * 6 + face) and `zero`: per
+        // entry its parent and its parity to the parent.
+        let mut up: Vec<(u32, u8)> = (0..=zero).map(|x| (x, 0)).collect();
+        // The root of `x` and `x`'s parity to it; every entry on the way
+        // then points at the root.
+        fn find(up: &mut [(u32, u8)], x: u32) -> (u32, u8) {
+            let (mut y, mut px) = (x, 0u8);
+            while up[y as usize].0 != y {
+                px ^= up[y as usize].1;
+                y = up[y as usize].0;
             }
             let root = y;
-            let mut acc = 0u8;
-            for &z in path.iter().rev() {
-                acc ^= up[&z].1;
-                up.insert(z, (root, acc));
+            let (mut y, mut p) = (x, px);
+            while y != root {
+                let (next, py) = up[y as usize];
+                up[y as usize] = (root, p);
+                p ^= py;
+                y = next;
             }
-            (root, if x == root { 0 } else { up[&x].1 })
+            (root, px)
         }
         let mut conflicts = 0usize;
         let mut first = None;
-        let mut unite = |up: &mut HashMap<u32, (u32, u8)>, x: u32, y: u32, rel: u8, c: u32| {
+        let mut unite = |up: &mut [(u32, u8)], x: u32, y: u32, rel: u8, c: u32| {
             let (rx, px) = find(up, x);
             let (ry, py) = find(up, y);
             if rx == ry {
@@ -2288,9 +2383,9 @@ impl<'a> Vol<'a> {
                     first.get_or_insert(c);
                 }
             } else if ry == zero {
-                up.insert(rx, (ry, px ^ py ^ rel));
+                up[rx as usize] = (ry, px ^ py ^ rel);
             } else {
-                up.insert(ry, (rx, px ^ py ^ rel));
+                up[ry as usize] = (rx, px ^ py ^ rel);
             }
         };
         for &c in &cells {
@@ -2335,13 +2430,13 @@ impl<'a> Vol<'a> {
         // Free components default to 0; flipped where a spider needs a Z.
         let mut flipped: std::collections::HashSet<u32> = std::collections::HashSet::new();
         let mut kinds: HashMap<u32, [u8; 3]> = HashMap::new();
-        let kind_of = |up: &mut HashMap<u32, (u32, u8)>,
+        let kind_of = |up: &mut [(u32, u8)],
                        flipped: &std::collections::HashSet<u32>,
                        c: u32|
          -> ([u8; 3], Option<u32>) {
             let m = self.legmask(c);
             let faces: Vec<u8> = (0..6u8).filter(|&f| m >> f & 1 != 0).collect();
-            let bit = |up: &mut HashMap<u32, (u32, u8)>, f: u8| {
+            let bit = |up: &mut [(u32, u8)], f: u8| {
                 let (r, p) = find(up, c * 6 + u32::from(f));
                 (p ^ u8::from(flipped.contains(&r)), r)
             };
