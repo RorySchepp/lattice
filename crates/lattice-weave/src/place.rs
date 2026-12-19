@@ -975,9 +975,10 @@ impl<'a> Vol<'a> {
     /// needs a box: across a Hadamard pipe the letters on the other two axes
     /// swap, so of two blocks of one colour one would have equal x and y
     /// letters (TQEC cannot build a Hadamard pipe there). The box is `c`, a
-    /// path end with one link (not along the other spatial axis): with the
-    /// pipe it has two links, takes no more, and its frame is pinned so its
-    /// letters are the other colour (a two-link block: an identity). The
+    /// path end whose one link is a plain pipe of `v`'s own (not along the
+    /// other spatial axis): with the pipe it has two links, takes no more,
+    /// and its frame is pinned so its letters are the other colour (a
+    /// two-link block: an identity on `v`'s line). The
     /// partner takes no link along the other spatial axis from then on.
     fn meet_own(&self, c: u32, f: u8, g: Goal, p: u32) -> bool {
         let Some(s) = self.add_leg(c, f) else {
@@ -991,7 +992,10 @@ impl<'a> Vol<'a> {
                     let i = c as usize;
                     let m = self.legmask(c);
                     let o = 1 - f / 2;
-                    (self.pm[i] | self.wm[i] | self.im[i]).count_ones() == 1
+                    // One link, a plain pipe of v's own: with the wire the
+                    // box is an identity on v's line.
+                    self.pm[i].count_ones() == 1
+                        && self.wm[i] | self.im[i] == 0
                         && m.count_ones() == 1
                         && axes(m) >> o & 1 == 0
                         && axes(self.legmask(p)) >> o & 1 == 0
