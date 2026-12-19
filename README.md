@@ -115,8 +115,9 @@ weave-tqec schedule.json -o blocks.tqec.json
 weave-tqec schedule.json --check --stim always
 ```
 
-The Stim check can say "not run" where TQEC has not built a feature yet (a
-port it fills with a Y-basis state). TQEC's GitHub code (6a88133) also
+The Stim check says "not run" where TQEC has not built a feature yet: to
+simulate, TQEC fills some ports with Y-basis states, which it cannot yet
+compile or join to a port beside a block. TQEC's GitHub code (6a88133) also
 compiles a four-block chain wrongly (a Hadamard pipe along y, a pipe one
 step down, a pipe along x): TQEC accepts it and its own ZX reading is
 right, but its compiled observable is not deterministic in Stim

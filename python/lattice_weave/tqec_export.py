@@ -347,6 +347,10 @@ def stim_check(g, k: int = 1, shots: int = 64) -> tuple[list[str], str | None]:
             # e.g. a port filled with a Y-basis state: TQEC has no Y cube yet.
             return out, f"TQEC cannot compile it yet: {str(e)[:120]}"
         except Exception as e:  # noqa: BLE001 - TQEC's own refusal is the finding
+            if "Y" in str(e) and "non-timelike" in str(e):
+                # TQEC filled a port beside a block with a Y-basis state,
+                # which it can only join along t.
+                return out, f"TQEC cannot compile it yet: {str(e)[:120]}"
             return [f"TQEC could not compile it: {type(e).__name__}: {str(e)[:200]}"], None
         det, ob = c.compile_detector_sampler().sample(shots, separate_observables=True)
         if det.any() or ob.any():
