@@ -18,6 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use crate::board::Board;
 use crate::diagram::Diagram;
@@ -190,11 +191,12 @@ impl Ctx<'_> {
         (fits && b.validate().is_empty()).then_some(b)
     }
 
-    /// The near-square board with the fewest slots for a pattern pair.
-    fn seed(&self, cols: Pattern, rows: Pattern) -> Option<(Key, Board)> {
+    /// The near-square board with at least `slots` slots (the fewest that
+    /// fit) for a pattern pair.
+    fn seed(&self, cols: Pattern, rows: Pattern, slots: usize) -> Option<(Key, Board)> {
         let io = self.d.inputs.len() + self.d.outputs.len();
         let even = |x: usize, p: Pattern| x.div_ceil(step(p)) * step(p);
-        for m in io.max(1)..=io + self.d.n() + 16 {
+        for m in slots.max(io).max(1)..=slots.max(io) + self.d.n() + 16 {
             let c = even((m as f64).sqrt().ceil() as usize, cols);
             let r = even(m.div_ceil(c), rows);
             let k = Key {
@@ -241,16 +243,19 @@ impl Ctx<'_> {
     }
 }
 
-/// Pack each board once (greedy order) on `threads` threads. With a volume
-/// `beat`, a packing is cut short (`None`) once its volume must exceed it.
+/// Pack each board once (greedy order) on `threads` threads, the biggest
+/// boards first. A pack stops (`None`) once its volume must exceed `beat`,
+/// which every finished pack lowers.
 fn screen(
     boards: &[(Key, Board)],
-    beat: Option<u64>,
+    beat: &Arc<AtomicU64>,
     d: &Diagram,
     o: &SearchOptions,
     threads: usize,
 ) -> Vec<Option<u32>> {
     let threads = threads.clamp(1, boards.len().max(1));
+    let mut todo: Vec<usize> = (0..boards.len()).collect();
+    todo.sort_by_key(|&i| (std::cmp::Reverse(boards[i].1.width * boards[i].1.height), i));
     let next = AtomicUsize::new(0);
     let mut out = vec![None; boards.len()];
     std::thread::scope(|sc| {
@@ -258,16 +263,19 @@ fn screen(
             .map(|_| {
                 sc.spawn(|| {
                     let mut got = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some((_, b)) = boards.get(i) else { break };
-                        let area = (b.width * b.height) as u64;
+                    while let Some(&i) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let b = &boards[i].1;
                         let po = PlaceOptions {
                             order: Order::Greedy,
                             external_fixes: o.external_fixes,
-                            max_steps: beat.map_or(0, |v| u32::try_from(v / area).unwrap_or(0)),
+                            max_steps: 0,
+                            beat: Some(beat.clone()),
                         };
-                        got.push((i, place::place(d, b, &po).ok().map(|p| p.steps)));
+                        let r = place::place(d, b, &po).ok();
+                        if let Some(p) = &r {
+                            beat.fetch_min(p.volume, Ordering::Relaxed);
+                        }
+                        got.push((i, r.map(|p| p.steps)));
                     }
                     got
                 })
@@ -302,20 +310,30 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
         o.threads
     };
 
+    let beat = Arc::new(AtomicU64::new(u64::MAX));
     let mut tried: HashSet<Key> = HashSet::new();
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut best: Option<(u64, u32, usize)> = None;
     let mut batch: Vec<(Key, Board)> = PATTERNS
         .iter()
         .flat_map(|&c| PATTERNS.iter().map(move |&r| (c, r)))
-        .filter_map(|(c, r)| cx.seed(c, r))
+        .flat_map(|(c, r)| {
+            // The smallest board, and one with twice the slots: a roomy
+            // board packs fast and gives a volume to beat at once, which
+            // stops the slow packs of cramped boards early.
+            let io = d.inputs.len() + d.outputs.len();
+            [cx.seed(c, r, 0), cx.seed(c, r, 2 * io)]
+        })
+        .flatten()
         .collect();
+    batch.sort_by_key(|x| x.0);
+    batch.dedup_by_key(|x| x.0);
     if batch.is_empty() {
         return Err("the diagram fits no board of the family within the limits".into());
     }
     while !batch.is_empty() {
         tried.extend(batch.iter().map(|x| x.0));
-        let res = screen(&batch, best.map(|b| b.0), d, o, threads);
+        let res = screen(&batch, &beat, d, o, threads);
         let before = best;
         for ((key, board), r) in batch.into_iter().zip(res) {
             let Some(steps) = r else { continue };
@@ -365,7 +383,6 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
         .iter()
         .flat_map(|&i| (0..orders.len()).map(move |j| (i, j)))
         .collect();
-    let beat = AtomicU64::new(best.map_or(u64::MAX, |b| b.0));
     let next = AtomicUsize::new(0);
     let mut done: Vec<(usize, usize, Result<Placed, String>)> = Vec::new();
     std::thread::scope(|sc| {
@@ -375,16 +392,11 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
                     let mut got = Vec::new();
                     while let Some(&(i, j)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
                         let b = &candidates[i].board;
-                        let area = (b.width * b.height) as u64;
-                        let lim = beat.load(Ordering::Relaxed);
                         let po = PlaceOptions {
                             order: orders[j].clone(),
                             external_fixes: o.external_fixes,
-                            max_steps: if lim == u64::MAX {
-                                0
-                            } else {
-                                u32::try_from(lim / area).unwrap_or(0).max(1)
-                            },
+                            max_steps: 0,
+                            beat: Some(beat.clone()),
                         };
                         let r = place::place(d, b, &po);
                         if let Ok(p) = &r {

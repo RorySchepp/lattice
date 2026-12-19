@@ -138,6 +138,10 @@ pub struct PlaceOptions {
     /// Give up once more than this many layers are needed (0: no limit),
     /// so a board search can drop boards that cannot win.
     pub max_steps: u32,
+    /// Give up once the volume must exceed this shared bound, which other
+    /// packs running at the same time may lower (a board search's best so
+    /// far). A pack whose volume would tie or beat it is never stopped.
+    pub beat: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Default for PlaceOptions {
@@ -146,6 +150,7 @@ impl Default for PlaceOptions {
             order: Order::Greedy,
             external_fixes: false,
             max_steps: 0,
+            beat: None,
         }
     }
 }
@@ -1959,6 +1964,12 @@ impl<'a> Vol<'a> {
         loop {
             if self.o.max_steps > 0 && self.top > self.o.max_steps {
                 return Err(format!("over the limit of {} steps", self.o.max_steps));
+            }
+            if let Some(b) = &self.o.beat {
+                let lim = b.load(std::sync::atomic::Ordering::Relaxed);
+                if u64::from(self.top) * self.a as u64 > lim {
+                    return Err(format!("over the volume to beat ({lim})"));
+                }
             }
             self.settle();
             if (0..self.sp.len()).all(|v| {
