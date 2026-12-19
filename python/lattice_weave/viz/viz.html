@@ -387,16 +387,36 @@ function drawBoard(r, view) {
     if (ts >= 16) { g.fillStyle = through ? "#ffffff" : col.ink; g.font = `600 ${Math.max(7, Math.floor(ts * 0.38))}px system-ui`; g.fillText(String(c.v), X(t) + ts / 2, Y(t) + ts / 2); }
     if (S.spider === c.v) { g.strokeStyle = col.sel; g.lineWidth = 2.5; g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3); }
   }
-  // Pipes inside the step: thin inside a spider, thick for a wire.
-  g.lineCap = "round";
+  // Pipes inside the step: a spider's joined cells merge into one shape
+  // across their shared edge (a gap between touching cells: not joined).
+  // A wire between two spiders is a bar across the shared edge: solid for
+  // a plain wire, dashed in the Hadamard colour for a Hadamard wire.
   for (const p of r.pipes[step] || []) {
-    const ax = X(p.a) + ts / 2, ay = Y(p.a) + ts / 2, bx = X(p.b) + ts / 2, by = Y(p.b) + ts / 2;
-    g.strokeStyle = p.had ? col.hadamard : col.plain;
-    g.lineWidth = p.wire != null ? Math.max(2, ts * 0.12) : Math.max(1, ts * 0.05);
-    g.setLineDash(p.had ? [Math.max(2, ts * 0.1), Math.max(2, ts * 0.08)] : []);
-    g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+    const ca = L.get(p.a), cb = L.get(p.b);
+    if (!ca || !cb) continue;
+    const ax = X(p.a), ay = Y(p.a), bx = X(p.b), by = Y(p.b), horiz = ay === by;
+    const ex = horiz ? Math.max(ax, bx) : ax, ey = horiz ? ay : Math.max(ay, by); // the shared edge's tile corner
+    if (p.wire == null) {
+      const thr = (t) => r.fromPrev[step]?.has(t) || r.toNext[step]?.has(t);
+      const fill = thr(p.a) || thr(p.b);
+      g.fillStyle = fill ? css(colourOf(ca.v)) : css("--surface-1");
+      g.globalAlpha = fill ? (r.tiles[p.a] === "S" && r.tiles[p.b] === "S" ? 0.95 : 0.6) : 1;
+      const inset = pad + Math.max(2, ts * 0.15);
+      if (horiz) g.fillRect(ex - pad - 1, ey + inset, 2 * pad + 2, ts - 2 * inset);
+      else g.fillRect(ex + inset, ey - pad - 1, ts - 2 * inset, 2 * pad + 2);
+      g.globalAlpha = 1;
+      if (!fill) { g.strokeStyle = css(colourOf(ca.v)); g.lineWidth = Math.max(2, ts * 0.1); g.beginPath();
+        if (horiz) { g.moveTo(ex - pad - 1, ey + inset); g.lineTo(ex + pad + 1, ey + inset); g.moveTo(ex - pad - 1, ey + ts - inset); g.lineTo(ex + pad + 1, ey + ts - inset); }
+        else { g.moveTo(ex + inset, ey - pad - 1); g.lineTo(ex + inset, ey + pad + 1); g.moveTo(ex + ts - inset, ey - pad - 1); g.lineTo(ex + ts - inset, ey + pad + 1); }
+        g.stroke(); }
+    } else {
+      g.strokeStyle = p.had ? col.hadamard : col.plain; g.lineWidth = Math.max(3, ts * 0.16);
+      g.setLineDash(p.had ? [Math.max(2, ts * 0.1), Math.max(2, ts * 0.07)] : []);
+      g.beginPath();
+      if (horiz) { g.moveTo(ex, ey + ts * 0.2); g.lineTo(ex, ey + ts * 0.8); } else { g.moveTo(ex + ts * 0.2, ey); g.lineTo(ex + ts * 0.8, ey); }
+      g.stroke(); g.setLineDash([]);
+    }
   }
-  g.setLineDash([]);
   // Injections: from the port or source to the cell.
   for (const x of r.inj[step] || []) {
     g.strokeStyle = x.kind === "T" ? css("--series-4") : css("--series-3"); g.lineWidth = Math.max(2, ts * 0.12);
@@ -848,7 +868,7 @@ function buildViews() {
       <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps, volume ${(r.sch.volume ?? 0).toLocaleString()}, ${T} T factor${T === 1 ? "y" : "ies"}${T ? ` (period ${r.factories[0].period})` : ""}, ${r.sSrc.size} S source${r.sSrc.size === 1 ? "" : "s"}</span></div>
       <div class="card wide" data-k="findings"></div>
       <div class="card wide"><h2>Board <span class="muted">step <span data-k="bstep"></span></span></h2><div style="overflow:auto"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>filled: a cell that carries on through time (bar at the top: into the next step; at the bottom: from the step before)</span><span><i class="sw" style="border:2px solid var(--series-1)"></i>outline: a cell only in this step</span><span><i class="sw line" style="background:var(--plain)"></i>plain pipe</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--hadamard) 0 4px,transparent 4px 6px)"></i>Hadamard pipe</span><span><i class="sw" style="background:var(--series-4)"></i>T factory Tn, outlined (solid: full) · pn: its port, ● when its state is waiting</span><span><i class="sw line" style="background:var(--series-3)"></i>S state</span><span>▶ input · dashed: output</span></div>
+        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>filled: a cell that carries on through time (bar at the top: into the next step; at the bottom: from the step before)</span><span><i class="sw" style="border:2px solid var(--series-1)"></i>outline: a cell only in this step</span><span>cells merged across an edge: joined in the step (a gap: not joined)</span><span><i class="sw line" style="background:var(--plain)"></i>plain wire</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--hadamard) 0 4px,transparent 4px 6px)"></i>Hadamard wire (bar across the shared edge)</span><span><i class="sw" style="background:var(--series-4)"></i>T factory Tn, outlined (solid: full) · pn: its port, ● when its state is waiting</span><span><i class="sw line" style="background:var(--series-3)"></i>S state</span><span>▶ input · dashed: output</span></div>
         <div data-k="steptable" style="margin-top:8px"></div></div>
       <div class="card wide"><h2>Schedule <span class="muted" data-k="instrhead"></span></h2><div data-k="instr"></div></div>
       <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
