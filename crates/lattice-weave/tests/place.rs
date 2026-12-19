@@ -188,3 +188,43 @@ fn placement_is_deterministic() {
         assert_eq!(at(given), at(Order::Index), "{name}");
     }
 }
+
+#[test]
+fn search_starts_from_given_seeds() {
+    use lattice_weave::generate::Pattern;
+    use lattice_weave::search::Key;
+    let text = fs::read_to_string("tests/fixtures/diagrams/clifford-q4-s1.json").unwrap();
+    let d = Diagram::from_json(&text).unwrap();
+    let seed = Key {
+        cols: Pattern::Paired,
+        rows: Pattern::Single,
+        c: 6,
+        r: 4,
+        n_t: 99,
+    };
+    let o = SearchOptions {
+        seeds: vec![seed],
+        ..SearchOptions::default()
+    };
+    let r = search::search(&d, &o).unwrap();
+    // The walk starts at the seed (its n_t set by the search) and only
+    // moves to neighbours, so every board keeps the seed's patterns.
+    let first = r.candidates[0].key;
+    assert_eq!(
+        (first.cols, first.rows, first.c, first.r),
+        (seed.cols, seed.rows, 6, 4)
+    );
+    assert_eq!(first.n_t, 2);
+    assert!(r
+        .candidates
+        .iter()
+        .all(|c| (c.key.cols, c.key.rows) == (seed.cols, seed.rows)));
+    // A seed that makes no board falls back to the built-in seeds.
+    let o = SearchOptions {
+        seeds: vec![Key { c: 0, ..seed }],
+        ..SearchOptions::default()
+    };
+    let dflt = search::search(&d, &SearchOptions::default()).unwrap();
+    let fell = search::search(&d, &o).unwrap();
+    assert_eq!(fell.placed.volume, dflt.placed.volume);
+}

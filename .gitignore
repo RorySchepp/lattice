@@ -8,3 +8,5 @@ __pycache__/
 target/
 node_modules/
 python/lattice_weave/*.so
+data/
+models/

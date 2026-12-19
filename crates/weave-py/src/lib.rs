@@ -13,7 +13,7 @@ use lattice_weave::board::FACTORY_PERIOD;
 use lattice_weave::diagram::Diagram;
 use lattice_weave::generate::{self, FamilySpec, Pattern};
 use lattice_weave::place::{self as packer, Order, OrderLog, PlaceOptions};
-use lattice_weave::search::{self as board_search, SearchOptions};
+use lattice_weave::search::{self as board_search, Key, SearchOptions};
 use lattice_weave::Board;
 
 fn err(e: impl ToString) -> PyErr {
@@ -153,9 +153,36 @@ fn place(
     Ok(json!({"volume": volume, "log": log_json(&log)}).to_string())
 }
 
+/// Start boards for the search: `seeds`, a list of `{cols, rows, c, r}`.
+fn seeds(v: &Value) -> PyResult<Vec<Key>> {
+    let Some(list) = v.get("seeds") else {
+        return Ok(Vec::new());
+    };
+    let list = list
+        .as_array()
+        .ok_or_else(|| err("seeds: expected a list of {cols, rows, c, r}"))?;
+    list.iter()
+        .map(|s| {
+            let n = |k: &str| {
+                s[k].as_u64()
+                    .map(|x| x as usize)
+                    .ok_or_else(|| err(format!("seeds: {k} must be a whole number")))
+            };
+            Ok(Key {
+                cols: pattern(s, "cols")?,
+                rows: pattern(s, "rows")?,
+                c: n("c")?,
+                r: n("r")?,
+                n_t: 0,
+            })
+        })
+        .collect()
+}
+
 /// The board search: picks the board (size and slot patterns) by packing.
 /// `options` is JSON: t_factories, period, external_fixes, max_width,
-/// max_height, finalists, threads.
+/// max_height, finalists, threads, seeds (start boards, `{cols, rows, c,
+/// r}` each, in place of the built-in ones).
 /// Returns JSON: `{"board", "volume", "summary", "log"}`.
 #[pyfunction]
 #[pyo3(signature = (diagram, options="{}"))]
@@ -171,6 +198,7 @@ fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
         max_height: v["max_height"].as_u64().map(|x| x as usize),
         finalists: uo(&v, "finalists", dflt.finalists as u64).max(1) as usize,
         threads: uo(&v, "threads", 0) as usize,
+        seeds: seeds(&v)?,
     };
     let r = py.detach(|| board_search::search(&d, &o)).map_err(err)?;
     let bj = r.board().to_json();

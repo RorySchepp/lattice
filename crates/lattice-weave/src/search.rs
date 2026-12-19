@@ -40,6 +40,12 @@ pub struct SearchOptions {
     pub finalists: usize,
     /// Worker threads (0: one per core).
     pub threads: usize,
+    /// Boards to start the walk from, in place of the built-in seeds (for
+    /// a board picker that proposes them, such as a learned model). Their
+    /// `n_t` is ignored: the search sets it. Seeds that make no valid
+    /// board within the limits are skipped; if none is left, the built-in
+    /// seeds are used.
+    pub seeds: Vec<Key>,
 }
 
 impl Default for SearchOptions {
@@ -52,6 +58,7 @@ impl Default for SearchOptions {
             max_height: None,
             finalists: 3,
             threads: 0,
+            seeds: Vec::new(),
         }
     }
 }
@@ -303,6 +310,15 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
         })
         .flatten()
         .collect();
+    let given: Vec<(Key, Board)> = o
+        .seeds
+        .iter()
+        .map(|&k| Key { n_t: cx.n_t, ..k })
+        .filter_map(|k| cx.board(k).map(|b| (k, b)))
+        .collect();
+    if !given.is_empty() {
+        batch = given;
+    }
     batch.sort_by_key(|x| x.0);
     batch.dedup_by_key(|x| x.0);
     if batch.is_empty() {

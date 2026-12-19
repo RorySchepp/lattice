@@ -63,7 +63,9 @@ def place(diagram: Json | str, board: Json | str, order: str = "all", given: lis
 
 def search(diagram: Json | str, instructions: bool = True, **options: Any) -> Json:
     """The board search. Options: t_factories, period,
-    external_fixes, max_width, max_height, finalists, threads.
+    external_fixes, max_width, max_height, finalists, threads, seeds (boards
+    to start the walk from, ``[{"cols", "rows", "c", "r"}, ...]``, in place
+    of the built-in ones; see ``board_model.picker``).
     Returns {"board", "schedule", "summary"}."""
     r = json.loads(_core.search(_text(diagram), json.dumps(options)))
     sch = schedule_file(r["volume"]) if instructions else r["volume"]

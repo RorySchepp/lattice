@@ -11,12 +11,17 @@ dependencies = ["pyzx>=0.10", "numpy"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+# The learned board picker (lattice_weave.board_model): training and use.
+ml = ["torch>=2.2"]
 
 [project.scripts]
 weave = "lattice_weave.cli:main"
 weave-frontend = "lattice_weave.frontend:main"
 weave-check = "lattice_weave.volume_check:main"
 weave-replay = "lattice_weave.schedule_replay:main"
+weave-board-data = "lattice_weave.board_model.data:main"
+weave-board-train = "lattice_weave.board_model.train:main"
+weave-board-eval = "lattice_weave.board_model.evaluate:main"
 
 [tool.maturin]
 # The Rust core (crates/lattice-weave) through its bindings

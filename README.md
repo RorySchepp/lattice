@@ -31,6 +31,7 @@ python/lattice_weave/
   schedule_replay.py      replays a schedule and compares it with the circuit
   readers.py              board and diagram readers for the checker
   bench.py                `weave bench`
+  board_model/            learned board picker: features, data set, PyTorch model
   viz/                    GUI page and the viewer (board by step, 3D volume)
 bench/diagrams/           scale circuits (8-32 qubits) for `weave bench`
 tools/                    viewer acceptance (check-all.sh, check.js)
@@ -128,6 +129,31 @@ holds one T state, is empty at the start and is full 10 steps after it was
 last used (`--period`). The board search walks board sizes and slot
 patterns from small boards, packing each greedily and keeping a step only
 while it lowers the volume; the best three get every order.
+
+### Learned board picker
+
+`lattice_weave.board_model` lets a PyTorch model propose the boards the
+board search starts from, read off the diagram alone. The search still
+walks and packs from them, so a poor model costs volume or time, never
+correctness. Training is a separate step (`pip install -e '.[ml]'` adds
+PyTorch):
+
+```bash
+weave-board-data -o data/boards.jsonl --circuits 2000 --include fixtures --include scale
+weave-board-train data/boards.jsonl -o models/board.pt
+weave-board-eval models/board.pt --data data/boards.jsonl     # held-out diagrams
+weave-board-eval models/board.pt --set scale
+```
+
+`weave-board-data` runs the search on random Clifford+T circuits and
+records every board it packed, plus a grid of boards around its choice and
+a few drawn at random, each packed greedily: the targets. The model
+predicts a board's log greedy volume from diagram features (counts, the
+widest cut along the order, gflow depth) and board features; the picker
+proposes the boards it scores lowest. A picker is any object with
+`propose(diagram, t_factories, period)` returning board keys
+(`board_model.picker.BoardPicker`); `search_with(diagram, picker)` runs
+the search from them.
 
 ### Benchmark
 
