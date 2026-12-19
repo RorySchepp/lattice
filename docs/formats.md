@@ -35,7 +35,7 @@ green spiders, Hadamard wires between spiders, and an XY-plane gflow.
 | `source` | The input circuit: name, qubit and gate counts, T count, and the circuit itself as OpenQASM 2 (`qasm`), which the viewer draws. |
 | `fallback` | Set when the clifford level had no XY-plane gflow and fusion was used instead. |
 
-Guarantees, checked by `lattice.frontend.verify`, independently of PyZX:
+Guarantees, checked by `lattice_weave.frontend.verify`, independently of PyZX:
 for every non-output spider `v`, `corr[v]` is non-empty, excludes `v` and
 input spiders, `v ∈ Odd(corr[v])`, and every `w ∈ corr[v] ∪ Odd(corr[v])`,
 `w ≠ v`, comes later in `order`.
@@ -47,7 +47,7 @@ Derived sets used by the rules:
 
 ## Board (`lattice-board`, version 1)
 
-Written and checked by `lattice board …` (M1).
+Written and checked by `weave board …` (M1).
 
 ```json
 {
@@ -180,7 +180,7 @@ viewer page with these findings.
 
 ## Viewer page data (`lattice-viz`, version 1)
 
-`lattice viz` and `lattice rollout --viz` write `viz/viz.html` with this JSON
+`weave viz` and `lattice rollout --viz` write `viz/viz.html` with this JSON
 in its `<script id="lattice-data">` element (`<` escaped as `\u003c`):
 
 ```json

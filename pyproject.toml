@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "lattice"
+name = "lattice-weave"
 version = "0.1.0"
-description = "A learned spacetime router for lattice surgery"
+description = "Lattice Weave: a lattice-surgery spider compiler (Python side)"
 requires-python = ">=3.11"
 dependencies = ["pyzx>=0.10", "numpy"]
 
@@ -13,8 +13,8 @@ dependencies = ["pyzx>=0.10", "numpy"]
 dev = ["pytest"]
 
 [project.scripts]
-lattice-frontend = "lattice.frontend:main"
-lattice-check-volume = "lattice.volume_check:main"
+weave-frontend = "lattice_weave.frontend:main"
+weave-check = "lattice_weave.volume_check:main"
 
 [tool.setuptools.packages.find]
 where = ["python"]

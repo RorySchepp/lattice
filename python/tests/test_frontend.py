@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from lattice import frontend as f
+from lattice_weave import frontend as f
 
 LEVELS = ["fusion", "clifford"]
 SMALL = [(q, depth, seed) for q in (2, 3, 5, 8) for depth, seed in ((10, 1), (30, 2), (60, 3))]

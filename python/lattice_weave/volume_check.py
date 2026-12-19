@@ -526,7 +526,7 @@ def _check_meaning(f, d, legs, kinds, owner, bad) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="lattice-check-volume", description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="weave-check", description=__doc__.split("\n\n")[0])
     ap.add_argument("files", nargs="+")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)

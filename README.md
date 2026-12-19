@@ -30,7 +30,7 @@ python/lattice/checker.py    M5: the checker (no code shared with the Rust core)
 python/lattice/mutate.py     M5: broken schedules for testing the checker
 python/lattice/volume_check.py  checker for spider-placement volumes
 python/tests/                Python tests
-crates/lattice-core/         Rust core
+crates/lattice-weave/         Rust core
   src/board.rs               M1: board format and checks B1-B4
   src/generate.rs            M1: board families, column layout, random boards
   src/diagram.rs             M2: diagram file, R10/R13 orders from the gflow
@@ -44,11 +44,11 @@ crates/lattice-core/         Rust core
   src/heuristic.rs           M6: the baseline heuristic (never longer than the fallback)
   src/search.rs              M6: the board search
   src/place.rs               spider-first placement in 3D spacetime (first version)
-  src/bin/lattice.rs         command-line tool
-  src/bin/lattice/serve.rs   local GUI server (`lattice serve`)
-  viz/viz.html               M3: the viewer page (`lattice viz` fills it in; schedules and placements)
-  viz/app.html               the local GUI page (`lattice serve`)
-  viz/volume.html            3D viewer for placement volumes (`lattice place --viz`)
+  src/bin/weave.rs         command-line tool
+  src/bin/lattice/serve.rs   local GUI server (`weave serve`)
+  viz/viz.html               M3: the viewer page (`weave viz` fills it in; schedules and placements)
+  viz/app.html               the local GUI page (`weave serve`)
+  viz/volume.html            3D viewer for placement volumes (`weave place --viz`)
   viz/check-all.sh           M3: headless replay check of viewer pages
   tests/fixtures/diagrams/   diagrams from the front end for tests and benchmarks
 ```
@@ -66,12 +66,12 @@ placements with the volume checker), and view one schedule or two side by
 side. A placement can be viewed layer by layer in the same viewer (its
 cells on slot tiles drawn as patches, its lane cells in each step as that
 step's region; side by side with a schedule) or as blocks in the 3D viewer:
-the "Placement view" switch above the viewer picks one. `lattice viz` also
+the "Placement view" switch above the viewer picks one. `weave viz` also
 takes placement files. Install the Python package first (the compile and check
 buttons use it), then:
 
 ```bash
-cargo run --release --bin lattice -- serve --open
+cargo run --release --bin weave -- serve --open
 ```
 
 Options: `--port 8765`, `--examples DIR` (default: the test fixtures),
@@ -88,11 +88,11 @@ lattice-frontend circuit.qasm --level clifford -o diagram.json --check-matrix
 ```
 
 ```bash
-cargo run --release --bin lattice -- board family --cols single --rows paired -c 6 -r 4 --inputs 4 --outputs 4 --placement spread --t-ports 2 --s-sources 1 -o board.json
+cargo run --release --bin weave -- board family --cols single --rows paired -c 6 -r 4 --inputs 4 --outputs 4 --placement spread --t-ports 2 --s-sources 1 -o board.json
 ```
 
 ```bash
-cargo run --release --bin lattice -- board check board.json
+cargo run --release --bin weave -- board check board.json
 ```
 
 A random legal rollout, handed over to the fallback after `--max-steps`
@@ -101,11 +101,11 @@ audited. If the diagram does not fit the board (the fallback cannot finish
 from the start), it says so and exits 1:
 
 ```bash
-cargo run --release --bin lattice -- rollout diagram.json --board board.json -o schedule.json
+cargo run --release --bin weave -- rollout diagram.json --board board.json -o schedule.json
 ```
 
 ```bash
-cargo run --release --bin lattice -- audit schedule.json
+cargo run --release --bin weave -- audit schedule.json
 ```
 
 The checker (M5) is separate from the Rust core and shares no code with it.
@@ -122,7 +122,7 @@ One viewer page per kind of broken schedule (23 kinds), each with the
 checker's findings:
 
 ```bash
-python -m lattice.mutate schedule.json mutations/
+python -m lattice_weave.mutate schedule.json mutations/
 ```
 
 Without `--board`, `--random-board` or `--column-layout`, `rollout` and
@@ -135,7 +135,7 @@ finish within the fallback's own length is undone and replaced by a fallback
 step. `--policy fallback` runs the fallback alone; the default is random:
 
 ```bash
-cargo run --release --bin lattice -- rollout diagram.json --board board.json --policy heuristic -o schedule.json
+cargo run --release --bin weave -- rollout diagram.json --board board.json --policy heuristic -o schedule.json
 ```
 
 The board search (M6) screens the board family with the heuristic, compiles
@@ -151,7 +151,7 @@ schedule beside the fallback's on the same board; `--json` prints every
 board screened:
 
 ```bash
-cargo run --release --bin lattice -- search diagram.json --t-ports 2 --s-sources 1 -o schedule.json --board-out board.json --viz search.html
+cargo run --release --bin weave -- search diagram.json --t-ports 2 --s-sources 1 -o schedule.json --board-out board.json --viz search.html
 ```
 
 A viewer page for one schedule, or two side by side, with the audit's
@@ -164,7 +164,7 @@ spiders' merges that touch them, over its lifetime; "Build up to the current
 step" grows the volume as you play through the steps:
 
 ```bash
-cargo run --release --bin lattice -- viz schedule.json [other.json] -o view.html
+cargo run --release --bin weave -- viz schedule.json [other.json] -o view.html
 ```
 
 ### Spider-first placement (first version)
@@ -193,11 +193,11 @@ with its own checker, which also reads the volume back as a ZX diagram and
 compares it with the input:
 
 ```bash
-cargo run --release --bin lattice -- place diagram.json -o volume.json --viz volume.html
+cargo run --release --bin weave -- place diagram.json -o volume.json --viz volume.html
 ```
 
 ```bash
-python -m lattice.volume_check volume.json
+python -m lattice_weave.volume_check volume.json
 ```
 
 Without `--board` it uses the board the quick search picks for the
@@ -225,7 +225,7 @@ Fix decisions and output corrections for a complete schedule, with random
 measurement outcomes (`--json` for machine use):
 
 ```bash
-cargo run --release --bin lattice -- frame schedule.json --seed 1
+cargo run --release --bin weave -- frame schedule.json --seed 1
 ```
 
 `lattice rollout … --viz view.html` writes one straight from a rollout. The
@@ -236,15 +236,15 @@ handed over to the fallback after a random number of steps; it also reports
 the R12 check's average time) and the benchmark:
 
 ```bash
-cargo run --release --bin lattice -- stress crates/lattice-core/tests/fixtures/diagrams/*.json --rollouts 10000
+cargo run --release --bin weave -- stress crates/lattice-weave/tests/fixtures/diagrams/*.json --rollouts 10000
 ```
 
 ```bash
-cargo run --release --bin lattice -- bench crates/lattice-core/tests/fixtures/diagrams/bench20-clifford.json
+cargo run --release --bin weave -- bench crates/lattice-weave/tests/fixtures/diagrams/bench20-clifford.json
 ```
 
 ```bash
-cargo run --release --bin lattice -- bench crates/lattice-core/tests/fixtures/diagrams/bench20-clifford.json --policy heuristic
+cargo run --release --bin weave -- bench crates/lattice-weave/tests/fixtures/diagrams/bench20-clifford.json --policy heuristic
 ```
 
 ## Tests
@@ -254,7 +254,7 @@ cargo test
 ```
 
 ```bash
-cargo build --release --bin lattice && python -m pytest
+cargo build --release --bin weave && python -m pytest
 ```
 
 (The checker's tests check schedules made by the Rust tool.)
@@ -262,5 +262,5 @@ cargo build --release --bin lattice && python -m pytest
 Viewer pages replay in headless Chromium (needs Node with Playwright):
 
 ```bash
-crates/lattice-core/viz/check-all.sh
+crates/lattice-weave/viz/check-all.sh
 ```

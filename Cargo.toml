@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lattice-core"]
+members = ["crates/lattice-weave"]
 resolver = "2"
 
 [profile.release]

@@ -1278,7 +1278,7 @@ addEventListener("dragover", (e) => { e.preventDefault(); $("drop").style.displa
 addEventListener("dragleave", (e) => { if (e.target === $("drop")) $("drop").style.display = "none"; });
 addEventListener("drop", (e) => { e.preventDefault(); $("drop").style.display = "none"; loadFiles(e.dataTransfer.files); });
 
-// Embedded data from `lattice viz`.
+// Embedded data from `weave viz`.
 const embedded = JSON.parse($("lattice-data").textContent);
 if (embedded && embedded.runs && embedded.runs.length) setRuns(embedded.runs);
 window.__lattice = { S, views, render: renderNow, gotoFinding };

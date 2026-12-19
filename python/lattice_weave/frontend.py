@@ -345,7 +345,7 @@ def matches_circuit(d: dict[str, Any], circuit: zx.Circuit) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="lattice-frontend", description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(prog="weave-frontend", description=__doc__.splitlines()[0])
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("circuit", nargs="?", help="circuit file (OpenQASM 2, .qc, .qsim)")
     src.add_argument("--random", nargs=3, type=int, metavar=("QUBITS", "DEPTH", "SEED"),

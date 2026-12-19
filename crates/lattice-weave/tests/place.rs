@@ -7,9 +7,9 @@
 use std::collections::HashSet;
 use std::fs;
 
-use lattice_core::diagram::Diagram;
-use lattice_core::place::{self, Order, PlaceOptions};
-use lattice_core::search::{self, SearchOptions};
+use lattice_weave::diagram::Diagram;
+use lattice_weave::place::{self, Order, PlaceOptions};
+use lattice_weave::search::{self, SearchOptions};
 
 fn fixtures() -> Vec<(String, String)> {
     let mut v: Vec<_> = fs::read_dir("tests/fixtures/diagrams")
@@ -79,8 +79,8 @@ fn every_fixture_places_and_is_sound() {
 /// spiders must sit on lane tiles that keep the lanes connected.
 #[test]
 fn random_boards_place() {
-    use lattice_core::generate::random_board;
-    use lattice_core::rng::Rng;
+    use lattice_weave::generate::random_board;
+    use lattice_weave::rng::Rng;
     for (name, text) in fixtures() {
         let d = Diagram::from_json(&text).unwrap();
         for seed in 0..8 {

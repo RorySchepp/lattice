@@ -1,14 +1,14 @@
-//! Command-line tool for the lattice core: spider placement.
+//! `weave`, the Lattice Weave command-line tool.
 //!
 //! ```text
-//! lattice board check FILE...
-//! lattice board show FILE
-//! lattice board family --cols single --rows paired -c 6 -r 4 --inputs 3 --outputs 3 [-o FILE]
-//! lattice board column --columns 6 --inputs 3 --outputs 3 [-o FILE]
-//! lattice board random --seed 7 --inputs 3 --outputs 3 [-o FILE]
-//! lattice place DIAGRAM [--board FILE] [--order all|greedy|frontier|index|SEED] [-o VOLUME] [--viz page.html]
-//! lattice viz VOLUME [VOLUME] [--layers] -o view.html
-//! lattice serve [--port 8765] [--open]
+//! weave board check FILE...
+//! weave board show FILE
+//! weave board family --cols single --rows paired -c 6 -r 4 --inputs 3 --outputs 3 [-o FILE]
+//! weave board column --columns 6 --inputs 3 --outputs 3 [-o FILE]
+//! weave board random --seed 7 --inputs 3 --outputs 3 [-o FILE]
+//! weave place DIAGRAM [--board FILE] [--order all|greedy|frontier|index|SEED] [-o VOLUME] [--viz page.html]
+//! weave viz VOLUME [VOLUME] [--layers] -o view.html
+//! weave serve [--port 8765] [--open]
 //! ```
 
 use std::fs;
@@ -16,20 +16,20 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
-use lattice_core::diagram::Diagram;
+use lattice_weave::diagram::Diagram;
 
-#[path = "lattice/serve.rs"]
+#[path = "weave/serve.rs"]
 mod serve;
-use lattice_core::generate::{self, Factory, FamilySpec, Pattern, Placement};
-use lattice_core::place::{self, Order, PlaceOptions};
-use lattice_core::rng::Rng;
-use lattice_core::search::{self, SearchOptions};
-use lattice_core::Board;
+use lattice_weave::generate::{self, Factory, FamilySpec, Pattern, Placement};
+use lattice_weave::place::{self, Order, PlaceOptions};
+use lattice_weave::rng::Rng;
+use lattice_weave::search::{self, SearchOptions};
+use lattice_weave::Board;
 
 #[derive(Parser)]
 #[command(
-    name = "lattice",
-    about = "Lattice-surgery spider compiler: core tools"
+    name = "weave",
+    about = "Lattice Weave: a lattice-surgery spider compiler"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -478,7 +478,7 @@ fn emit(b: &Board, out: &Option<String>) -> ExitCode {
                 path,
                 b.width,
                 b.height,
-                b.count(lattice_core::Tile::Slot)
+                b.count(lattice_weave::Tile::Slot)
             );
             eprint!("{}", b.render());
         }

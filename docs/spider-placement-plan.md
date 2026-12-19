@@ -1,6 +1,6 @@
 # Plan: a spider-first compiler in 3D spacetime
 
-Status: a first version exists (`src/place.rs`, `lattice place`, checker
+Status: a first version exists (`src/place.rs`, `weave place`, checker
 `python/lattice/volume_check.py`, viewer `viz/volume.html`); see "First
 version" at the end. Written 2026-12-18 from the design discussion of that
 day. It replaces nothing yet: the current compiler (heuristic, fallback,
@@ -217,7 +217,7 @@ Steiner tree problem.
 
 ### Phase 6: compile, check, compare (2–3 days)
 
-- `lattice place diagram.json --board …` → volume JSON, checked by phase 2's
+- `weave place diagram.json --board …` → volume JSON, checked by phase 2's
   checker, shown in the 3D viewer.
 - Added to the deployment wrapper and the board search (the board family may
   gain plain rectangles without slots and lanes).
@@ -311,7 +311,7 @@ split (the open question of section 5, answered yes in the simplest form).
   shuffles; the smallest volume wins. When half the slots hold live columns,
   waiting links go before placements that open new columns.
 
-**Checker** (`python -m lattice.volume_check`): ownership and bounds, each
+**Checker** (`python -m lattice_weave.volume_check`): ownership and bounds, each
 spider one connected region, exactly one Hadamard pipe per wire between
 touching cells of its spiders, one T / S / fix per spider as its phase
 needs, fix after T, T port stock and one S state per source per step,
@@ -373,7 +373,7 @@ and from the second try a column may be cut back and come round another
 way. A column whose frame is pinned can branch along one axis only, so
 during a job a non-output column top may turn into the path when another
 column tile is free. When a board leaves no room at all (fusion q3-s1 on
-its searched 4×7 board), `lattice place` tries the search's other
+its searched 4×7 board), `weave place` tries the search's other
 finalists.
 
 **Checker.** Blocks: types valid, no link on an odd axis, letters across

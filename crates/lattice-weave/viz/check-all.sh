@@ -4,15 +4,15 @@
 # side) open in the layer viewer and replay every layer in every view
 # without errors; the 3D viewer opens a few. Needs node with playwright.
 #
-#   crates/lattice-core/viz/check-all.sh [OUT_DIR]
+#   crates/lattice-weave/viz/check-all.sh [OUT_DIR]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 out="${1:-$(mktemp -d)}"
 mkdir -p "$out"
 cd "$root"
-cargo build --release --quiet --bin lattice
-L=./target/release/lattice
-F=crates/lattice-core/tests/fixtures/diagrams
+cargo build --release --quiet --bin weave
+L=./target/release/weave
+F=crates/lattice-weave/tests/fixtures/diagrams
 pages=()
 i=0
 for d in "$F"/*.json; do
@@ -45,11 +45,11 @@ $L board family --cols single --rows single -c 8 -r 8 --inputs 4 --outputs 4 --t
 $L place "$F/fusion-q4-s0.json" --board "$out/square-board.json" --order greedy -o "$out/cmp-b.vol.json" >/dev/null 2>&1
 $L viz --layers "$out/fusion-q4-s0.vol.json" "$out/cmp-b.vol.json" -o "$out/compare.html" >/dev/null 2>&1
 pages+=("$out/compare.html")
-node "$root/crates/lattice-core/viz/check.js" "${pages[@]}"
+node "$root/crates/lattice-weave/viz/check.js" "${pages[@]}"
 # The 3D viewer.
 vols=()
 for name in clifford-q3-s1 fusion-q5-s2 bench20-fusion; do
   $L place "$F/$name.json" --viz "$out/volume-$name.html" >/dev/null 2>&1
   vols+=("$out/volume-$name.html")
 done
-node "$root/crates/lattice-core/viz/check-volume.js" "${vols[@]}"
+node "$root/crates/lattice-weave/viz/check-volume.js" "${vols[@]}"

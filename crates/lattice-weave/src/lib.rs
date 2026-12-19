@@ -1,4 +1,4 @@
-//! Core of the lattice-surgery spider compiler.
+//! Lattice Weave: a lattice-surgery spider compiler.
 //!
 //! Boards (format, checks B1--B4, generators), ZX diagrams, the spider
 //! packer ([`place`]) and the board search that ranks boards by packing

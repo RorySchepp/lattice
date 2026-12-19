@@ -1,7 +1,7 @@
 """Spider placement (first version): every placement passes the volume
 checker, and the checker catches each kind of broken volume.
 
-Volumes are made with the Rust tool (`target/release/lattice place`); the
+Volumes are made with the Rust tool (`target/release/weave place`); the
 tests are skipped if it has not been built (`cargo build --release`).
 """
 
@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from lattice.readers import Diagram
-from lattice.volume_check import check_volume
+from lattice_weave.readers import Diagram
+from lattice_weave.volume_check import check_volume
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOL = ROOT / "target/release/lattice"
-FIXTURES = ROOT / "crates/lattice-core/tests/fixtures/diagrams"
+TOOL = ROOT / "target/release/weave"
+FIXTURES = ROOT / "crates/lattice-weave/tests/fixtures/diagrams"
 
 pytestmark = pytest.mark.skipif(not TOOL.exists(), reason="build the Rust tool first: cargo build --release")
 

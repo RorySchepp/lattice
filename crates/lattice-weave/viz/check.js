@@ -1,4 +1,4 @@
-// Headless check of layer viewer pages written by `lattice viz --layers`.
+// Headless check of layer viewer pages written by `weave viz --layers`.
 //
 //   node check.js PAGE.html... [--shot DIR]
 //

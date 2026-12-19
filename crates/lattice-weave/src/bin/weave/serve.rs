@@ -1,9 +1,9 @@
-//! `lattice serve`: a local GUI. A small web server on this machine that
+//! `weave serve`: a local GUI. A small web server on this machine that
 //! keeps diagrams and placements in memory and serves a control page
 //! (`viz/app.html`) around the viewers (`viz/volume.html`, the 3D block
 //! volume; `viz/viz.html`, layer by layer). Compiling circuits and the
 //! volume checker are the Python package's; they are run as
-//! `python -m lattice.…`.
+//! `python -m lattice_weave.…`.
 
 use std::collections::HashMap;
 use std::fs;
@@ -15,12 +15,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-use lattice_core::diagram::Diagram;
-use lattice_core::generate::{self, Factory, FamilySpec, Pattern, Placement};
-use lattice_core::place::{self, Order, PlaceOptions};
-use lattice_core::rng::Rng;
-use lattice_core::search::{self, SearchOptions, SearchResult};
-use lattice_core::Board;
+use lattice_weave::diagram::Diagram;
+use lattice_weave::generate::{self, Factory, FamilySpec, Pattern, Placement};
+use lattice_weave::place::{self, Order, PlaceOptions};
+use lattice_weave::rng::Rng;
+use lattice_weave::search::{self, SearchOptions, SearchResult};
+use lattice_weave::Board;
 
 const APP: &str = include_str!("../../../viz/app.html");
 
@@ -65,7 +65,7 @@ type R = Result<Value, String>;
 
 pub fn serve(o: Options) -> Result<(), String> {
     let fixtures = o.fixtures.or_else(|| {
-        let p = PathBuf::from("crates/lattice-core/tests/fixtures/diagrams");
+        let p = PathBuf::from("crates/lattice-weave/tests/fixtures/diagrams");
         p.is_dir().then_some(p)
     });
     let python = o.python.unwrap_or_else(find_python);
@@ -288,7 +288,7 @@ fn tmp(name: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!("lattice-gui-{}-{t}-{name}", std::process::id()))
+    std::env::temp_dir().join(format!("weave-gui-{}-{t}-{name}", std::process::id()))
 }
 
 fn python(ctx: &Ctx, args: &[&str]) -> Result<(String, String, bool), String> {
@@ -310,7 +310,7 @@ fn compile(ctx: &Ctx, a: &Value) -> R {
     }
     let out = tmp("diagram.json");
     let out_s = out.to_string_lossy().into_owned();
-    let mut args: Vec<String> = vec!["-m".into(), "lattice.frontend".into()];
+    let mut args: Vec<String> = vec!["-m".into(), "lattice_weave.frontend".into()];
     let mut qasm_file = None;
     let name;
     if let Some(r) = a["random"].as_array() {
@@ -485,7 +485,7 @@ fn board(ctx: &Ctx, a: &Value) -> R {
         "board": board_value(&b)?,
         "text": b.render(),
         "width": b.width, "height": b.height,
-        "slots": b.count(lattice_core::Tile::Slot),
+        "slots": b.count(lattice_weave::Tile::Slot),
         "problems": problems.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
     });
     if let (Some(o), Some(x)) = (v.as_object_mut(), extra.as_object()) {
@@ -598,7 +598,7 @@ fn check(ctx: &Ctx, a: &Value) -> R {
     let f = tmp("run.json");
     fs::write(&f, text).map_err(|e| e.to_string())?;
     let fs_ = f.to_string_lossy().into_owned();
-    let (out, err, _) = python(ctx, &["-m", "lattice.volume_check", &fs_, "--json"])?;
+    let (out, err, _) = python(ctx, &["-m", "lattice_weave.volume_check", &fs_, "--json"])?;
     let _ = fs::remove_file(&f);
     let v: Value = serde_json::from_str(out.trim()).map_err(|_| {
         format!(

@@ -13,7 +13,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: cargo run --release --bin lattice -- place crates/lattice-core/tests/fixtures/diagrams/bench20-clifford.json
+      - run: cargo run --release --bin weave -- place crates/lattice-weave/tests/fixtures/diagrams/bench20-clifford.json
   viz:
     runs-on: ubuntu-latest
     steps:
@@ -27,7 +27,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e .
       - run: npm install --no-save playwright@1 && npx playwright install --with-deps chromium
-      - run: crates/lattice-core/viz/check-all.sh
+      - run: crates/lattice-weave/viz/check-all.sh
   python:
     runs-on: ubuntu-latest
     steps:
@@ -38,5 +38,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: pip install -e '.[dev]'
       # The volume checker tests check placements made by the Rust tool.
-      - run: cargo build --release --bin lattice
+      - run: cargo build --release --bin weave
       - run: python -m pytest -q

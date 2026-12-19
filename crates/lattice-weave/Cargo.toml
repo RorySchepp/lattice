@@ -1,8 +1,8 @@
 [package]
-name = "lattice-core"
+name = "lattice-weave"
 version = "0.1.0"
 edition = "2021"
-description = "Environment core for the learned lattice-surgery router: boards, rules, routing, fallback"
+description = "Lattice Weave: a lattice-surgery spider compiler. Boards, the spider packer and the board search"
 license = "MIT"
 
 [dependencies]
@@ -12,5 +12,5 @@ clap = { version = "4", features = ["derive"] }
 tiny_http = "0.12"
 
 [[bin]]
-name = "lattice"
-path = "src/bin/lattice.rs"
+name = "weave"
+path = "src/bin/weave.rs"
