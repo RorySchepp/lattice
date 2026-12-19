@@ -31,7 +31,7 @@ python/lattice_weave/
   schedule_replay.py      replays a schedule and compares it with the circuit
   readers.py              board and diagram readers for the checker
   bench.py                `weave bench`
-  viz/                    GUI page, 3D viewer, layer viewer
+  viz/                    GUI page and the viewer (board by step, 3D volume)
 bench/diagrams/           scale circuits (8-32 qubits) for `weave bench`
 tools/                    viewer acceptance (check-all.sh, check.js)
 ```
@@ -69,16 +69,16 @@ Options: `--port 8765`, `--examples DIR` (default: the test fixtures).
 weave-frontend circuit.qasm --level clifford -o diagram.json --check-matrix
 ```
 
-Pack on the board the board search picks and write the schedule, with a 3D
-viewer page and both checks (`--candidates` lists the boards tried, `--json`
+Pack on the board the board search picks and write the schedule, with a
+viewer page (board step by step, 3D volume, diagram, circuit) and both checks (`--candidates` lists the boards tried, `--json`
 prints a summary, `--lli` writes the instructions as text):
 
 ```bash
-weave place diagram.json -o schedule.json --viz volume.html --check
+weave place diagram.json -o schedule.json --viz view.html --check
 ```
 
 ```bash
-weave viz --layers schedule.json [other.json] -o layers.html
+weave viz schedule.json [other.json] -o view.html
 ```
 
 ```bash

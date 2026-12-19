@@ -196,10 +196,6 @@ h q[2];
 </aside>
 <main>
   <div class="bar">
-    <div class="seg" id="vmode" role="tablist" aria-label="View">
-      <button data-mode="3d" class="on" title="The block volume: cells, block types, pipes">3D volume</button>
-      <button data-mode="layers" title="Layer by layer: the schedule, board per layer, diagram, circuit; two schedules side by side">Layers</button>
-    </div>
     <span id="viewing">No schedule selected</span>
     <a id="open-tab" href="/view" target="_blank">Open in new tab ↗</a>
   </div>
@@ -209,7 +205,7 @@ h q[2];
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-let S = { fixtures: [], diagrams: [], runs: [], selected: [], mode: "3d" };
+let S = { fixtures: [], diagrams: [], runs: [], selected: [] };
 
 async function api(what, args = {}) {
   const r = await fetch(`/api/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
@@ -385,21 +381,11 @@ $("runs").addEventListener("click", async (e) => {
   else if (t.dataset.check != null) { t.disabled = true; await check(+t.dataset.check); }
   else if (t.dataset.del != null) { S.selected = S.selected.filter((x) => x !== +t.dataset.del); await api("delete", { run: +t.dataset.del }); await refresh(); view(); }
 });
-function setMode(mode) {
-  S.mode = mode;
-  $("vmode").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.mode === mode));
-}
-$("vmode").addEventListener("click", (e) => {
-  const b = e.target.closest("button"); if (!b) return;
-  setMode(b.dataset.mode);
-  view();
-});
 function view() {
-  const url = S.selected.length ? `/view?runs=${S.selected.join(",")}&mode=${S.mode}` : `/view?mode=${S.mode}`;
+  const url = S.selected.length ? `/view?runs=${S.selected.join(",")}` : "/view";
   $("viewer").src = url; $("open-tab").href = url;
   const names = S.selected.map((id) => S.runs.find((r) => r.id === id)?.name).filter(Boolean);
-  $("viewing").textContent = !names.length ? "No schedule selected" :
-    S.mode === "layers" ? names.join("  vs  ") : names.at(-1) + (names.length > 1 ? "  (the 3D view shows one; Layers shows both)" : "");
+  $("viewing").textContent = names.length ? names.join("  vs  ") : "No schedule selected";
 }
 
 refresh().catch((e) => status(e.message, true));

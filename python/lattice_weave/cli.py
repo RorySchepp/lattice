@@ -2,7 +2,7 @@
 
     weave place DIAGRAM [--board FILE] [--order all|greedy|frontier|index|shuffled-N]
                 [--given 3,0,1,...] [-o SCHEDULE] [--lli FILE] [--viz PAGE] [--check]
-    weave viz SCHEDULE [SCHEDULE] [--layers] -o PAGE
+    weave viz SCHEDULE [SCHEDULE] -o PAGE
     weave board check FILE...
     weave board show FILE
     weave serve [--port 8765] [--open]
@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 from . import core
-from .pages import layers_page, volume_page
+from .pages import layers_page
 
 
 def _read(path: str) -> str:
@@ -66,7 +66,7 @@ def cmd_place(a: argparse.Namespace) -> int:
     if a.board_out:
         _write(a.board_out, json.dumps(board) + "\n")
     if a.viz:
-        _write(a.viz, volume_page(sch))
+        _write(a.viz, layers_page([(Path(a.diagram).name, sch)]))
     findings, replay = None, None
     if a.check:
         from .schedule_replay import check
@@ -103,10 +103,7 @@ def cmd_viz(a: argparse.Namespace) -> int:
         if s.get("format") != "lattice-schedule":
             print(f"{name}: not a lattice-schedule file", file=sys.stderr)
             return 2
-    if a.layers:
-        _write(a.output, layers_page(runs[:2]))
-    else:
-        _write(a.output, volume_page(runs[-1][1]))
+    _write(a.output, layers_page(runs[:2]))
     print(f"wrote {a.output}")
     return 0
 
@@ -160,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", help="write the schedule (JSON) here")
     p.add_argument("--lli", help="write the instruction list (text) here")
     p.add_argument("--board-out", help="write the board here")
-    p.add_argument("--viz", help="write a 3D viewer page here")
+    p.add_argument("--viz", help="write a viewer page here")
     p.add_argument("--check", action="store_true", help="run the volume checker and the replay")
     p.add_argument("--candidates", action="store_true", help="print the search's boards")
     p.add_argument("--json", action="store_true", help="print a JSON summary")
@@ -168,7 +165,6 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("viz", help="write a self-contained viewer page for schedules")
     p.add_argument("files", nargs="+")
-    p.add_argument("--layers", action="store_true", help="the layer viewer (one or two schedules)")
     p.add_argument("-o", "--output", default="view.html")
     p.set_defaults(fn=cmd_viz)
 

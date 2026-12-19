@@ -22,12 +22,8 @@ def _fill(template: str, data: Any) -> str:
     return template.replace(SLOT, f'<script id="lattice-data" type="application/json">{text}</script>', 1)
 
 
-def volume_page(schedule: dict | None) -> str:
-    """The 3D viewer, showing one schedule."""
-    return _fill(page("volume.html"), schedule)
-
-
 def layers_page(runs: list[tuple[str, dict]]) -> str:
-    """The layer viewer, showing one schedule or two side by side."""
+    """The viewer (board by step, 3D volume, diagram, circuit), showing one
+    schedule or two side by side."""
     data = {"format": "lattice-viz", "version": 3, "runs": [{"name": n, "schedule": s} for n, s in runs]}
     return _fill(page("viz.html"), data)

@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from . import core
-from .pages import layers_page, page, volume_page
+from .pages import layers_page, page
 
 REPO_FIXTURES = Path(__file__).resolve().parents[2] / "crates/lattice-weave/tests/fixtures/diagrams"
 
@@ -211,9 +211,7 @@ class App:
         ids = [int(x) for x in q.get("runs", [""])[0].split(",") if x.strip().isdigit()]
         with self.lock:
             runs = [(r["name"], r["file"]) for r in (self.get_run(i) for i in ids[:2])]
-        if q.get("mode", [""])[0] == "layers":
-            return layers_page(runs) if runs else page("viz.html")
-        return volume_page(runs[-1][1] if runs else None)
+        return layers_page(runs) if runs else page("viz.html")
 
     def download(self, what: str) -> tuple[str, str, str]:
         rid, _, ext = what.partition(".")

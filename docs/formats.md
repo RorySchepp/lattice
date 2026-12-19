@@ -192,7 +192,7 @@ Pauli-frame corrections, and patch positions on the board.
 
 ## Viewer page data (`lattice-viz`, version 3)
 
-`weave viz --layers` writes the layer viewer (`python/lattice_weave/viz/viz.html`)
+`weave viz` (and `weave place --viz`) writes the viewer (`python/lattice_weave/viz/viz.html`)
 with this JSON in its `<script id="lattice-data">` element (`<` escaped as
 `\u003c`):
 
@@ -201,6 +201,6 @@ with this JSON in its `<script id="lattice-data">` element (`<` escaped as
  "runs": [{"name": "s.json", "schedule": {"format": "lattice-schedule", ...}}]}
 ```
 
-One run, or two shown side by side on one step control. `weave viz` without
-`--layers` (and `weave place --viz`) writes the 3D viewer (`viz/volume.html`)
-with the schedule itself in that element.
+One run, or two shown side by side on one step control. Each run has a
+board view by step, a 3D view of the volume built up to the current step,
+the diagram and the circuit.

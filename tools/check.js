@@ -1,14 +1,12 @@
-// Headless check of viewer pages written by `weave viz`: layer viewer pages
-// (`--layers`) and 3D viewer pages, told apart by their content.
+// Headless check of viewer pages written by `weave viz`.
 //
 //   node check.js PAGE.html... [--shot DIR]
 //
-// Layer viewer: no script errors while it replays every step in every view;
+// Viewer: no script errors while it replays every step in every view;
 // clicks on each view work; selecting a spider shows in the selection panel;
 // clicking a spider in the diagram selects it; a page with checker findings
-// opens at the first one. 3D viewer: blocks are drawn, a spider is selected
-// by number and by clicking its block, build-up by step works. Exits 1 on
-// failure.
+// opens at the first one; the 3D card draws blocks, builds up by step and
+// selects a spider by clicking its block. Exits 1 on failure.
 
 const { chromium } = require("playwright");
 const path = require("path");
@@ -82,36 +80,42 @@ async function checkLayers(page, problems) {
   await page.mouse.click(target.x, target.y);
   const picked = await page.evaluate(() => window.__lattice.S.spider);
   if (picked !== target.v) problems.push(`clicking spider ${target.v} in the diagram selected ${picked}`);
-  return `${info.runs} run(s), ${info.max} steps, ${msPerStep.toFixed(1)} ms per step${info.first ? `, opened at ${info.first.rule}` : ""}`;
+  const blocks = await check3d(page, problems);
+  return `${info.runs} run(s), ${info.max} steps, ${msPerStep.toFixed(1)} ms per step, 3D ${blocks} blocks${info.first ? `, opened at ${info.first.rule}` : ""}`;
 }
 
+// The 3D card: blocks drawn, built up to the current step, a click on a
+// block selects its spider, which stays pickable through its neighbours.
 async function check3d(page, problems) {
-  const blocks = await page.evaluate(() => (S.geo || []).length);
-  if (!blocks) problems.push("no blocks drawn");
-  await page.fill("#pick", "0");
-  await page.dispatchEvent("#pick", "change");
-  const sel = await page.evaluate(() => ({ n: S.geo.filter((b) => b.v.spider === 0).length, info: document.getElementById("spider").textContent }));
-  if (!sel.n || !sel.info.includes("phase")) problems.push("selecting spider 0 shows nothing");
-  await page.click("#clear");
+  const cv = page.locator('canvas[data-k="v3"]').first();
+  await cv.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const at = (s) => page.evaluate((s) => { const { S, render } = window.__lattice; S.spider = null; S.step = s; render(); }, s);
+  await at(1); await page.waitForTimeout(60);
+  const early = await page.evaluate(() => { const g = window.__lattice.views[0].v3geo || []; return { n: g.length, late: g.some((b) => b.z1 > 1) }; });
+  if (early.late) problems.push("3D: built up to step 1 still shows later blocks");
+  const N = await page.evaluate(() => window.__lattice.S.runs[0].N);
+  await at(N); await page.waitForTimeout(60);
+  const blocks = await page.evaluate(() => (window.__lattice.views[0].v3geo || []).length);
+  if (!blocks) { problems.push("3D: no blocks drawn"); return 0; }
   for (const colour of ["role", "spider"]) {
-    await page.selectOption("#colour", colour);
+    await page.locator('select[data-k="colour"]').first().selectOption(colour);
     const target = await page.evaluate(() => {
-      const b = S.geo[S.geo.length - 1], r = document.getElementById("v3").getBoundingClientRect();
+      const view = window.__lattice.views[0], b = view.v3geo[view.v3geo.length - 1], r = view.v3.getBoundingClientRect();
       const cx = b.hull.reduce((s, p) => s + p[0], 0) / b.hull.length, cy = b.hull.reduce((s, p) => s + p[1], 0) / b.hull.length;
       return { x: r.left + cx, y: r.top + cy, v: b.v.spider };
     });
     await page.mouse.click(target.x, target.y);
-    const got = await page.evaluate(() => S.sel);
-    if (got !== target.v) problems.push(`clicking a block of spider ${target.v} selected ${got}`);
-    await page.click("#clear");
+    const got = await page.evaluate(() => window.__lattice.S.spider);
+    if (got !== target.v) problems.push(`3D: clicking a block of spider ${target.v} selected ${got}`);
+    await page.waitForTimeout(60);
+    const sel = await page.evaluate(() => (window.__lattice.views[0].v3geo || []).filter((b) => b.rl === "sel").length);
+    if (!sel) problems.push("3D: the selected spider is not drawn");
   }
-  await page.evaluate(() => { const c = document.getElementById("cut"); c.value = 1; c.dispatchEvent(new Event("input")); });
-  if (!(await page.evaluate(() => S.geo.every((b) => b.z0 <= 1)))) problems.push("build-up to step 1 still shows later blocks");
-  const box = await page.locator("#v3").boundingBox();
+  const box = await cv.boundingBox();
   await page.mouse.move(box.x + 200, box.y + 200); await page.mouse.down(); await page.mouse.move(box.x + 260, box.y + 230); await page.mouse.up();
   await page.mouse.wheel(0, -300);
-  await page.waitForTimeout(100);
-  return `3D, ${blocks} blocks`;
+  await page.keyboard.press("Escape");
+  return blocks;
 }
 
 (async () => {
@@ -126,12 +130,10 @@ async function check3d(page, problems) {
     page.on("pageerror", (e) => errors.push("page error: " + e.message));
     page.on("console", (m) => { if (m.type() === "error") errors.push("console: " + m.text()); });
     await page.goto("file://" + path.resolve(file));
-    const layers = await page.evaluate(() => !!document.querySelector("#step-slider"));
-    if (layers) await page.waitForFunction(() => window.__lattice && window.__lattice.S.runs.length > 0);
-    else await page.waitForTimeout(200);
+    await page.waitForFunction(() => window.__lattice && window.__lattice.S.runs.length > 0);
     const problems = [];
     let what = "";
-    try { what = layers ? await checkLayers(page, problems) : await check3d(page, problems); }
+    try { what = await checkLayers(page, problems); }
     catch (e) { problems.push("check failed: " + e.message); }
     problems.push(...errors);
     if (shotDir) await page.screenshot({ path: path.join(shotDir, path.basename(file, ".html") + ".png"), fullPage: true });
