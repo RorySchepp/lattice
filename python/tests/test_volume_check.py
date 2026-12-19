@@ -240,3 +240,51 @@ def test_wire_type(volumes):
     w = f["diagram"]["wires"][f["wires"][0]["wire"]]
     w["hadamard"] = not w["hadamard"]
     assert "Blocks" in rules(f)
+
+
+def test_hadamard_pipes_touch_no_block_with_equal_x_and_y_letters(volumes):
+    """With recolouring and boxes (the default), most wires are plain and
+    no Hadamard pipe touches a block whose x and y letters agree (the
+    blocks TQEC cannot put a Hadamard pipe on)."""
+    had = total = 0
+    for name, f in volumes.items():
+        kind = {tuple(c): k for sp in f["spiders"] for c, k in zip(sp["cells"], sp["kinds"])}
+        for w in f["wires"]:
+            total += 1
+            if w["hadamard"]:
+                had += 1
+                for c in (w["a"], w["b"]):
+                    k = kind[tuple(c)]
+                    assert k[0] != k[1], (name, c, k)
+                assert "box" in w, name
+    assert had < total / 4
+
+
+def test_wrong_spider_colour_is_caught(volumes):
+    f, _ = pick(volumes, lambda f, d: any(c == "X" for c in d.colour))
+    s = next(s for s in f["diagram"]["spiders"] if s["colour"] == "X")
+    s["colour"] = "Z"
+    assert "Meaning" in rules(f)
+
+
+def test_without_recolouring_or_boxes_the_volume_still_checks(tmp_path):
+    for name in ("clifford-q4-s1", "fusion-q3-s1"):
+        p = tmp_path / f"{name}.json"
+        subprocess.run([str(TOOL), "place", str(FIXTURES / f"{name}.json"), "--no-recolour", "--no-boxes",
+                        "-o", str(p)], check=True, capture_output=True)
+        f = json.loads(p.read_text())
+        assert check_volume(f) == []
+        assert all(s["colour"] == "Z" for s in f["diagram"]["spiders"])
+
+
+def test_a_recoloured_diagram_packs_again(volumes, tmp_path):
+    """The diagram inside a volume (recoloured) is read back by the packer
+    as the same diagram."""
+    f, _ = pick(volumes, lambda f, d: any(c == "X" for c in d.colour))
+    d = tmp_path / "d.json"
+    d.write_text(json.dumps(f["diagram"]))
+    p = tmp_path / "again.json"
+    subprocess.run([str(TOOL), "place", str(d), "-o", str(p)], check=True, capture_output=True)
+    g = json.loads(p.read_text())
+    assert check_volume(g) == []
+    assert [s["colour"] for s in g["diagram"]["spiders"]] == [s["colour"] for s in f["diagram"]["spiders"]]

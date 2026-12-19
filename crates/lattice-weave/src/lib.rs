@@ -5,6 +5,7 @@
 //! ([`search`]).
 
 pub mod board;
+pub mod colour;
 pub mod diagram;
 pub mod generate;
 pub mod place;

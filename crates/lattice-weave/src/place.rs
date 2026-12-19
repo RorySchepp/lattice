@@ -136,6 +136,13 @@ pub struct PlaceOptions {
     /// Give up once more than this many layers are needed (0: no limit),
     /// so a board search can drop boards that cannot win.
     pub max_steps: u32,
+    /// Draw each spider Z or X ([`crate::colour::choose`]) so most
+    /// Hadamard wires become plain.
+    pub recolour: bool,
+    /// Give every Hadamard wire pipe along x or y a box (see
+    /// [`Vol::meet_own`]), so no Hadamard pipe touches a block whose x and y
+    /// letters agree: the blocks TQEC can build.
+    pub boxes: bool,
 }
 
 impl Default for PlaceOptions {
@@ -145,6 +152,8 @@ impl Default for PlaceOptions {
             window: 0,
             external_fixes: false,
             max_steps: 0,
+            recolour: true,
+            boxes: true,
         }
     }
 }
@@ -225,8 +234,13 @@ pub struct Placed {
     spiders: Vec<Sp>,
     hpipes: Vec<(u32, u32, u32)>,
     injections: Vec<Injection>,
-    /// Hadamard flag per wire.
+    /// Final Hadamard flag per wire (after recolouring).
     had: Vec<bool>,
+    /// Colour per spider (`true`: X).
+    col: Vec<bool>,
+    /// Box cells (the two-link block of the other colour at one end of a
+    /// Hadamard pipe along x or y).
+    boxes: std::collections::HashSet<u32>,
 
     /// Block type per cell: letters for its x, y and t boundaries.
     kinds: HashMap<u32, [u8; 3]>,
@@ -260,8 +274,19 @@ struct Vol<'a> {
     wm: Vec<u8>,
     wh: Vec<u8>,
     im: Vec<u8>,
-    /// Old masks, for undo: `(cell, pm, wm, wh, im)`.
-    journal: Vec<(u32, u8, u8, u8, u8)>,
+    /// Faces no link may be added on (boxes: all; the far end of a box's
+    /// pipe: the other spatial axis).
+    ban: Vec<u8>,
+    /// Box faces: the Hadamard link whose frame bit is pinned to 1 there
+    /// (the box's letters swap to the other colour, its odd axis spatial).
+    pin: Vec<u8>,
+    /// Colour per spider (`true`: X) and final Hadamard flag per wire. The
+    /// packer routes every spider as Z (`wh` holds the diagram's flags); an
+    /// X spider's letters are swapped when the volume is written.
+    col: Vec<bool>,
+    fh: Vec<bool>,
+    /// Old masks, for undo: `(cell, pm, wm, wh, im, ban, pin)`.
+    journal: Vec<(u32, u8, u8, u8, u8, u8, u8)>,
     /// Input tile's Hadamard flag (`FREE`: not an input tile), per tile.
     in_flag: Vec<u8>,
     /// Output Hadamard flag (`FREE`: not an output), per spider.
@@ -379,6 +404,10 @@ impl<'a> Vol<'a> {
             wh: Vec::new(),
             im: Vec::new(),
             journal: Vec::new(),
+            ban: Vec::new(),
+            pin: Vec::new(),
+            col: Vec::new(),
+            fh: Vec::new(),
             in_flag: vec![FREE; a],
             out_flag: vec![FREE; n],
             lane_ok: Vec::new(),
@@ -399,6 +428,16 @@ impl<'a> Vol<'a> {
         for s in 0..n {
             v.sp[s].pending = d.spider_wires[s].clone();
         }
+        v.col = if o.recolour {
+            crate::colour::choose(d)
+        } else {
+            vec![false; n]
+        };
+        v.fh = d
+            .wires
+            .iter()
+            .map(|&(a, b, h)| h ^ v.col[a as usize] ^ v.col[b as usize])
+            .collect();
         v.slots = (0..a).filter(|&i| v.cls[i] == Class::Slot).count();
         v.raise();
         // Inputs exist at t = 1: each input spider starts as a column on its tile.
@@ -437,7 +476,14 @@ impl<'a> Vol<'a> {
     fn raise(&mut self) {
         self.top += 1;
         self.owner.extend(std::iter::repeat_n(NONE, self.a));
-        for m in [&mut self.pm, &mut self.wm, &mut self.wh, &mut self.im] {
+        for m in [
+            &mut self.pm,
+            &mut self.wm,
+            &mut self.wh,
+            &mut self.im,
+            &mut self.ban,
+            &mut self.pin,
+        ] {
             m.extend(std::iter::repeat_n(0, self.a));
         }
         self.sstamp.extend(std::iter::repeat_n(0, 9 * self.a));
@@ -689,8 +735,15 @@ impl<'a> Vol<'a> {
 
     fn save(&mut self, c: u32) {
         let i = c as usize;
-        self.journal
-            .push((c, self.pm[i], self.wm[i], self.wh[i], self.im[i]));
+        self.journal.push((
+            c,
+            self.pm[i],
+            self.wm[i],
+            self.wh[i],
+            self.im[i],
+            self.ban[i],
+            self.pin[i],
+        ));
     }
 
     fn link_plain(&mut self, p: u32, q: u32) {
@@ -780,6 +833,9 @@ impl<'a> Vol<'a> {
             if self.im[i] & bit != 0 {
                 break Req::Free;
             }
+            if self.pin[i] & bit != 0 {
+                break Req::Pin(1 ^ acc);
+            }
             if f == DOWN && self.pm[i] & bit == 0 {
                 if let Some(h) = self.input_pin(c) {
                     break Req::Pin(h ^ acc);
@@ -802,6 +858,9 @@ impl<'a> Vol<'a> {
                 acc ^= 1;
             }
             let fo = f ^ 1;
+            if self.pin[n as usize] >> fo & 1 != 0 {
+                break Req::Pin(1 ^ acc);
+            }
             let m = self.legmask(n);
             let deg = m.count_ones();
             if deg >= 3 {
@@ -849,7 +908,7 @@ impl<'a> Vol<'a> {
     /// have (`FREE` if any), or `None` if the block rules forbid it.
     fn add_leg(&self, x: u32, f: u8) -> Option<u8> {
         let m = self.legmask(x);
-        if m >> f & 1 != 0 {
+        if (m | self.ban[x as usize]) >> f & 1 != 0 {
             return None;
         }
         let m2 = m | 1 << f;
@@ -911,14 +970,48 @@ impl<'a> Vol<'a> {
     }
 
     /// Can goal `g` be met at owned cell `c` through face `f` (partner `p`)?
+    ///
+    /// A Hadamard wire (after recolouring) along x or y, with boxes on,
+    /// needs a box: across a Hadamard pipe the letters on the other two axes
+    /// swap, so of two blocks of one colour one would have equal x and y
+    /// letters (TQEC cannot build a Hadamard pipe there). The box is `c`, a
+    /// path end with one link (not along the other spatial axis): with the
+    /// pipe it has two links, takes no more, and its frame is pinned so its
+    /// letters are the other colour (a two-link block: an identity). The
+    /// partner takes no link along the other spatial axis from then on.
     fn meet_own(&self, c: u32, f: u8, g: Goal, p: u32) -> bool {
         let Some(s) = self.add_leg(c, f) else {
             return false;
         };
         match g {
-            Goal::Wire(wi) => self.meets(s, wi, f, p),
+            Goal::Wire(wi) => match self.boxed(wi, f) {
+                None => self.meets(s, wi, f, p),
+                Some(false) => false,
+                Some(true) => {
+                    let i = c as usize;
+                    let m = self.legmask(c);
+                    let o = 1 - f / 2;
+                    (self.pm[i] | self.wm[i] | self.im[i]).count_ones() == 1
+                        && m.count_ones() == 1
+                        && axes(m) >> o & 1 == 0
+                        && axes(self.legmask(p)) >> o & 1 == 0
+                        && (s == FREE || s == 1)
+                        && self.meets(1, wi, f, p)
+                }
+            },
             _ => true,
         }
+    }
+
+    /// Does wire `wi`'s pipe on face `f` need a box (`Some(true)`), or is
+    /// it not allowed on that face at all (`Some(false)`: a wire that is
+    /// plain in the packer's all-Z diagram but Hadamard after recolouring
+    /// goes along t only)? `None`: no constraint.
+    fn boxed(&self, wi: u32, f: u8) -> Option<bool> {
+        if !self.o.boxes || f >= 4 || !self.fh[wi as usize] {
+            return None;
+        }
+        Some(self.d.wires[wi as usize].2)
     }
 
     /// Does the wire `wi` link from frame `s` (this side, face `f`) to
@@ -938,7 +1031,22 @@ impl<'a> Vol<'a> {
             return false;
         }
         match g {
-            Goal::Wire(wi) => self.meets(flip(s, tc(inf / 2, f / 2)), wi, f, p),
+            Goal::Wire(wi) => {
+                let sf = flip(s, tc(inf / 2, f / 2));
+                match self.boxed(wi, f) {
+                    None => self.meets(sf, wi, f, p),
+                    Some(false) => false,
+                    // The reachability pre-check (no incoming face).
+                    Some(true) if inf == 6 => true,
+                    Some(true) => {
+                        let o = 1 - f / 2;
+                        inf / 2 != o
+                            && axes(self.legmask(p)) >> o & 1 == 0
+                            && (sf == FREE || sf == 1)
+                            && self.meets(1, wi, f, p)
+                    }
+                }
+            }
             _ => true,
         }
     }
@@ -1211,9 +1319,10 @@ impl<'a> Vol<'a> {
 
     fn undo(&mut self, v: u32, m: Mark) {
         while self.journal.len() > m.jl {
-            let (c, pm, wm, wh, im) = self.journal.pop().unwrap();
+            let (c, pm, wm, wh, im, ban, pin) = self.journal.pop().unwrap();
             let i = c as usize;
             (self.pm[i], self.wm[i], self.wh[i], self.im[i]) = (pm, wm, wh, im);
+            (self.ban[i], self.pin[i]) = (ban, pin);
         }
         for &c in &m.new_cells {
             self.owner[c as usize] = NONE;
@@ -1364,9 +1473,20 @@ impl<'a> Vol<'a> {
                         let (ps, k) = self.partners(v, c, g, lb);
                         for &(f, p) in &ps[..k] {
                             let s = match g {
-                                Goal::Wire(wi) => match self.add_leg(p, f ^ 1) {
-                                    None => continue,
-                                    Some(r) => flip(r, u8::from(self.d.wires[wi as usize].2)),
+                                Goal::Wire(wi) => match (self.add_leg(p, f ^ 1), self.boxed(wi, f))
+                                {
+                                    (None, _) | (_, Some(false)) => continue,
+                                    (Some(r), None) => {
+                                        flip(r, u8::from(self.d.wires[wi as usize].2))
+                                    }
+                                    (Some(r), Some(true)) => {
+                                        if (r != FREE && r != 0)
+                                            || axes(self.legmask(p)) >> (1 - f / 2) & 1 != 0
+                                        {
+                                            continue;
+                                        }
+                                        1
+                                    }
                                 },
                                 _ => FREE,
                             };
@@ -1599,6 +1719,12 @@ impl<'a> Vol<'a> {
                 if had {
                     self.wh[c as usize] |= 1 << f;
                     self.wh[p as usize] |= 1 << (f ^ 1);
+                }
+                if self.boxed(wi, f) == Some(true) {
+                    let o = 1 - f / 2;
+                    self.pin[c as usize] |= 1 << f;
+                    self.ban[c as usize] = 0x3f;
+                    self.ban[p as usize] |= 3 << (2 * o);
                 }
                 self.sp[v as usize].pending.retain(|&x| x != wi);
                 let u = self.d.other(wi, v);
@@ -2139,6 +2265,11 @@ impl<'a> Vol<'a> {
                     }
                 }
             }
+            for &f in &faces {
+                if self.pin[i] >> f & 1 != 0 {
+                    unite(&mut up, leg(f), zero, 1, c);
+                }
+            }
             if faces.len() >= 3 {
                 let normal = (0..3u8).find(|&q| ax >> q & 1 == 0).unwrap();
                 for &f in &faces {
@@ -2182,6 +2313,8 @@ impl<'a> Vol<'a> {
                             let b = 3 - f1 / 2 - f2 / 2;
                             (chi == b, b, Some(r))
                         }
+                        // A straight box: the other colour, odd axis spatial.
+                        _ if self.pin[c as usize] != 0 && chi == 2 => (false, 1 - f1 / 2, None),
                         _ => (true, chi, None),
                     }
                 }
@@ -2266,7 +2399,14 @@ impl<'a> Vol<'a> {
             }
             let keep = ((t - 1) * a) as usize;
             self.owner.truncate(keep);
-            for m in [&mut self.pm, &mut self.wm, &mut self.wh, &mut self.im] {
+            for m in [
+                &mut self.pm,
+                &mut self.wm,
+                &mut self.wh,
+                &mut self.im,
+                &mut self.ban,
+                &mut self.pin,
+            ] {
                 m.truncate(keep);
             }
             self.top -= 1;
@@ -2300,7 +2440,11 @@ impl<'a> Vol<'a> {
             hpipes: self.hpipes,
             injections: self.injections,
             kinds,
-            had: self.d.wires.iter().map(|w| w.2).collect(),
+            boxes: (0..self.pin.len() as u32)
+                .filter(|&c| self.pin[c as usize] != 0)
+                .collect(),
+            had: self.fh,
+            col: self.col,
         })
     }
 
@@ -2382,7 +2526,38 @@ impl Placed {
         fixes_external: bool,
     ) -> Result<Value, String> {
         let board: Value = serde_json::from_str(board_json).map_err(|e| e.to_string())?;
-        let diagram: Value = serde_json::from_str(diagram_json).map_err(|e| e.to_string())?;
+        let mut diagram: Value = serde_json::from_str(diagram_json).map_err(|e| e.to_string())?;
+        // The diagram as drawn: each spider's colour, the flags it gives
+        // (a recoloured diagram read back as all-Z is recoloured afresh).
+        let x = &self.col;
+        let had_x: Vec<bool> = diagram["spiders"]
+            .as_array()
+            .map(|sp| sp.iter().map(|s| s["colour"] == "X").collect())
+            .unwrap_or_default();
+        let colour_of = |v: &Value| {
+            let i = v.as_u64().unwrap_or(0) as usize;
+            x[i] ^ had_x.get(i).copied().unwrap_or(false)
+        };
+        if let Some(sp) = diagram["spiders"].as_array_mut() {
+            for (i, s) in sp.iter_mut().enumerate() {
+                s["colour"] = json!(if x[i] { "X" } else { "Z" });
+            }
+        }
+        if let Some(ws) = diagram["wires"].as_array_mut() {
+            for (j, w) in ws.iter_mut().enumerate() {
+                w["hadamard"] = json!(self.had[j]);
+            }
+        }
+        for side in ["inputs", "outputs"] {
+            if let Some(bs) = diagram[side].as_array_mut() {
+                for b in bs.iter_mut() {
+                    let x = colour_of(&b["spider"]);
+                    let h = b["hadamard"].as_bool().unwrap_or(false);
+                    // Undo a colour the file had, apply ours.
+                    b["hadamard"] = json!(h ^ x);
+                }
+            }
+        }
         let spiders: Vec<Value> = self
             .spiders
             .iter()
@@ -2390,10 +2565,22 @@ impl Placed {
             .map(|(i, s)| {
                 let mut cells = s.cells.clone();
                 cells.sort_unstable();
+                let kind = |c: &u32| -> String {
+                    self.kinds.get(c).map_or("??".into(), |k| {
+                        k.iter()
+                            .map(|&l| match (l, self.col[i]) {
+                                (b'Z', true) => 'X',
+                                (b'X', true) => 'Z',
+                                (l, _) => l as char,
+                            })
+                            .collect()
+                    })
+                };
                 json!({
                     "id": i,
+                    "colour": if self.col[i] { "X" } else { "Z" },
                     "cells": cells.iter().map(|&c| self.xyt(c)).collect::<Vec<_>>(),
-                    "kinds": cells.iter().map(|c| self.kinds.get(c).map_or("??".into(), |k| String::from_utf8_lossy(k).into_owned())).collect::<Vec<_>>(),
+                    "kinds": cells.iter().map(kind).collect::<Vec<_>>(),
                     "pipes": s.pipes.iter().map(|&(a, b)| [self.xyt(a), self.xyt(b)]).collect::<Vec<_>>(),
                     "end": s.end,
                 })
@@ -2402,7 +2589,13 @@ impl Placed {
         let wires: Vec<Value> = self
             .hpipes
             .iter()
-            .map(|&(wi, ca, cb)| json!({"wire": wi, "a": self.xyt(ca), "b": self.xyt(cb), "hadamard": self.had[wi as usize]}))
+            .map(|&(wi, ca, cb)| {
+                let mut w = json!({"wire": wi, "a": self.xyt(ca), "b": self.xyt(cb), "hadamard": self.had[wi as usize]});
+                if let Some(&c) = [ca, cb].iter().find(|c| self.boxes.contains(c)) {
+                    w["box"] = json!(self.xyt(c));
+                }
+                w
+            })
             .collect();
         let inj: Vec<Value> = self
             .injections

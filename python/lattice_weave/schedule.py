@@ -15,6 +15,9 @@ checker reads it, and becomes standard operations on patches:
   (``SGate``, ``LogicalPauli Z``); a reserved fix slot is a |+> patch (a Y
   state instead when the T measurement asks for the S correction); a phase
   of π with no injection is a ``LogicalPauli Z`` (a Pauli-frame correction);
+  for an X spider (its ``colour`` in the diagram) the state is turned into
+  the X basis (``HGate`` on the state's patch, a |0> fix slot, ``LogicalPauli
+  X``);
 - the spider fuses all its incoming patches into one, two at a time
   (measure P⊗P, then the second patch in the other basis), then fans out to
   its outgoing patches (initialise, measure P⊗P), or, with none, is
@@ -90,6 +93,8 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
     inputs = dict(boundary(q, b["inputs"], 1) for q in range(len(d["inputs"])))
     outputs = dict(boundary(q, b["outputs"], steps) for q in range(len(d["outputs"])))
     phase = {s["id"]: s["k"] % 8 for s in d["spiders"]}
+    # An X spider's states and phase are the Z ones turned by a Hadamard.
+    xsp = {s["id"] for s in d["spiders"] if s.get("colour", "Z") == "X"}
     phase_done: set[int] = set()
 
     lines: list[str] = []
@@ -156,7 +161,8 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
             for e in injections[c]:
                 p = new()
                 if e["kind"] == "fix":
-                    lines.append(f"Init {p} +  # fix slot of spider {v}: RequestYState instead if its T measurement asks")
+                    basis = "0" if v in xsp else "+"
+                    lines.append(f"Init {p} {basis}  # fix slot of spider {v}: RequestYState instead if its T measurement asks")
                     ins.append(p)
                     continue
                 if e["kind"] == "T":
@@ -175,6 +181,8 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
                     lines.append(f"LogicalPauli {p} Z")
                 if rest & 2:
                     lines.append(f"SGate {p}")
+                if v in xsp:
+                    lines.append(f"HGate {p}  # spider {v} is an X spider: its state in the X basis")
                 ins.append(p)
             if c in outputs:
                 n_out += 1
@@ -191,7 +199,7 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
                 # this block (a Z spider, or a two-link X block on the
                 # spider's own wire).
                 phase_done.add(v)
-                lines += [f"# spider {v}: phase pi", f"LogicalPauli {carrier} Z"]
+                lines += [f"# spider {v}: phase pi", f"LogicalPauli {carrier} {'X' if v in xsp else 'Z'}"]
             # Fan out to its outgoing patches, or measure it out.
             outs = [carrier] if n_out else []
             for _ in range(n_out - 1):

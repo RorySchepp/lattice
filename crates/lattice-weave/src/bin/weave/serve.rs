@@ -444,7 +444,19 @@ fn external(a: &Value) -> bool {
     a["external_fixes"].as_bool().unwrap_or(false)
 }
 
-fn search_options(o: &Value, external_fixes: bool) -> SearchOptions {
+/// Recolouring and Hadamard boxes (both on unless the request turns them off).
+fn colours(a: &Value) -> (bool, bool) {
+    (
+        a["recolour"].as_bool().unwrap_or(true),
+        a["boxes"].as_bool().unwrap_or(true),
+    )
+}
+
+fn search_options(
+    o: &Value,
+    external_fixes: bool,
+    (recolour, boxes): (bool, bool),
+) -> SearchOptions {
     SearchOptions {
         n_t: uo(o, "t_ports", 2) as usize,
         n_s: uo(o, "s_sources", 1) as usize,
@@ -456,6 +468,8 @@ fn search_options(o: &Value, external_fixes: bool) -> SearchOptions {
         threads: 0,
         full: o["full"].as_bool().unwrap_or(false),
         quick_all: search::QUICK_ALL,
+        recolour,
+        boxes,
     }
 }
 
@@ -466,14 +480,20 @@ fn is_search(a: &Value) -> bool {
 /// The board search for a request (cached).
 fn searched(ctx: &Ctx, a: &Value) -> Result<(Arc<SearchResult>, f64), String> {
     let (d, _, _) = get_diagram(ctx, a)?;
-    let key = format!("{}|{}|{}", u(a, "diagram")?, a["board"], external(a));
+    let key = format!(
+        "{}|{}|{}|{:?}",
+        u(a, "diagram")?,
+        a["board"],
+        external(a),
+        colours(a)
+    );
     if let Some(r) = ctx.state.lock().unwrap().searched.get(&key) {
         return Ok((r.clone(), 0.0));
     }
     let t0 = std::time::Instant::now();
     let r = Arc::new(search::search(
         &d,
-        &search_options(&a["board"], external(a)),
+        &search_options(&a["board"], external(a), colours(a)),
     )?);
     let secs = t0.elapsed().as_secs_f64();
     ctx.state.lock().unwrap().searched.insert(key, r.clone());
@@ -543,8 +563,11 @@ fn run(ctx: &Ctx, a: &Value) -> R {
         if let Some(p) = problems.first() {
             return Err(format!("the board is invalid: {p}"));
         }
+        let (recolour, boxes) = colours(a);
         let base = PlaceOptions {
             external_fixes: ext,
+            recolour,
+            boxes,
             ..PlaceOptions::default()
         };
         let (best, log) = match order {

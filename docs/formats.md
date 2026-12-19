@@ -27,7 +27,8 @@ green spiders, Hadamard wires between spiders, and an XY-plane gflow.
 | Field | Meaning |
 |---|---|
 | `spiders[i].k` | Phase `k·π/4`, `k` in 0..7. Odd: one T piece. 2 or 6: one S piece. 0 or 4: nothing. |
-| `wires` | Wires between spiders, `a < b`, no parallel wires. Always Hadamard in graph-like form. |
+| `spiders[i].colour` | Optional, `"Z"` (default) or `"X"`. The front end writes Z spiders only; the packer recolours them and writes the colours into the volume's diagram, with every flag toggled to match (an X spider is a Z spider with a Hadamard on every leg). The packer reads a recoloured diagram back as all-Z. |
+| `wires` | Wires between spiders, `a < b`, no parallel wires. Always Hadamard in graph-like form (before recolouring). |
 | `inputs`, `outputs` | One per qubit, in qubit order. `hadamard` is whether the boundary wire carries a Hadamard (touched on the rough edge). A spider can carry several boundary wires. |
 | `order` | The fallback's total order. Spider ids are assigned in this order, so it is always `0..n-1`. |
 | `corr[v]` | XY-plane gflow correction set `g(v)`. Empty for output spiders (spiders with an output wire). |
@@ -98,16 +99,28 @@ embedded, so a volume file can be checked alone.
 }
 ```
 
-* `spiders[v].cells`: the spider's cells; `kinds`: per cell, the boundary
-  letters (X or Z) on its x, y and t faces; `pipes`: plain links between
-  the spider's own cells; `end`: the last step the spider needs.
+* `spiders[v].colour`: `"Z"` or `"X"` (as in the diagram); `cells`: the
+  spider's cells; `kinds`: per cell, the boundary letters (X or Z) on its
+  x, y and t faces (an X spider's blocks are mostly X); `pipes`: plain links
+  between the spider's own cells; `end`: the last step the spider needs.
 * `wires`: one pipe per diagram wire, between a cell of each end spider,
-  Hadamard or plain as the wire is.
+  Hadamard or plain as the wire is in the (recoloured) diagram. A Hadamard
+  pipe along x or y has a `box`: the cell at one end that is a two-link
+  block of the other colour (an identity), so neither end has equal x and y
+  letters (TQEC builds no Hadamard pipe on such a block). Without boxes
+  (`--no-boxes`) there is no `box` and that guarantee does not hold.
 * `injections`: `T`, `S` or `fix` (the S correction after a T) from T port
-  or S source number `source`, into `cell`.
+  or S source number `source`, into `cell`. The injected state is in the
+  spider's basis: Z states for a Z spider, the same states turned by a
+  Hadamard for an X spider (joined by an X-type merge).
 * `jobs`: the packer's log (what each routing step did, and the top layer).
 * Optional `patches`: `"XZ"` (default) or `"ZX"`, the x/y boundary letters
   of qubit patches at inputs and outputs.
+
+The packer recolours spiders and adds boxes by default; `weave place
+--no-recolour --no-boxes` packs every spider as Z with no boxes (smaller
+volumes; Hadamard pipes may then touch blocks TQEC cannot build). The GUI
+has the same two switches under Packing.
 
 `weave-check volume.json [--json]` checks the block rules, the order rules
 (T after its predecessors, the fix after the T, outputs last) and the

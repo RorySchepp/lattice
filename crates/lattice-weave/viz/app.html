@@ -197,7 +197,9 @@ h q[2];
       </select></div>
       <div id="seed-row" style="flex:0 0 76px" hidden><label>Seed</label><input type="number" id="seed" value="1" min="1"></div>
     </div>
-    <label class="check" style="margin-top:10px"><input type="checkbox" id="auto-check" checked> Check each schedule (volume checker and replay against the circuit)</label>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="recolour" checked> Recolour spiders (Z or X, so most Hadamard wires become plain)</label>
+    <label class="check"><input type="checkbox" id="boxes" checked> Hadamard boxes (every Hadamard pipe on blocks TQEC can build)</label>
+    <label class="check"><input type="checkbox" id="auto-check" checked> Check each schedule (volume checker and replay against the circuit)</label>
     <button id="compile" class="primary" style="margin-top:10px;width:100%">Compile</button>
   </section>
 
@@ -350,7 +352,8 @@ $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   if ($("b-kind").value === "column" && !$("b-columns").dataset.touched) $("b-columns").value = d.spiders + 8;
   status($("b-kind").value === "search" ? "Searching boards and packing…" : "Packing…", false, true);
   const order = $("order").value === "shuffled" ? String(Math.max(1, +$("seed").value)) : $("order").value;
-  const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked };
+  const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked,
+                 recolour: $("recolour").checked, boxes: $("boxes").checked };
   const r = await api("run", { ...args, order });
   S.selected = [r.id];
   await refresh(); view();

@@ -112,13 +112,13 @@ def test_fix_slot_must_be_a_plus_state(volumes):
 
 @needs_tool
 def test_broken_volume_gives_a_wrong_schedule(volumes):
-    """A volume whose Hadamard wire was made plain (letters left alone)
+    """A volume with one wire's Hadamard flag toggled (letters left alone)
     yields a schedule the replay rejects: the replay does not trust the
     volume."""
     f, _ = small(volumes, lambda ls: True)
     g = copy.deepcopy(f)
-    wi = next(i for i, w in enumerate(g["diagram"]["wires"]) if w["hadamard"])
-    g["diagram"]["wires"][wi]["hadamard"] = False
+    w = g["diagram"]["wires"][g["wires"][0]["wire"]]
+    w["hadamard"] = not w["hadamard"]
     assert not matches(write_schedule(g), f["diagram"]["source"]["qasm"])
 
 
