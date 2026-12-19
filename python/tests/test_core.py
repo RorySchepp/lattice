@@ -20,7 +20,7 @@ def diagram(name="clifford-q3-s1") -> str:
 
 def test_family_board_is_valid_and_has_factories():
     from lattice_weave import core
-    b = core.board_family(cols="single", rows="paired", c=3, r=4, inputs=3, outputs=3, t_factories=3, s_sources=2)
+    b = core.board_family(cols="single", rows="paired", c=3, r=4, inputs=3, outputs=3, t_factories=3)
     assert core.board_check(b) == []
     assert len(b["t_ports"]) == 3 and all(t["period"] == 10 and len(t["factory"]) == 15 for t in b["t_ports"])
     assert "FFFFF" in core.board_render(b)
@@ -70,7 +70,7 @@ def test_cli_place_and_viz(tmp_path):
     s, b, v, lay = tmp_path / "s.json", tmp_path / "b.json", tmp_path / "v.html", tmp_path / "l.html"
     assert main(["place", str(FIXTURES / "fusion-q3-s1.json"), "-o", str(s), "--board-out", str(b), "--check"]) == 0
     sch = json.loads(s.read_text())
-    assert (sch["format"], sch["version"]) == ("lattice-schedule", 3) and sch["instructions"]
+    assert (sch["format"], sch["version"]) == ("lattice-schedule", 4) and sch["instructions"]
     assert main(["board", "check", str(b)]) == 0
     assert main(["place", str(FIXTURES / "fusion-q3-s1.json"), "--board", str(b), "--order", "greedy", "-o", str(s)]) == 0
     assert main(["viz", str(s), "-o", str(v)]) == 0 and "lattice-data" in v.read_text()

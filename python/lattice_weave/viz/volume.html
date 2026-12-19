@@ -89,7 +89,6 @@ function build(f) {
   const tiles = [];
   for (const row of b.tiles) for (const ch of row) tiles.push(ch === "S" ? 0 : ch === "." ? 1 : ch === "F" ? 3 : 2);
   const tPort = new Map(b.t_ports.map((p, i) => [p.pos[1] * W + p.pos[0], i]));
-  const sSrc = new Map(b.s_sources.map((p, i) => [p.pos[1] * W + p.pos[0], i]));
   const k = d.spiders.map((s) => s.k);
   const nbrs = k.map(() => new Set());
   for (const w of d.wires) { nbrs[w.a].add(w.b); nbrs[w.b].add(w.a); }
@@ -108,7 +107,7 @@ function build(f) {
   for (const j of f.jobs || []) jobs[j.spider].push(j);
   const vox = [];
   for (const s of sp) s.cells.forEach((c, i) => vox.push({ x: c[0], y: c[1], z: c[2], spider: s.v, kind: s.kinds[i] || "", role: role.get(key(c)) || (wireEnd.has(key(c)) ? "wire" : "") }));
-  return { f, W, H, N, tiles, tPort, sSrc, k, nbrs, sp, jobs, vox };
+  return { f, W, H, N, tiles, tPort, k, nbrs, sp, jobs, vox };
 }
 
 function setupCanvas(cv, w, h) {
@@ -176,7 +175,7 @@ function draw() {
     const tileCol = [css("--slot"), css("--lane"), css("--dead"), css("--series-4")];
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const t = y * W + x; let col = tileCol[r.tiles[t]];
-      if (r.tPort.has(t)) col = css("--series-2"); else if (r.sSrc.has(t)) col = css("--series-4");
+      if (r.tPort.has(t)) col = css("--series-2");
       quad([proj(x + 0.04, 0, y + 0.04), proj(x + 0.96, 0, y + 0.04), proj(x + 0.96, 0, y + 0.96), proj(x + 0.04, 0, y + 0.96)], col);
     }
     const roleCol = { T: css("--series-2"), S: css("--series-4"), fix: css("--series-4"), input: css("--series-1"), output: css("--series-7"), wire: css("--series-3"), "": css("--patch") };
@@ -232,7 +231,7 @@ function draw() {
     let leg = sel != null
       ? sw("var(--select)", `spider ${sel}`) + sw("var(--series-1)", "its neighbours (one wire pipe to each)") + (ghost ? "<span>faint: the rest</span>" : "")
       : colour === "role"
-        ? sw("var(--patch)", "spider cell") + sw("var(--series-3)", "wire end") + sw("var(--series-2)", "T injection, T port") + sw("var(--series-4)", "S or fix injection, S source") + sw("var(--series-1)", "input") + sw("var(--series-7)", "output")
+        ? sw("var(--patch)", "spider cell") + sw("var(--series-3)", "wire end") + sw("var(--series-2)", "T injection, T port") + sw("var(--series-4)", "S or fix injection (its state made on a lane cell beside it)") + sw("var(--series-1)", "input") + sw("var(--series-7)", "output")
         : "<span>one colour per spider (colours repeat every 8)</span>";
     leg += `<span class="muted">${solid.length.toLocaleString()} blocks${faintMany ? "; too many to draw the rest faintly" : ""}</span>`;
     Object.assign(C, { solid, leg, a0, a1 });

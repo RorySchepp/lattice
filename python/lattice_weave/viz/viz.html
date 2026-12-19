@@ -127,7 +127,7 @@ const SERIES = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => "--series-" + i);
 const colourOf = (v) => SERIES[v % SERIES.length];
 
 // ---------------------------------------------------------------- model
-// A schedule (lattice-schedule version 3) read layer by layer: in each step,
+// A schedule (lattice-schedule version 4) read layer by layer: in each step,
 // the cell each spider owns on each tile, the pipes inside the step (plain
 // inside a spider, a wire's pipe plain or Hadamard), and the injections.
 // T factories hold one state, full `period` steps after it was last taken.
@@ -168,13 +168,13 @@ function buildRun(name, sch, findings) {
   const inj = Array.from({ length: N + 2 }, () => []);
   const injOf = Array.from({ length: n }, () => []);
   for (const e of sch.injections) {
-    const src = e.kind === "T" ? b.t_ports[e.source].pos : b.s_sources[e.source].pos;
-    const x = { spider: e.spider, kind: e.kind, source: e.source, from: idx(src), at: idx(e.cell), step: e.cell[2] };
+    // from: the T port's tile, or the lane cell an S state (or a fix's) is made in.
+    const x = { spider: e.spider, kind: e.kind, source: e.source, from: idx(e.from), at: idx(e.cell), step: e.cell[2] };
     inj[x.step].push(x);
     injOf[e.spider].push(x);
   }
   // T factories: steps until full at the start of each step (0: full).
-  const factoryOf = new Map(), tPort = new Map(), sSrc = new Map(b.s_sources.map((s, i) => [idx(s.pos), i]));
+  const factoryOf = new Map(), tPort = new Map();
   const factories = b.t_ports.map((tp, i) => {
     tPort.set(idx(tp.pos), i);
     for (const f of tp.factory || []) factoryOf.set(idx(f), i);
@@ -205,7 +205,7 @@ function buildRun(name, sch, findings) {
   }
   const run = {
     name, sch, instr, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, fromPrev, toNext, inj, injOf, stepsOf, cellsOf,
-    firstStep, lastStep, realisedStep, factories, factoryOf, tPort, sSrc, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
+    firstStep, lastStep, realisedStep, factories, factoryOf, tPort, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
   };
   run.layout = layoutDiagram(run, d);
   run.circuit = d.source && d.source.qasm ? parseQasm(d.source.qasm) : null;
@@ -305,7 +305,7 @@ function cellLabel(r, t, step) {
   const c = r.layers[step] && r.layers[step].get(t);
   if (!c) return "";
   const parts = [`spider ${c.v}'s cell (${t % r.W}, ${Math.floor(t / r.W)}, ${step})${c.kind ? ", block " + c.kind : ""}`];
-  for (const x of r.inj[step] || []) if (x.at === t) parts.push(`${x.kind === "fix" ? "fix (S state)" : x.kind + " state"} from ${x.kind === "T" ? "T port" : "S source"} ${x.source}`);
+  for (const x of r.inj[step] || []) if (x.at === t) parts.push(`${x.kind === "fix" ? "fix (S state)" : x.kind + " state"} from ${x.kind === "T" ? `T port ${x.source}` : `the S state made at (${x.from % r.W}, ${Math.floor(x.from / r.W)})`}`);
   for (const p of r.pipes[step] || []) if (p.wire != null && (p.a === t || p.b === t)) parts.push(`wire ${p.wire}: ${p.had ? "Hadamard" : "plain"} pipe`);
   return parts.join("\n");
 }
@@ -328,21 +328,70 @@ function drawBoard(r, view) {
   // Factories: full ones solid, filling ones faint.
   // Each factory is outlined on its own; its label (T and its number, and
   // steps until full) sits in the middle of its footprint.
-  r.factories.forEach((f, i) => {
-    const mine = [...r.factoryOf].filter(([, j]) => j === i).map(([t]) => t), set = new Set(mine);
+    r.factories.forEach((f, i) => {
+    const mine = [...r.factoryOf].filter(([, j]) => j === i).map(([t]) => t);
+    // The port pops out of its factory, a tab of the factory's colour inside
+    // its outline, only in a step it hands a T state over; otherwise it is a lane.
+    const port = [...r.tPort].find(([, j]) => j === i)?.[0];
+    const tab = port != null && (r.inj[step] || []).some((x) => x.kind === "T" && x.source === i);
+    const set = new Set(tab ? [...mine, port] : mine);
     g.globalAlpha = (f.wait[step] ?? f.period) === 0 ? 0.9 : 0.35;
     g.fillStyle = css("--series-4");
     for (const t of mine) g.fillRect(X(t), Y(t), ts, ts);
+    const inset = Math.max(2, Math.round(ts * 0.14));
+    const tabRect = (t) => {
+      // Flush with the factory on the side it touches, inset on the others.
+      let x0 = X(t) + inset, y0 = Y(t) + inset, x1 = X(t) + ts - inset, y1 = Y(t) + ts - inset;
+      if (mine.includes(t - W)) y0 = Y(t); if (mine.includes(t + W)) y1 = Y(t) + ts;
+      if (t % W > 0 && mine.includes(t - 1)) x0 = X(t); if (t % W < W - 1 && mine.includes(t + 1)) x1 = X(t) + ts;
+      return [x0, y0, x1, y1];
+    };
+    if (tab) { const [x0, y0, x1, y1] = tabRect(port); g.fillRect(x0, y0, x1 - x0, y1 - y0); }
     g.globalAlpha = 1;
+    // The edge the port sits on is drawn as its own boundary (thick dashes).
+    const portEdge = [];
     g.strokeStyle = col.ink; g.lineWidth = 2; g.beginPath();
+    if (tab) {
+      // The tab's own outline on its outer sides; a dashed line marks where it meets the factory.
+      const [x0, y0, x1, y1] = tabRect(port), t = port;
+      if (!mine.includes(t - W)) { g.moveTo(x0, y0 + 1); g.lineTo(x1, y0 + 1); }
+      if (!mine.includes(t + W)) { g.moveTo(x0, y1 - 1); g.lineTo(x1, y1 - 1); }
+      if (!(t % W > 0 && mine.includes(t - 1))) { g.moveTo(x0 + 1, y0); g.lineTo(x0 + 1, y1); }
+      if (!(t % W < W - 1 && mine.includes(t + 1))) { g.moveTo(x1 - 1, y0); g.lineTo(x1 - 1, y1); }
+    }
     for (const t of mine) {
       const x = X(t), y = Y(t), cx = t % W;
-      if (!set.has(t - W)) { g.moveTo(x, y + 1); g.lineTo(x + ts, y + 1); }
-      if (!set.has(t + W)) { g.moveTo(x, y + ts - 1); g.lineTo(x + ts, y + ts - 1); }
-      if (cx === 0 || !set.has(t - 1)) { g.moveTo(x + 1, y); g.lineTo(x + 1, y + ts); }
-      if (cx === W - 1 || !set.has(t + 1)) { g.moveTo(x + ts - 1, y); g.lineTo(x + ts - 1, y + ts); }
+      // An edge of the footprint: whole where nothing of the factory is
+      // across it; where the port's tab is, only beside the tab.
+      const edge = (n, outside, hx, hy, vx, vy) => {
+        if (!outside && n === port && !tab) { portEdge.push([hx, hy, vx, vy]); return; }
+        if (outside || !set.has(n)) { g.moveTo(hx, hy); g.lineTo(vx, vy); return; }
+        if (n !== port) return;
+        const [x0, y0, x1, y1] = tabRect(port);
+        if (hy === vy) { g.moveTo(hx, hy); g.lineTo(x0, hy); g.moveTo(x1, hy); g.lineTo(vx, hy); }
+        else { g.moveTo(hx, hy); g.lineTo(hx, y0); g.moveTo(hx, y1); g.lineTo(hx, vy); }
+      };
+      edge(t - W, false, x, y + 1, x + ts, y + 1);
+      edge(t + W, false, x, y + ts - 1, x + ts, y + ts - 1);
+      edge(t - 1, cx === 0, x + 1, y, x + 1, y + ts);
+      edge(t + 1, cx === W - 1, x + ts - 1, y, x + ts - 1, y + ts);
     }
     g.stroke();
+    if (portEdge.length) {
+      g.lineWidth = Math.max(4, ts * 0.12); g.setLineDash([Math.max(3, ts * 0.12), Math.max(3, ts * 0.08)]); g.beginPath();
+      for (const [ax, ay, bx, by] of portEdge) { g.moveTo(ax, ay); g.lineTo(bx, by); }
+      g.stroke(); g.setLineDash([]);
+    }
+    if (tab) {
+      // The boundary between the port and its factory.
+      const [x0, y0, x1, y1] = tabRect(port), t = port;
+      g.setLineDash([3, 3]); g.lineWidth = 1.5; g.beginPath();
+      if (mine.includes(t - W)) { g.moveTo(x0, Y(t)); g.lineTo(x1, Y(t)); }
+      if (mine.includes(t + W)) { g.moveTo(x0, Y(t) + ts); g.lineTo(x1, Y(t) + ts); }
+      if (t % W > 0 && mine.includes(t - 1)) { g.moveTo(X(t), y0); g.lineTo(X(t), y1); }
+      if (t % W < W - 1 && mine.includes(t + 1)) { g.moveTo(X(t) + ts, y0); g.lineTo(X(t) + ts, y1); }
+      g.stroke(); g.setLineDash([]);
+    }
     if (mine.length) {
       const mx = mine.reduce((s, t) => s + X(t), 0) / mine.length + ts / 2, my = mine.reduce((s, t) => s + Y(t), 0) / mine.length + ts / 2;
       const wait = f.wait[step] ?? f.period, big = Math.max(8, Math.floor(ts * 0.5));
@@ -352,7 +401,7 @@ function drawBoard(r, view) {
     }
   });
   // Output tiles.
-  g.setLineDash([3, 2]); g.strokeStyle = col.text;
+  g.setLineDash([3, 2]); g.strokeStyle = col.text; g.lineWidth = 1;
   for (const t of r.outTile.keys()) g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3);
   g.setLineDash([]);
   // The end state: only the output qubits, each on its tile.
@@ -417,28 +466,23 @@ function drawBoard(r, view) {
       g.setLineDash(p.had ? [Math.max(2, ts * 0.09), Math.max(2, ts * 0.06)] : []); bar(); g.setLineDash([]);
     }
   }
-  // Injections: from the port or source to the cell.
+  // S states: made in a free lane cell beside the spider, in the step it takes them.
+  for (const x of r.inj[step] || []) if (x.kind !== "T") {
+    const t = x.from;
+    roundRect(g, X(t) + pad, Y(t) + pad, ts - 2 * pad, ts - 2 * pad, Math.max(2, ts * 0.15));
+    g.fillStyle = css("--series-3"); g.fill(); g.strokeStyle = col.ink; g.lineWidth = 1.5; g.stroke();
+    if (ts >= 14) { g.fillStyle = col.ink; g.font = `700 ${Math.max(7, Math.floor(ts * 0.4))}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(x.kind === "fix" ? "S·f" : "S", X(t) + ts / 2, Y(t) + ts / 2); }
+  }
+  // Injections: a bar across the edge the state crosses, from its port or
+  // S state cell into the spider's cell.
   for (const x of r.inj[step] || []) {
-    g.strokeStyle = x.kind === "T" ? css("--series-4") : css("--series-3"); g.lineWidth = Math.max(2, ts * 0.12);
-    g.beginPath(); g.moveTo(X(x.from) + ts / 2, Y(x.from) + ts / 2); g.lineTo(X(x.at) + ts / 2, Y(x.at) + ts / 2); g.stroke();
+    const horiz = Y(x.from) === Y(x.at), ex = horiz ? Math.max(X(x.from), X(x.at)) : X(x.at), ey = horiz ? Y(x.at) : Math.max(Y(x.from), Y(x.at));
+    const bar = () => { g.beginPath(); if (horiz) { g.moveTo(ex, ey + ts * 0.15); g.lineTo(ex, ey + ts * 0.85); } else { g.moveTo(ex + ts * 0.15, ey); g.lineTo(ex + ts * 0.85, ey); } g.stroke(); };
+    g.strokeStyle = col.ink; g.lineWidth = Math.max(6, ts * 0.26); bar();
+    g.strokeStyle = x.kind === "T" ? css("--series-4") : css("--series-3"); g.lineWidth = Math.max(3, ts * 0.14); bar();
   }
   g.lineCap = "butt";
-  // Ports, sources, inputs. A label on a tile a cell stands on moves to its corner.
-  const tileLabel = (t, text) => {
-    if (!L.has(t)) return g.fillText(text, X(t) + ts / 2, Y(t) + ts / 2);
-    if (ts < 18) return;
-    const f = g.font; g.font = `600 ${Math.max(7, Math.floor(ts * 0.24))}px system-ui`; g.textAlign = "left"; g.textBaseline = "top";
-    g.fillStyle = col.ink; g.fillText(text, X(t) + 2, Y(t) + 1);
-    g.font = f; g.textAlign = "center"; g.textBaseline = "middle";
-  };
-  const fs = Math.max(7, Math.floor(ts * 0.42));
-  for (const [t, i] of r.tPort) {
-    const f = r.factories[i], wait = f.wait[step] ?? f.period;
-    // The port: where the factory's state waits, handed to the cell beside it.
-    g.fillStyle = wait ? col.text : col.ink; g.font = `600 ${Math.max(7, fs - 2)}px system-ui`;
-    tileLabel(t, wait ? `p${i}` : `p${i}●`);
-  }
-  for (const t of r.sSrc.keys()) { g.fillStyle = col.ink; g.font = `600 ${fs}px system-ui`; tileLabel(t, "S"); }
+  // Inputs.
   if (step <= 1) for (const t of r.inTile.keys()) {
     const x = X(t) + ts * 0.3, y = Y(t) + ts * 0.25, s = ts * 0.5;
     g.fillStyle = col.ink; g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + s); g.lineTo(x + s * 0.6, y + s / 2); g.fill();
@@ -464,7 +508,7 @@ function boardTip(r, h) {
   const lines = [`tile (${h.x}, ${h.y}) ${kind}${r.outTile.has(h.t) ? `, output ${r.outTile.get(h.t)}` : ""}${r.inTile.has(h.t) ? `, input ${r.inTile.get(h.t)}` : ""}`];
   if (r.tPort.has(h.t)) { const i = r.tPort.get(h.t), f = r.factories[i], wt = f.wait[S.step] ?? f.period; lines.push(`T port ${i}: ${wt ? `full in ${wt} step${wt === 1 ? "" : "s"}` : "full"} (period ${f.period})`); }
   if (r.factoryOf.has(h.t)) lines.push(`T factory of port ${r.factoryOf.get(h.t)}`);
-  if (r.sSrc.has(h.t)) lines.push(`S source ${r.sSrc.get(h.t)}`);
+  for (const x of r.inj[S.step] || []) if (x.kind !== "T" && x.from === h.t) lines.push(`${x.kind === "fix" ? "a fix's S state" : "an S state"} for spider ${x.spider}, made here this step`);
   const c = cellLabel(r, h.t, S.step);
   if (c) lines.push(c);
   return lines.join("\n");
@@ -722,10 +766,10 @@ function buildViews() {
     col.className = "run";
     const T = r.factories.length;
     col.innerHTML = `
-      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps, volume ${(r.sch.volume ?? 0).toLocaleString()}, ${T} T factor${T === 1 ? "y" : "ies"}${T ? ` (period ${r.factories[0].period})` : ""}, ${r.sSrc.size} S source${r.sSrc.size === 1 ? "" : "s"}</span></div>
+      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps, volume ${(r.sch.volume ?? 0).toLocaleString()}, ${T} T factor${T === 1 ? "y" : "ies"}${T ? ` (period ${r.factories[0].period})` : ""}, S states made on free lane cells</span></div>
       <div class="card wide" data-k="findings"></div>
       <div class="card wide"><h2>Board <span class="muted">step <span data-k="bstep"></span></span></h2><div style="overflow:auto"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>filled: a cell that carries on through time (bar at the top: into the next step; at the bottom: from the step before)</span><span><i class="sw" style="border:2px solid var(--series-1)"></i>outline: a cell only in this step</span><span>cells merged across an edge: joined in the step (a gap: not joined)</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--text-primary) 0 4px,transparent 4px 6px)"></i>Hadamard wire (bar across the shared edge)</span><span><i class="sw" style="background:var(--series-4)"></i>T factory Tn, outlined (solid: full) · pn: its port, ● when its state is waiting</span><span><i class="sw line" style="background:var(--series-3)"></i>S state</span><span>▶ input · dashed: output</span></div>
+        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>filled: a cell that carries on through time (bar at the top: into the next step; at the bottom: from the step before)</span><span><i class="sw" style="border:2px solid var(--series-1)"></i>outline: a cell only in this step</span><span>cells merged across an edge: joined in the step (a gap: not joined)</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--text-primary) 0 4px,transparent 4px 6px)"></i>Hadamard wire (bar across the shared edge)</span><span><i class="sw" style="background:var(--series-4)"></i>T factory Tn, outlined (solid: full); thick dashes: the edge its port is on, which pops out when it hands a state over</span><span><i class="sw" style="background:var(--series-3);border:1px solid var(--text-primary)"></i>S state, made on a free lane cell (bar: where it goes in)</span><span>▶ input · dashed: output</span></div>
         <div data-k="steptable" style="margin-top:8px"></div></div>
       <div class="card wide"><h2>Schedule <span class="muted" data-k="instrhead"></span></h2><div data-k="instr"></div></div>
       <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
@@ -810,7 +854,7 @@ function loadFiles(files) {
         const j = JSON.parse(t);
         if (j.format === "lattice-viz") runs.push(...j.runs);
         else if (j.format === "lattice-schedule" && Array.isArray(j.spiders)) runs.push({ name, schedule: j });
-        else throw new Error("not a schedule (lattice-schedule version 3) file");
+        else throw new Error("not a schedule (lattice-schedule version 4) file");
       } catch (e) { alert(`${name}: ${e.message}`); }
     }
     if (runs.length) setRuns(runs.slice(0, 2));

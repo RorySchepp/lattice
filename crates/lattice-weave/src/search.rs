@@ -33,9 +33,8 @@ pub struct SearchOptions {
     /// Size limit on the board (tiles), if any.
     pub max_width: Option<usize>,
     pub max_height: Option<usize>,
-    /// Most T factories and S sources to try.
+    /// Most T factories to try.
     pub max_t: usize,
-    pub max_s: usize,
     /// Boards packed with every order at the end.
     pub finalists: usize,
     /// Worker threads (0: one per core).
@@ -50,7 +49,6 @@ impl Default for SearchOptions {
             max_width: None,
             max_height: None,
             max_t: 6,
-            max_s: 3,
             finalists: 3,
             threads: 0,
         }
@@ -65,7 +63,6 @@ pub struct Key {
     pub c: usize,
     pub r: usize,
     pub n_t: usize,
-    pub n_s: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -86,15 +83,13 @@ impl Candidate {
     pub fn label(&self) -> String {
         let k = self.key;
         format!(
-            "{}/{} {}x{} slots, {} T factor{}, {} S source{} ({}x{} tiles)",
+            "{}/{} {}x{} slots, {} T factor{} ({}x{} tiles)",
             k.cols,
             k.rows,
             k.c,
             k.r,
             k.n_t,
             if k.n_t == 1 { "y" } else { "ies" },
-            k.n_s,
-            if k.n_s == 1 { "" } else { "s" },
             self.board.width,
             self.board.height
         )
@@ -129,7 +124,7 @@ impl SearchResult {
                 let k = c.key;
                 json!({
                     "index": i, "cols": k.cols.to_string(), "rows": k.rows.to_string(),
-                    "c": k.c, "r": k.r, "t_factories": k.n_t, "s_sources": k.n_s,
+                    "c": k.c, "r": k.r, "t_factories": k.n_t,
                     "width": c.board.width, "height": c.board.height,
                     "screen_steps": c.screen_steps, "screen_volume": c.screen_volume,
                     "finalist": c.finalist, "steps": c.steps, "volume": c.volume, "order": c.order,
@@ -158,7 +153,6 @@ struct Ctx<'a> {
     d: &'a Diagram,
     o: &'a SearchOptions,
     t_range: (usize, usize),
-    s_range: (usize, usize),
 }
 
 impl Ctx<'_> {
@@ -171,7 +165,6 @@ impl Ctx<'_> {
             n_in: self.d.inputs.len(),
             n_out: self.d.outputs.len(),
             n_t: k.n_t,
-            n_s: k.n_s,
             factory: self.o.factory,
         }
     }
@@ -180,8 +173,7 @@ impl Ctx<'_> {
     fn board(&self, k: Key) -> Option<Board> {
         let ok = k.c >= step(k.cols)
             && k.r >= step(k.rows)
-            && (self.t_range.0..=self.t_range.1).contains(&k.n_t)
-            && (self.s_range.0..=self.s_range.1).contains(&k.n_s);
+            && (self.t_range.0..=self.t_range.1).contains(&k.n_t);
         if !ok {
             return None;
         }
@@ -205,7 +197,6 @@ impl Ctx<'_> {
                 c,
                 r,
                 n_t: self.t_range.0.max(self.t_range.1.min(2)),
-                n_s: self.s_range.0,
             };
             if let Some(b) = self.board(k) {
                 return Some((k, b));
@@ -232,10 +223,6 @@ impl Ctx<'_> {
         for d in [-1, 1] {
             out.push(Key {
                 n_t: add(k.n_t, d),
-                ..k
-            });
-            out.push(Key {
-                n_s: add(k.n_s, d),
                 ..k
             });
         }
@@ -293,7 +280,6 @@ fn screen(
 /// Run the whole search on a diagram.
 pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
     let n_tspiders = (0..d.n() as u32).filter(|&v| d.needs_t(v)).count();
-    let needs_s = (0..d.n() as u32).any(|v| d.needs_s(v)) || (n_tspiders > 0 && !o.external_fixes);
     let cx = Ctx {
         d,
         o,
@@ -302,7 +288,6 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
         } else {
             (1, o.max_t.clamp(1, n_tspiders))
         },
-        s_range: if needs_s { (1, o.max_s.max(1)) } else { (0, 0) },
     };
     let threads = if o.threads == 0 {
         std::thread::available_parallelism().map_or(1, |n| n.get())

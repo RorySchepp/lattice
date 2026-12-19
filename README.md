@@ -4,7 +4,8 @@ A lattice-surgery spider compiler. It turns a Clifford+T circuit into a ZX
 diagram, then weaves the diagram's spiders into lattice-surgery spacetime:
 each spider becomes a connected region of spacetime cells (blocks with X/Z
 boundaries), wires become plain or Hadamard pipes, and T and S phases
-become injections from T factories and S sources on the board. The goal is
+become injections: T states from T factories on the board, S states made
+in free lane cells beside the spider that takes them. The goal is
 the smallest spacetime volume W × H × N; a separate checker, sharing no
 code with the compiler, reads each result back as a ZX diagram and compares
 it with the input.
@@ -125,8 +126,7 @@ A T port is fed by a factory on the board (5×3 tiles by default): it holds
 one T state, is empty at the start and is full 10 steps after it was last
 used (`--period`). Factories take up board area, so the board search
 chooses how many: it walks board sizes, slot patterns, the number of T
-factories (up to `--max-t`, 6) and S sources (up to `--max-s`, 3) from
-small boards, packing each greedily and keeping a step only while it lowers
+factories (up to `--max-t`, 6) from small boards, packing each greedily and keeping a step only while it lowers
 the volume; the best three get every order.
 
 ### Benchmark

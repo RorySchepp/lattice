@@ -38,7 +38,7 @@ def board_render(board: Json | str) -> str:
 
 def board_family(**spec: Any) -> Json:
     """A board of the family: cols, rows ("single" or "paired"), c, r,
-    inputs, outputs, t_factories, s_sources, factory={period, width, depth}."""
+    inputs, outputs, t_factories, factory={period, width, depth}."""
     return json.loads(_core.board_family(json.dumps(spec)))
 
 

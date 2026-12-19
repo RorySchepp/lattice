@@ -36,7 +36,7 @@ def run_one(path: Path, check: bool = True) -> dict:
     best = sm["candidates"][sm["best"]]
     out = {"diagram": path.stem, "spiders": len(json.loads(text)["spiders"]), "steps": sch["steps"],
            "volume": sch["volume"], "width": best["width"], "height": best["height"],
-           "t_factories": best["t_factories"], "s_sources": best["s_sources"], "order": sch["order"],
+           "t_factories": best["t_factories"], "order": sch["order"],
            "boards": len(sm["candidates"]), "seconds": round(secs, 2)}
     if check:
         from .schedule_replay import check as replay
@@ -48,7 +48,7 @@ def run_one(path: Path, check: bool = True) -> dict:
 
 def main(a) -> int:
     rows, bad = [], 0
-    print(f"{'diagram':28} {'spiders':>7} {'board':>7} {'T':>2} {'S':>2} {'steps':>5} {'volume':>9} {'order':>11} {'s':>7}  check")
+    print(f"{'diagram':28} {'spiders':>7} {'board':>7} {'T':>2} {'steps':>5} {'volume':>9} {'order':>11} {'s':>7}  check")
     for p in diagrams(a.set, a.only):
         x = run_one(p, not a.no_check)
         rows.append(x)
@@ -56,7 +56,7 @@ def main(a) -> int:
         if ok == "FAIL":
             bad += 1
         rep = "" if a.no_check else f" (replay: {x['replay']})"
-        print(f"{x['diagram']:28} {x['spiders']:>7} {x['width']:>3}x{x['height']:<3} {x['t_factories']:>2} {x['s_sources']:>2} "
+        print(f"{x['diagram']:28} {x['spiders']:>7} {x['width']:>3}x{x['height']:<3} {x['t_factories']:>2} "
               f"{x['steps']:>5} {x['volume']:>9} {x['order']:>11} {x['seconds']:>7.1f}  {ok}{rep}", flush=True)
     if rows:
         wins = Counter(x["order"] for x in rows)

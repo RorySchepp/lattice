@@ -12,8 +12,9 @@ order, and grows one connected region of spacetime cells that belongs to it
 alone: a 3D Steiner tree that reaches
 
 - a cell touching each already-placed neighbour (one pipe per wire),
-- a T port (then an S source, for the fix) or an S source if the spider
-  has a phase,
+- a T port (then, for the fix, an S state) or an S state if the spider has
+  a phase; an S state is made in a free lane cell beside the spider, in the
+  step it is taken, so it needs no board feature,
 - its input tile at step 1, or its output tile at the last step,
 - and, while the spider still owes something, a **column**: one line of
   cells running up to the top of the volume, where later neighbours attach.
@@ -35,15 +36,17 @@ spider fuses them; between two spiders it stands for their wire, and there
 is exactly one per wire, within one step.
 
 **Time and flow.** A T spider's T state is injected only after every spider
-in its R10 predecessors has ended; its S fix comes from an S source at a
-later step. A spider ends no earlier than its R13 predecessors. Clifford
+in its R10 predecessors has ended; its S fix is taken at a later step. A spider ends no earlier than its R13 predecessors. Clifford
 corrections go into the Pauli frame.
 
 **Factories.** A T port is fed by a factory on the board: `F` tiles (5×3 by
 default) that hold no cells, so a factory's area counts in the volume for
 every step. A factory holds one T state: empty at the start, full `period`
-steps (default 10) after it was last emptied. An S source gives one S state
-per step. An idle port or source tile is a lane.
+steps (default 10) after it was last emptied. An S state is made in one step in
+a free lane cell beside the spider that takes it; that cell holds only the
+state in that step. A port tile is a lane except in a step it hands a state
+over. The router joins a spider's S state last, after its wires and T, so
+the cell it takes cannot block the spider's way to its other goals.
 
 ## 3. Block rules
 
@@ -105,14 +108,12 @@ the list, and the reward is −V (or a failure).
 ## 6. Boards and the board search
 
 Boards come from one family: a core of slot columns and lane rows (each
-`single` or `paired`), inputs on the left, outputs on the right, S sources
-on the core's perimeter, and factory strips above (half the factories,
+`single` or `paired`), inputs on the left, outputs on the right, and factory strips above (half the factories,
 rounded up) and below, each with a lane row holding the T ports.
 
-The board search picks (size, patterns, number of T factories, number of S
-sources) by packing. It starts from the smallest near-square boards for each
+The board search picks (size, patterns, number of T factories) by packing. It starts from the smallest near-square boards for each
 pattern pair, packs them greedily, and walks to neighbours (one more or one
-fewer slot column, slot row, factory or source) while that lowers the
+fewer slot column, slot row or factory) while that lowers the
 volume; a board that cannot beat the best so far is pruned by its step
 limit. The best three get every order. More factories cost area and save
 waiting; the search finds the balance per circuit.

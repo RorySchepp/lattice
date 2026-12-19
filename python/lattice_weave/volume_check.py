@@ -1,19 +1,22 @@
 """Checker for the spider-placement compiler's schedule files
-(``lattice-schedule`` version 3), on the volume they hold.
+(``lattice-schedule`` version 4), on the volume they hold.
 
 A schedule file gives, per spider, the spacetime cells it owns and
 the pipes between them, one Hadamard pipe per diagram wire, and the T/S
 injections. This checker shares no code with the compiler; it reuses only
 the board and diagram readers (readers.py). It checks:
 
-- Structure: cells inside the volume, on live tiles, never on a T port or
-  S source tile in a step it gives a state (else it is a lane), each owned once; pipes join face-adjacent cells of one spider; every spider is one
-  connected region.
+- Structure: cells inside the volume, on live tiles, never on a tile
+  giving a state in that step (a T port tile is otherwise a lane), each
+  owned once; pipes join face-adjacent cells of one spider; every spider is
+  one connected region.
 - Wires: exactly one pipe per diagram wire (Hadamard or plain, as the wire
   is), between spatially adjacent cells (same step) of its two spiders.
 - Phases: a T spider has one T injection and (with reserved fixes) one fix
-  from an S source in a later step; an S spider has one S injection; others
-  have none. Injection cells are the spider's own and touch the source tile.
+  in a later step; an S spider has one S injection; others have none.
+  Injection cells are the spider's own and touch the tile the state comes
+  from (``from``): the T port's tile, or for an S state (and a fix's) a lane
+  cell that holds only that state in its step, one state per cell.
   T factories (one state, full `period` steps after it was last taken)
   and one S state per source per step.
 - Boundaries: an input spider owns its input tile at step 1, an output
@@ -84,8 +87,8 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
         if len(out) < 200:
             out.append({"rule": rule, "message": msg, "at": at})
 
-    if (f.get("format"), f.get("version")) != ("lattice-schedule", 3):
-        bad("Format", "not a lattice-schedule version 3 file")
+    if (f.get("format"), f.get("version")) != ("lattice-schedule", 4):
+        bad("Format", "not a lattice-schedule version 4 file")
         return out
     b = Board(f["board"])
     d = Diagram(f["diagram"])
@@ -96,17 +99,14 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
     if len(spiders) != d.n:
         bad("Format", f"{len(spiders)} spiders listed, the diagram has {d.n}")
         return out
-    port_tile = {p: i for i, (p, *_) in enumerate(b.t_ports)}
-    src_tile = {p: i for i, p in enumerate(b.s_sources)}
-
-    # A port or source tile is a lane, except in a step its state is taken.
+    # A T port tile is a lane, except in a step its state is taken; an S
+    # state's lane cell holds only the state in its step.
     giving = set()
     for e in f["injections"]:
-        lst = b.t_ports if e["kind"] == "T" else b.s_sources
-        src = int(e["source"])
-        if 0 <= src < len(lst):
-            tile = lst[src][0] if e["kind"] == "T" else lst[src]
-            giving.add((tile, int(e["cell"][2])))
+        try:
+            giving.add((b.idx(e["from"]), int(e["cell"][2])))
+        except (KeyError, ValueError, TypeError, IndexError):
+            pass
     owner: dict[tuple[int, int, int], int] = {}
     for v, sp in enumerate(spiders):
         cells = [tuple(c) for c in sp["cells"]]
@@ -122,7 +122,7 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
             if b.tiles[i] not in "S.":
                 bad("Structure", f"cell {c} of spider {v} is on a dead tile", spider=v)
             if (i, t) in giving:
-                bad("Structure", f"cell {c} of spider {v} is on a T port or S source tile in a step it gives a state", spider=v)
+                bad("Structure", f"cell {c} of spider {v} is on a tile giving a T or S state in that step", spider=v)
             if c in owner:
                 bad("Structure", f"cell {c} is owned by spiders {owner[c]} and {v}", spider=v)
             owner[c] = v
@@ -174,27 +174,29 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
     fixes = f.get("fixes", "reserved") == "reserved"
     inj: dict[int, dict[str, list]] = defaultdict(lambda: defaultdict(list))
     port_takes: dict[tuple[int, int], int] = defaultdict(int)
-    src_takes: dict[tuple[int, int], int] = defaultdict(int)
+    state_takes: dict[tuple[int, int], int] = defaultdict(int)
     for e in f["injections"]:
-        v, kind, src, c = int(e["spider"]), e["kind"], int(e["source"]), tuple(e["cell"])
+        v, kind, c = int(e["spider"]), e["kind"], tuple(e["cell"])
         if owner.get(c) != v:
             bad("Phases", f"{kind} injection of spider {v} at {c}, a cell it does not own", spider=v)
-        tiles = b.t_ports if kind == "T" else None
+        try:
+            tile = b.idx(e["from"])
+        except (KeyError, ValueError, TypeError, IndexError):
+            bad("Phases", f"{kind} injection of spider {v} at {c} has no tile it comes from", spider=v)
+            continue
         if kind == "T":
-            if not 0 <= src < len(b.t_ports):
-                bad("Phases", f"unknown T port {src}", spider=v)
+            src = int(e.get("source", -1))
+            if not 0 <= src < len(b.t_ports) or b.t_ports[src][0] != tile:
+                bad("Phases", f"T injection of spider {v} at {c}: unknown T port {src}, or not its tile", spider=v)
                 continue
-            tile = tiles[src][0]
             port_takes[(src, c[2])] += 1
         else:
-            if not 0 <= src < len(b.s_sources):
-                bad("Phases", f"unknown S source {src}", spider=v)
-                continue
-            tile = b.s_sources[src]
-            src_takes[(src, c[2])] += 1
+            if b.tiles[tile] != ".":
+                bad("Phases", f"{kind} state of spider {v} at {c} is made on a tile that is not a lane", spider=v)
+            state_takes[(tile, c[2])] += 1
         tx, ty = tile % b.w, tile // b.w
         if abs(tx - c[0]) + abs(ty - c[1]) != 1:
-            bad("Phases", f"{kind} injection of spider {v} at {c} does not touch its source tile ({tx}, {ty})", spider=v)
+            bad("Phases", f"{kind} injection of spider {v} at {c} does not touch the tile it comes from ({tx}, {ty})", spider=v)
         inj[v][kind].append(c[2])
     for v in range(d.n):
         got = inj.get(v, {})
@@ -211,9 +213,9 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
             for s in d.r10[v]:
                 if end[s] >= tt:
                     bad("Flow", f"spider {v}: T at step {tt}, but R10 predecessor {s} ends at step {end[s]}", spider=v)
-    for (src, step), k in src_takes.items():
+    for (tile, step), k in state_takes.items():
         if k > 1:
-            bad("Phases", f"S source {src} gives {k} states in step {step}")
+            bad("Phases", f"{k} S states made on tile {b.xy(tile)} in step {step}")
     for pi, (_, period, _) in enumerate(b.t_ports):
         full, timer = False, period
         for step in range(1, n_steps + 1):
@@ -276,7 +278,7 @@ def _legs(f, b, d, n_steps, owner, bad):
         add(cb, face(cb, ca), (what, ca))
     for e in f["injections"]:
         c = tuple(e["cell"])
-        tile = b.t_ports[int(e["source"])][0] if e["kind"] == "T" else b.s_sources[int(e["source"])]
+        tile = b.idx(e["from"])
         add(c, face(c, (tile % b.w, tile // b.w, c[2])), ("inj", e))
     orient = tuple(f.get("patches", "XZ"))
     if orient not in (("X", "Z"), ("Z", "X")):

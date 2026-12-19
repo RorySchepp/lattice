@@ -46,8 +46,8 @@ Cell = tuple[int, int, int]
 
 def write_schedule(f: dict[str, Any]) -> list[str]:
     """The schedule of a volume file, as lines."""
-    if (f.get("format"), f.get("version")) != ("lattice-schedule", 3):
-        raise ValueError("not a lattice-schedule version 3 file")
+    if (f.get("format"), f.get("version")) != ("lattice-schedule", 4):
+        raise ValueError("not a lattice-schedule version 4 file")
     b, d = f["board"], f["diagram"]
     width, steps = b["width"], f["steps"]
     orient = tuple(f.get("patches", "XZ"))
@@ -218,7 +218,7 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
 
 
 def schedule_file(f: dict[str, Any]) -> dict[str, Any]:
-    """A volume as a ``lattice-schedule`` (version 3) file: everything the
+    """A volume as a ``lattice-schedule`` (version 4) file: everything the
     volume file holds (board, diagram, every spider's cells, block types and
     pipes, wires, injections) plus the instruction list that ``weave-replay``
     checks. The schedule is the only file a user sees: the viewers draw it,
@@ -226,7 +226,7 @@ def schedule_file(f: dict[str, Any]) -> dict[str, Any]:
     lines = write_schedule(f)
     ops = sum(1 for ln in lines if ln and not ln.startswith(("#", "Step", "Input", "Output")))
     out = {k: v for k, v in f.items() if k not in ("format", "version")}
-    return {"format": "lattice-schedule", "version": 3, **out, "operations": ops, "instructions": lines}
+    return {"format": "lattice-schedule", "version": 4, **out, "operations": ops, "instructions": lines}
 
 
 def main(argv: list[str] | None = None) -> int:

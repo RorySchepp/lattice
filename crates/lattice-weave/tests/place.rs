@@ -94,7 +94,6 @@ fn random_board(rng: &mut Rng, n_in: usize, n_out: usize) -> Board {
             n_in,
             n_out,
             n_t: rng.range(1, 4),
-            n_s: rng.range(1, 3),
             factory: FactorySpec {
                 period: rng.range(1, 10) as u32,
                 ..FactorySpec::default()
@@ -109,7 +108,6 @@ fn random_board(rng: &mut Rng, n_in: usize, n_out: usize) -> Board {
                 .t_ports
                 .iter()
                 .map(|t| t.pos)
-                .chain(b.s_sources.iter().map(|s| s.pos))
                 .collect();
             let mut lanes: Vec<Pos> = (0..b.height)
                 .flat_map(|y| (0..b.width).map(move |x| Pos(x as u32, y as u32)))
@@ -186,3 +184,4 @@ fn placement_is_deterministic() {
         assert_eq!(at(given), at(Order::Index), "{name}");
     }
 }
+

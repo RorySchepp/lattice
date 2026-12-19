@@ -52,19 +52,17 @@ check`, shown by `weave board show`.
 
 ```json
 {
-  "format": "lattice-board", "version": 2,
+  "format": "lattice-board", "version": 3,
   "width": 5, "height": 7,
   "tiles": ["FFFFF", "FFFFF", "FFFFF", ".....", "S.S..", ".....", "S.S.."],
   "inputs": [[0, 4], [0, 6]],
   "outputs": [[2, 4], [2, 6]],
   "t_ports": [{"pos": [2, 3], "period": 10,
-               "factory": [[0, 0], [1, 0], [2, 0], [3, 0], ...]}],
-  "s_sources": [{"pos": [4, 5]}]
+               "factory": [[0, 0], [1, 0], [2, 0], [3, 0], ...]}]
 }
 ```
 
-`weave board show` draws it with inputs `I`, outputs `O`, the T port `T`
-and the S source `s`:
+`weave board show` draws it with inputs `I`, outputs `O` and the T port `T`:
 
 ```
 FFFFF
@@ -72,7 +70,7 @@ FFFFF
 FFFFF
 ..T..
 I.O..
-....s
+.....
 I.O..
 ```
 
@@ -83,14 +81,16 @@ I.O..
   deep: it takes up board area, as in liblsqecc), delivering through `pos`
   (a lane tile touching the factory). It holds one T state: empty at the
   start, full `period` steps (default 10) after it was last emptied.
-* `s_sources`: one S state per step through `pos` (a lane tile).
 
-Validity: B1 lanes are connected; B2 ports and sources are lanes, every
+S states need no board feature: each is made in a free lane cell beside the
+spider that takes it, in the step it takes it (see `injections` below).
+
+Validity: B1 lanes are connected; B2 ports are lanes, every
 factory is its port's own connected `F` tiles touching the port, every `F`
 tile belongs to a factory, `period` is at least 1; B3 input and output tiles
 are slots and all distinct.
 
-## Schedule (`lattice-schedule`, version 3)
+## Schedule (`lattice-schedule`, version 4)
 
 The one output file: `weave place -o`, the GUI's compile and download, both
 viewers, the checker and the replay all use it. It holds the packed volume
@@ -101,7 +101,7 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
 
 ```json
 {
-  "format": "lattice-schedule", "version": 3,
+  "format": "lattice-schedule", "version": 4,
   "fixes": "reserved",
   "order": "greedy", "steps": 14, "volume": 490, "cells_used": 295, "splits": 8,
   "board": { "format": "lattice-board", ... },
@@ -111,7 +111,8 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
      "pipes": [[[1, 0, 1], [2, 0, 1]]], "end": 3}
   ],
   "wires": [{"wire": 0, "a": [2, 0, 1], "b": [3, 0, 1], "hadamard": true}],
-  "injections": [{"spider": 4, "kind": "T", "source": 0, "cell": [0, 4, 2]}],
+  "injections": [{"spider": 4, "kind": "T", "source": 0, "from": [0, 3], "cell": [0, 4, 2]},
+                 {"spider": 6, "kind": "S", "from": [1, 5], "cell": [1, 4, 3]}],
   "jobs": [{"spider": 0, "job": "...", "top": 3}],
   "orders": [{"order": "greedy", "volume": 490, "error": null}],
   "operations": 542,
@@ -124,8 +125,10 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
   the spider's own cells; `end`: the last step the spider needs.
 * `wires`: one pipe per diagram wire, between a cell of each end spider in
   one step, Hadamard or plain as the wire is.
-* `injections`: `T`, `S` or `fix` (the S correction after a T) from T port
-  or S source number `source`, into `cell`.
+* `injections`: `T`, `S` or `fix` (the S correction after a T) into `cell`,
+  from the tile `from` beside it in the same step: for `T`, the tile of T
+  port number `source`; for `S` and `fix`, the free lane cell the S state is
+  made in (it holds only that state in that step).
 * `jobs`: the packer's log (what each routing step did, and the top layer);
   `orders`: each order tried and its volume or error.
 * `instructions`: the lattice-surgery operations, below.

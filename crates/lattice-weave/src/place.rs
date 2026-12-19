@@ -161,7 +161,6 @@ enum Class {
     Slot,
     Lane,
     Port(u32),
-    Source(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +174,8 @@ pub enum InjKind {
 pub struct Injection {
     pub spider: u32,
     pub kind: InjKind,
-    /// T port or S source index.
+    /// The T port's index; for an S state or fix, the cell the state is
+    /// made in (a free cell beside `cell`, in the same step).
     pub source: u32,
     pub cell: u32,
 }
@@ -248,8 +248,8 @@ struct Vol<'a> {
     /// (0..4) with a neighbour tile: the router's hottest arithmetic.
     am: u64,
     edges: Vec<u8>,
-    /// Per tile, whether a neighbour tile is a T port (bit 0) or an S
-    /// source (bit 1): phase goals skip every other cell at once.
+    /// Per tile, whether a neighbour tile is a T port (bit 0): T goals
+    /// skip every other cell at once.
     near: Vec<u8>,
     w: usize,
     a: usize,
@@ -264,7 +264,8 @@ struct Vol<'a> {
     hpipes: Vec<(u32, u32, u32)>,
     injections: Vec<Injection>,
     port_uses: Vec<BTreeMap<u32, u32>>,
-    src_uses: Vec<BTreeMap<u32, u32>>,
+    /// Cells an S state is made in (in that step, no spider's).
+    sbusy: Vec<bool>,
     jobs: Vec<Job>,
     splits: usize,
     /// Column tiles (slots, input and output tiles).
@@ -342,9 +343,6 @@ impl<'a> Vol<'a> {
         for (i, p) in b.t_ports.iter().enumerate() {
             cls[b.idx(p.pos)] = Class::Port(i as u32);
         }
-        for (i, s) in b.s_sources.iter().enumerate() {
-            cls[b.idx(s.pos)] = Class::Source(i as u32);
-        }
         let n = d.n();
         if b.inputs.len() < d.inputs.len() || b.outputs.len() < d.outputs.len() {
             return Err("the board has too few input or output tiles".into());
@@ -376,10 +374,8 @@ impl<'a> Vol<'a> {
                     if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
                         continue;
                     }
-                    match cls[ny as usize * w + nx as usize] {
-                        Class::Port(_) => m |= 1,
-                        Class::Source(_) => m |= 2,
-                        _ => {}
+                    if let Class::Port(_) = cls[ny as usize * w + nx as usize] {
+                        m |= 1;
                     }
                 }
                 m
@@ -412,7 +408,7 @@ impl<'a> Vol<'a> {
             hpipes: Vec::new(),
             injections: Vec::new(),
             port_uses: vec![BTreeMap::new(); b.t_ports.len()],
-            src_uses: vec![BTreeMap::new(); b.s_sources.len()],
+            sbusy: Vec::new(),
             jobs: Vec::new(),
             splits: 0,
             slots: 0,
@@ -479,6 +475,7 @@ impl<'a> Vol<'a> {
     fn raise(&mut self) {
         self.top += 1;
         self.owner.extend(std::iter::repeat_n(NONE, self.a));
+        self.sbusy.extend(std::iter::repeat_n(false, self.a));
         for m in [&mut self.pm, &mut self.wm, &mut self.wh, &mut self.im] {
             m.extend(std::iter::repeat_n(0, self.a));
         }
@@ -508,16 +505,14 @@ impl<'a> Vol<'a> {
         if o == v {
             return true;
         }
-        if o != NONE {
+        if o != NONE || self.sbusy[c as usize] {
             return false;
         }
         let xy = self.xy_of(c) as usize;
         match self.cls[xy] {
             Class::Slot | Class::Lane => self.res[xy] == NONE || self.res[xy] == v,
-            // A T port or S source tile is a lane, except in a layer it
-            // gives a state in.
+            // A T port tile is a lane, except in a layer it gives a state in.
             Class::Port(p) => !self.port_uses[p as usize].contains_key(&self.t_of(c)),
-            Class::Source(s) => !self.src_uses[s as usize].contains_key(&self.t_of(c)),
             Class::Dead => false,
         }
     }
@@ -569,7 +564,7 @@ impl<'a> Vol<'a> {
             }
         }
         let is_lane = |s: &Self, i: usize| {
-            matches!(s.cls[i], Class::Lane | Class::Port(_) | Class::Source(_))
+            matches!(s.cls[i], Class::Lane | Class::Port(_))
         };
         let nbs = |i: usize| {
             let (x, y) = (i % w, i / w);
@@ -645,10 +640,6 @@ impl<'a> Vol<'a> {
                 .is_none_or(|(&u, _)| u - t >= period)
     }
 
-    fn src_ok(&self, s: u32, t: u32) -> bool {
-        !self.src_uses[s as usize].contains_key(&t)
-    }
-
     /// Lowest step for `v`'s T: after every R10 predecessor has ended.
     /// `None` while one of them is still open.
     fn t_bound(&self, v: u32) -> Option<u32> {
@@ -676,7 +667,6 @@ impl<'a> Vol<'a> {
         let near = self.near[self.xy_of(c) as usize];
         match g {
             Goal::T if near & 1 == 0 => return (out, 0),
-            Goal::S | Goal::Fix if near & 2 == 0 => return (out, 0),
             _ => {}
         }
         for f in 0..4u8 {
@@ -690,12 +680,15 @@ impl<'a> Vol<'a> {
                     }
                     _ => None,
                 },
-                Goal::S | Goal::Fix => match self.cls[self.xy_of(n) as usize] {
-                    Class::Source(s) if self.owner[n as usize] == NONE && self.src_ok(s, t) => {
-                        Some(s)
-                    }
-                    _ => None,
-                },
+                // An S state is made in a free lane cell beside the
+                // spider, in the step it is taken.
+                Goal::S | Goal::Fix => {
+                    let xy = self.xy_of(n) as usize;
+                    (self.owner[n as usize] == NONE
+                        && !self.sbusy[n as usize]
+                        && self.cls[xy] == Class::Lane)
+                        .then_some(n)
+                }
             };
             if let Some(p) = hit {
                 out[k] = (f, p);
@@ -1284,11 +1277,11 @@ impl<'a> Vol<'a> {
         self.hpipes.truncate(m.hp);
         self.injections.truncate(m.inj);
         for (port, i, t) in m.ports {
-            let map = if port {
-                &mut self.port_uses[i as usize]
-            } else {
-                &mut self.src_uses[i as usize]
-            };
+            if !port {
+                self.sbusy[i as usize] = false;
+                continue;
+            }
+            let map = &mut self.port_uses[i as usize];
             let e = map.get_mut(&t).unwrap();
             *e -= 1;
             if *e == 0 {
@@ -1454,10 +1447,17 @@ impl<'a> Vol<'a> {
             if self.sp[v as usize].cells.is_empty() {
                 break;
             }
-            // Record goals the tree already meets.
+            // Record goals the tree already meets. S states (and fixes) come
+            // last: one takes a free cell beside the tree, which could be the
+            // tree's only way on to its other goals.
             self.fresh();
+            let state = |g: &Goal| matches!(g, Goal::S | Goal::Fix);
+            let defer = goals.iter().any(|g| !state(g));
             let mut met = None;
             'scan: for (gi, &g) in goals.iter().enumerate() {
+                if defer && state(&g) {
+                    continue;
+                }
                 let lb = lb_of(g, fix_lb);
                 for &c in &self.sp[v as usize].cells {
                     if self.t_of(c) >= tmin {
@@ -1484,7 +1484,7 @@ impl<'a> Vol<'a> {
             if goals.is_empty() {
                 break;
             }
-            let gs = goals.clone();
+            let gs: Vec<Goal> = goals.iter().copied().filter(|g| !(defer && state(g))).collect();
             let hit = self.search(v, &[], tmin, |s, c, inf, fr| {
                 gs.iter().any(|&o| {
                     let (ps, k) = s.partners(v, c, o, lb_of(o, fix_lb));
@@ -1648,7 +1648,7 @@ impl<'a> Vol<'a> {
             }
             Goal::S | Goal::Fix => {
                 self.im[c as usize] |= 1 << f;
-                *self.src_uses[p as usize].entry(t).or_insert(0) += 1;
+                self.sbusy[p as usize] = true;
                 m.ports.push((false, p, t));
                 self.injections.push(Injection {
                     spider: v,
@@ -2418,17 +2418,28 @@ impl Placed {
             .injections
             .iter()
             .map(|i| {
-                json!({
+                // `from`: the T port's tile, or the tile the S state is made on.
+                let from = if i.kind == InjKind::T {
+                    board["t_ports"][i.source as usize]["pos"].clone()
+                } else {
+                    let [x, y, _] = self.xyt(i.source);
+                    json!([x, y])
+                };
+                let mut o = json!({
                     "spider": i.spider,
                     "kind": match i.kind { InjKind::T => "T", InjKind::S => "S", InjKind::Fix => "fix" },
-                    "source": i.source,
+                    "from": from,
                     "cell": self.xyt(i.cell),
-                })
+                });
+                if i.kind == InjKind::T {
+                    o["source"] = json!(i.source);
+                }
+                o
             })
             .collect();
         Ok(json!({
             "format": "lattice-schedule",
-            "version": 3,
+            "version": 4,
             "fixes": if fixes_external { "external" } else { "reserved" },
             "blocks": "letters per cell for its x, y, t boundaries; qubit patches at inputs and outputs have X boundaries on their x faces",
             "order": self.order,
@@ -2469,7 +2480,7 @@ mod fdiv_tests {
         let mut r = Rng::new(3);
         for d in (2..2000u32).chain([65_535, 1 << 20, u32::MAX]) {
             let m = fdiv_magic(d);
-            for n in [0, 1, d - 1, d, d + 1, u32::MAX, u32::MAX - 1] {
+            for n in [0, 1, d - 1, d, d.saturating_add(1), u32::MAX, u32::MAX - 1] {
                 assert_eq!(fdiv(n, m), n / d, "{n} / {d}");
             }
             for _ in 0..200 {

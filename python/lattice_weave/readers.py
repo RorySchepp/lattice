@@ -8,8 +8,8 @@ from typing import Any
 
 class Board:
     def __init__(self, b: dict[str, Any]):
-        if b.get("format") != "lattice-board" or b.get("version") != 2:
-            raise ValueError("not a lattice-board version 2")
+        if b.get("format") != "lattice-board" or b.get("version") != 3:
+            raise ValueError("not a lattice-board version 3")
         self.w = int(b["width"])
         self.h = int(b["height"])
         rows = b["tiles"]
@@ -23,7 +23,6 @@ class Board:
         self.t_ports = [
             (self.idx(t["pos"]), int(t["period"]), [self.idx(f) for f in t.get("factory", [])]) for t in b["t_ports"]
         ]
-        self.s_sources = [self.idx(s["pos"]) for s in b["s_sources"]]
 
     def idx(self, p) -> int:
         x, y = int(p[0]), int(p[1])
@@ -70,9 +69,6 @@ class Board:
             owned |= set(fac)
         if any(c == "F" and i not in owned for i, c in enumerate(self.tiles)):
             errs.append("B2: an F tile belongs to no T port")
-        for p in self.s_sources:
-            if self.tiles[p] != ".":
-                errs.append(f"B2: S source {self.xy(p)} is not a lane")
         io = self.inputs + self.outputs
         if any(self.tiles[p] != "S" for p in io) or len(set(io)) != len(io):
             errs.append("B3: input and output tiles must be distinct slots")

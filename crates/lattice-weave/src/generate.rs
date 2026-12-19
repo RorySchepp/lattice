@@ -16,11 +16,10 @@
 //!
 //! Factories take board tiles, so their footprint counts in the volume.
 
-use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::board::{Board, Pos, SSource, TPort, Tile, FACTORY_PERIOD};
+use crate::board::{Board, Pos, TPort, Tile, FACTORY_PERIOD};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Pattern {
@@ -83,8 +82,6 @@ pub struct FamilySpec {
     pub n_out: usize,
     /// T factories (half above the core, rounded up, half below).
     pub n_t: usize,
-    /// S sources.
-    pub n_s: usize,
     pub factory: FactorySpec,
 }
 
@@ -132,7 +129,6 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
         n_in,
         n_out,
         n_t,
-        n_s,
         factory: f,
     } = *spec;
     if c == 0 || r == 0 {
@@ -206,69 +202,8 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
         strip(bottom, fy, fy - 1);
     }
 
-    // S sources: spread around the core's edge, on lane tiles.
-    let edge: Vec<Pos> = perimeter(w, ch)
-        .into_iter()
-        .map(|p| Pos(p.0, p.1 + y0 as u32))
-        .collect();
-    let mut taken: HashSet<Pos> = b.t_ports.iter().map(|t| t.pos).collect();
-    b.s_sources = spaced(&b, &edge, n_s, &mut taken)?
-        .into_iter()
-        .map(|pos| SSource { pos })
-        .collect();
-    b.name = Some(format!("family-{cols}-{rows}-c{c}-r{r}-t{n_t}-s{n_s}"));
+    b.name = Some(format!("family-{cols}-{rows}-c{c}-r{r}-t{n_t}"));
     Ok(b)
-}
-
-/// Edge tiles of a `w` by `h` rectangle in clockwise order from the
-/// top-left corner, each once.
-pub fn perimeter(w: usize, h: usize) -> Vec<Pos> {
-    let mut v = Vec::new();
-    let mut seen = HashSet::new();
-    let mut push = |x: usize, y: usize| {
-        if seen.insert((x, y)) {
-            v.push(Pos(x as u32, y as u32));
-        }
-    };
-    for x in 0..w {
-        push(x, 0);
-    }
-    for y in 1..h {
-        push(w - 1, y);
-    }
-    for x in (0..w.saturating_sub(1)).rev() {
-        push(x, h - 1);
-    }
-    for y in (1..h.saturating_sub(1)).rev() {
-        push(0, y);
-    }
-    v
-}
-
-/// Choose `k` lane tiles evenly spaced around the closed loop `seg`, each
-/// the free lane tile nearest its target.
-fn spaced(b: &Board, seg: &[Pos], k: usize, taken: &mut HashSet<Pos>) -> Result<Vec<Pos>, String> {
-    let n = seg.len();
-    let mut out = Vec::with_capacity(k);
-    for i in 0..k {
-        let target = (i as f64 + 0.5) * n as f64 / k as f64;
-        let best = seg
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| b.tile(**p) == Tile::Lane && !taken.contains(*p))
-            .min_by(|(a, _), (c, _)| {
-                let d = |j: usize| {
-                    let d = (j as f64 + 0.5 - target).abs();
-                    d.min(n as f64 - d)
-                };
-                d(*a).partial_cmp(&d(*c)).unwrap().then(a.cmp(c))
-            })
-            .map(|(_, p)| *p)
-            .ok_or_else(|| format!("not enough free lane tiles on the edge for {k} S sources"))?;
-        taken.insert(best);
-        out.push(best);
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -284,7 +219,6 @@ mod tests {
             n_in: 3,
             n_out: 3,
             n_t,
-            n_s: 2,
             factory: FactorySpec::default(),
         }
     }
@@ -301,7 +235,7 @@ mod tests {
         assert_eq!(b.validate(), vec![], "{}", b.render());
         assert_eq!(
             b.render(),
-            "FFFFF.\nFFFFF.\nFFFFF.\n..T...\nI.SsO.\n......\nI.S.O.\n......\nIsS.O.\n..T...\nFFFFF.\nFFFFF.\nFFFFF.\n"
+            "FFFFF.\nFFFFF.\nFFFFF.\n..T...\nI.S.O.\n......\nI.S.O.\n......\nI.S.O.\n..T...\nFFFFF.\nFFFFF.\nFFFFF.\n"
         );
         assert_eq!(
             (b.width, b.height),
@@ -335,11 +269,4 @@ mod tests {
         assert!(family(&spec(Pattern::Single, Pattern::Single, 1, 2, 1)).is_err());
     }
 
-    #[test]
-    fn perimeter_visits_each_edge_tile_once() {
-        let p = perimeter(4, 3);
-        assert_eq!(p.len(), 10);
-        let set: HashSet<_> = p.iter().collect();
-        assert_eq!(set.len(), 10);
-    }
 }

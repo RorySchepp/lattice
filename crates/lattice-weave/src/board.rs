@@ -9,7 +9,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub const FORMAT: &str = "lattice-board";
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tile {
@@ -75,12 +75,6 @@ pub struct TPort {
 /// Default steps between T states of a factory.
 pub const FACTORY_PERIOD: u32 = 10;
 
-/// An S source: one S state per step through its port (a lane tile).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SSource {
-    pub pos: Pos,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Board {
     pub name: Option<String>,
@@ -90,7 +84,6 @@ pub struct Board {
     pub inputs: Vec<Pos>,
     pub outputs: Vec<Pos>,
     pub t_ports: Vec<TPort>,
-    pub s_sources: Vec<SSource>,
 }
 
 /// Which rule a violation breaks. `Format` covers malformed files.
@@ -125,7 +118,6 @@ impl Board {
             inputs: vec![],
             outputs: vec![],
             t_ports: vec![],
-            s_sources: vec![],
         }
     }
 
@@ -191,8 +183,7 @@ impl Board {
             .inputs
             .iter()
             .chain(&self.outputs)
-            .chain(self.t_ports.iter().map(|t| &t.pos))
-            .chain(self.s_sources.iter().map(|s| &s.pos));
+            .chain(self.t_ports.iter().map(|t| &t.pos));
         let mut oob = false;
         for p in all_pos {
             if p.x() >= self.width || p.y() >= self.height {
@@ -328,14 +319,6 @@ impl Board {
                 );
             }
         }
-        for (i, s) in self.s_sources.iter().enumerate() {
-            if self.tile(s.pos) != Tile::Lane {
-                bad(
-                    Rule::B2,
-                    format!("S source {i} at {} is not a lane tile", s.pos),
-                );
-            }
-        }
 
         // B3: inputs and outputs are slots, all distinct.
         let mut seen = HashSet::new();
@@ -376,7 +359,6 @@ impl Board {
         };
         self.inputs.iter().for_each(|&p| put(p, 'I'));
         self.outputs.iter().for_each(|&p| put(p, 'O'));
-        self.s_sources.iter().for_each(|s| put(s.pos, 's'));
         self.t_ports.iter().for_each(|t| put(t.pos, 'T'));
         grid.into_iter()
             .map(|r| r.into_iter().collect::<String>() + "\n")
@@ -402,7 +384,6 @@ impl Board {
             inputs: self.inputs.clone(),
             outputs: self.outputs.clone(),
             t_ports: self.t_ports.clone(),
-            s_sources: self.s_sources.clone(),
         };
         compact_leaf_arrays(&serde_json::to_string_pretty(&f).expect("board serialises"))
     }
@@ -447,7 +428,6 @@ impl Board {
             inputs: f.inputs,
             outputs: f.outputs,
             t_ports: f.t_ports,
-            s_sources: f.s_sources,
         })
     }
 }
@@ -510,7 +490,6 @@ struct BoardFile {
     inputs: Vec<Pos>,
     outputs: Vec<Pos>,
     t_ports: Vec<TPort>,
-    s_sources: Vec<SSource>,
 }
 
 #[cfg(test)]
@@ -533,7 +512,6 @@ mod tests {
             period: FACTORY_PERIOD,
             factory: vec![Pos(0, 1)],
         }];
-        b.s_sources = vec![SSource { pos: Pos(4, 1) }];
         b
     }
 
@@ -564,9 +542,6 @@ mod tests {
     #[test]
     fn b2_ports_and_factories() {
         let mut b = small();
-        b.s_sources[0].pos = Pos(2, 0);
-        assert_eq!(rules(&b), vec![Rule::B2]);
-        let mut b = small();
         b.t_ports[0].pos = Pos(3, 1);
         assert_eq!(rules(&b), vec![Rule::B2], "port away from its factory");
         let mut b = small();
@@ -574,7 +549,6 @@ mod tests {
         assert!(rules(&b).contains(&Rule::B2), "factory tile not an F tile");
         let mut b = small();
         b.set(Pos(4, 1), Tile::Factory);
-        b.s_sources.clear();
         assert_eq!(rules(&b), vec![Rule::B2], "F tile of no port");
     }
 
@@ -634,6 +608,6 @@ mod tests {
 
     #[test]
     fn render_marks_everything() {
-        assert_eq!(small().render(), "I.S.S\nFT..s\nS.S.O\n");
+        assert_eq!(small().render(), "I.S.S\nFT...\nS.S.O\n");
     }
 }

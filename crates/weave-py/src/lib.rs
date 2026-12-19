@@ -82,7 +82,7 @@ fn board_render(board: &str) -> PyResult<String> {
 }
 
 /// A board of the family: `spec` is JSON with cols, rows (single or
-/// paired), c, r, inputs, outputs, t_factories, s_sources and factory
+/// paired), c, r, inputs, outputs, t_factories and factory
 /// (period, width, depth).
 #[pyfunction]
 fn board_family(spec: &str) -> PyResult<String> {
@@ -95,7 +95,6 @@ fn board_family(spec: &str) -> PyResult<String> {
         n_in: uo(&v, "inputs", 1) as usize,
         n_out: uo(&v, "outputs", 1) as usize,
         n_t: uo(&v, "t_factories", 2) as usize,
-        n_s: uo(&v, "s_sources", 1) as usize,
         factory: factory(&v["factory"]),
     })
     .map_err(err)?;
@@ -159,7 +158,7 @@ fn place(
 
 /// The board search: picks the board (size, patterns, T factories, S
 /// sources) by packing. `options` is JSON: factory (period, width, depth),
-/// external_fixes, max_width, max_height, max_t, max_s, finalists, threads.
+/// external_fixes, max_width, max_height, max_t, finalists, threads.
 /// Returns JSON: `{"board", "volume", "summary", "log"}`.
 #[pyfunction]
 #[pyo3(signature = (diagram, options="{}"))]
@@ -173,7 +172,6 @@ fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
         max_width: v["max_width"].as_u64().map(|x| x as usize),
         max_height: v["max_height"].as_u64().map(|x| x as usize),
         max_t: uo(&v, "max_t", dflt.max_t as u64) as usize,
-        max_s: uo(&v, "max_s", dflt.max_s as u64) as usize,
         finalists: uo(&v, "finalists", dflt.finalists as u64).max(1) as usize,
         threads: uo(&v, "threads", 0) as usize,
     };

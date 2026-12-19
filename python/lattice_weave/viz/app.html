@@ -145,10 +145,9 @@ h q[2];
       <option value="family">Fixed board</option>
     </select>
     <div class="pane" id="b-search">
-      <div class="info">Walks board sizes, patterns and the number of T factories and S sources from small boards, packing each greedily, then gives the best three every order and keeps the smallest volume.</div>
+      <div class="info">Walks board sizes, patterns and the number of T factories from small boards, packing each greedily, then gives the best three every order and keeps the smallest volume.</div>
       <div class="row">
         <div><label>Most T factories</label><input type="number" id="s-t" value="6" min="1"></div>
-        <div><label>Most S sources</label><input type="number" id="s-s" value="3" min="1"></div>
       </div>
       <div class="row">
         <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
@@ -166,7 +165,6 @@ h q[2];
       </div>
       <div class="row">
         <div><label>T factories</label><input type="number" id="b-t" value="2" min="0"></div>
-        <div><label>S sources</label><input type="number" id="b-s" value="1" min="0"></div>
       </div>
     </div>
     <div class="row" id="b-factory">
@@ -299,9 +297,9 @@ function boardArgs() {
   const kind = $("b-kind").value;
   const b = { kind, factory: { period: Math.max(1, +$("b-period").value) } };
   if (kind === "family") Object.assign(b, { cols: $("b-cols").value, rows: $("b-rows").value, c: +$("b-c").value, r: +$("b-r").value,
-    t_factories: +$("b-t").value, s_sources: +$("b-s").value });
+    t_factories: +$("b-t").value });
   if (kind === "search") {
-    Object.assign(b, { max_t: +$("s-t").value, max_s: +$("s-s").value });
+    Object.assign(b, { max_t: +$("s-t").value });
     if ($("s-w").value !== "") b.max_width = +$("s-w").value;
     if ($("s-h").value !== "") b.max_height = +$("s-h").value;
   }
@@ -322,8 +320,8 @@ function showBoard(r) {
   if (!r.search) { $("search-table").innerHTML = ""; return; }
   const sm = r.search, top = sm.candidates.slice().sort((a, b) => a.volume - b.volume || a.index - b.index).slice(0, 8);
   $("search-table").innerHTML = `<table class="cands"><tr><th>Board</th><th>Size</th><th class="n">Greedy</th><th class="n">Best</th><th>Order</th></tr>` +
-    top.map((c) => `<tr class="${c.index === sm.best ? "best" : ""}" title="${esc(`${c.cols}/${c.rows}, ${c.c}×${c.r} slots, ${c.t_factories} T factories, ${c.s_sources} S sources`)}">` +
-      `<td>${c.cols[0]}/${c.rows[0]} ${c.c}×${c.r} T${c.t_factories} S${c.s_sources}</td><td>${c.width}×${c.height}</td>` +
+    top.map((c) => `<tr class="${c.index === sm.best ? "best" : ""}" title="${esc(`${c.cols}/${c.rows}, ${c.c}×${c.r} slots, ${c.t_factories} T factories`)}">` +
+      `<td>${c.cols[0]}/${c.rows[0]} ${c.c}×${c.r} T${c.t_factories}</td><td>${c.width}×${c.height}</td>` +
       `<td class="n">${c.screen_volume}</td><td class="n">${c.finalist ? c.volume : ""}</td><td>${c.finalist ? esc(c.order) : ""}</td></tr>`).join("") +
     `</table><div class="info">${sm.candidates.length} boards packed; the 8 smallest by volume. Finalists got every order; the chosen board is highlighted.</div>`;
 }

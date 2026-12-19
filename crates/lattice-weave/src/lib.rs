@@ -11,4 +11,4 @@ pub mod place;
 pub mod rng;
 pub mod search;
 
-pub use board::{Board, Pos, SSource, TPort, Tile, Violation};
+pub use board::{Board, Pos, TPort, Tile, Violation};

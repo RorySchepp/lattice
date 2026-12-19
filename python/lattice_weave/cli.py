@@ -9,8 +9,8 @@
     weave bench [--set fixtures|scale|all] [-o RESULTS]
 
 Without ``--board`` the board search picks the board (its size, patterns,
-T factories and S sources) by packing. The output is the schedule
-(``lattice-schedule`` version 3): the volume and its instructions.
+T factories) by packing; S states are made on free lane cells as needed. The output is the schedule
+(``lattice-schedule`` version 4): the volume and its instructions.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def _write(path: str, text: str) -> None:
 
 def _search_options(a: argparse.Namespace) -> dict:
     o = {"factory": {"period": a.period}, "external_fixes": a.external_fixes,
-         "max_t": a.max_t, "max_s": a.max_s, "finalists": a.finalists, "threads": a.threads}
+         "max_t": a.max_t, "finalists": a.finalists, "threads": a.threads}
     if a.max_width:
         o["max_width"] = a.max_width
     if a.max_height:
@@ -87,7 +87,7 @@ def cmd_place(a: argparse.Namespace) -> int:
             mark = "*" if c["index"] == summary["best"] else " "
             got = f"{c['steps']} steps, volume {c['volume']} ({c['order']})" if c["finalist"] else \
                 f"screen {c['screen_steps']} steps, volume {c['screen_volume']}"
-            print(f" {mark} {c['cols']}/{c['rows']} {c['c']}x{c['r']} T{c['t_factories']} S{c['s_sources']} "
+            print(f" {mark} {c['cols']}/{c['rows']} {c['c']}x{c['r']} T{c['t_factories']} "
                   f"({c['width']}x{c['height']}): {got}")
     if findings is not None:
         print(f"  checker: {len(findings)} findings" + (f" (first: {findings[0]})" if findings else ""))
@@ -152,7 +152,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--external-fixes", action="store_true", help="fixes off the board (for comparison only)")
     p.add_argument("--period", type=int, default=10, help="steps a T factory takes per state (default 10)")
     p.add_argument("--max-t", type=int, default=6, help="most T factories the search tries")
-    p.add_argument("--max-s", type=int, default=3, help="most S sources the search tries")
     p.add_argument("--max-width", type=int)
     p.add_argument("--max-height", type=int)
     p.add_argument("--finalists", type=int, default=3, help="boards packed with every order")

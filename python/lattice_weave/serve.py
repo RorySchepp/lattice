@@ -131,7 +131,7 @@ class App:
         with self.lock:
             if key in self.searched:
                 return self.searched[key], 0.0
-        opts = {k: b[k] for k in ("factory", "max_t", "max_s", "max_width", "max_height") if k in b}
+        opts = {k: b[k] for k in ("factory", "max_t", "max_width", "max_height") if k in b}
         t0 = time.time()
         r = core.search(e["text"], external_fixes=bool(a.get("external_fixes")), **opts)
         with self.lock:
@@ -141,7 +141,7 @@ class App:
     def fixed_board(self, a: dict) -> dict:
         e = self.get_diagram(a)
         b = a.get("board") or {}
-        spec = {k: b[k] for k in ("cols", "rows", "c", "r", "t_factories", "s_sources", "factory") if k in b}
+        spec = {k: b[k] for k in ("cols", "rows", "c", "r", "t_factories", "factory") if k in b}
         return core.board_family(inputs=len(e["json"]["inputs"]), outputs=len(e["json"]["outputs"]), **spec)
 
     @staticmethod
@@ -183,7 +183,7 @@ class App:
     def open(self, a: dict) -> dict:
         f = json.loads(a["text"])
         if f.get("format") != "lattice-schedule" or not isinstance(f.get("spiders"), list):
-            raise ApiError("not a schedule (lattice-schedule version 3) file")
+            raise ApiError("not a schedule (lattice-schedule version 4) file")
         if "instructions" not in f:
             from .schedule import schedule_file
             f = schedule_file(f)

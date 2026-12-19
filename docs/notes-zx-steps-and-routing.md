@@ -92,7 +92,7 @@ builds the spider's tree:
 1. **Goals.** These are the cells the spider must touch:
    - its wires that are ready;
    - a T port, for a T spider, no earlier than the port's next full time;
-   - an S source;
+   - an S state (made in a free lane cell beside it);
    - a fix, one step later;
    - if it still owes something, a column to stay alive in.
 2. **Window.** It only routes in layers `tmin..top`, where
