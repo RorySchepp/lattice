@@ -4,34 +4,41 @@ A lattice-surgery spider compiler. It turns a Clifford+T circuit into a ZX
 diagram, then weaves the diagram's spiders into lattice-surgery spacetime:
 each spider becomes a connected region of spacetime cells (blocks with X/Z
 boundaries), wires become plain or Hadamard pipes, and T and S phases
-become injections from ports on the board edge. The goal is the smallest
-spacetime volume W × H × N; a separate checker, sharing no code with the
-compiler, reads each result back as a ZX diagram and compares it with the
-input.
+become injections from T factories and S sources on the board. The goal is
+the smallest spacetime volume W × H × N; a separate checker, sharing no
+code with the compiler, reads each result back as a ZX diagram and compares
+it with the input.
 
-* Plan and design notes: [`docs/spider-placement-plan.md`](docs/spider-placement-plan.md)
+* Design: [`docs/spider-packer.md`](docs/spider-packer.md)
 * File formats: [`docs/formats.md`](docs/formats.md)
 
 ```text
-python/lattice_weave/frontend.py      circuit -> diagram JSON (PyZX), with gflow orders
-python/lattice_weave/volume_check.py  the checker: block rules, order, meaning
-python/lattice_weave/readers.py       board and diagram readers for the checker
-python/lattice_weave/schedule.py      volume -> step-by-step schedule (LS instructions)
-python/lattice_weave/schedule_replay.py  replays a schedule and compares it with the circuit
-crates/lattice-weave/                 Rust core
-  src/board.rs        board format and checks B1-B4
-  src/generate.rs     board families, column layout, random boards
-  src/diagram.rs      diagram file
-  src/place.rs        the spider packer
-  src/search.rs       the board search (boards ranked by packing)
-  src/bin/weave.rs    the `weave` command
-  src/bin/weave/serve.rs  local GUI server (`weave serve`)
-  viz/app.html        the GUI page
-  viz/volume.html     3D volume viewer
-  viz/viz.html        layer viewer (board per layer, diagram, circuit, spacetime)
+crates/lattice-weave/     the Rust core
+  src/board.rs            board format and checks (B1-B3), T factories
+  src/generate.rs         the board family
+  src/diagram.rs          diagram file
+  src/place.rs            the spider packer
+  src/search.rs           the board search (boards ranked by packing)
+crates/weave-py/          Python bindings of the core (lattice_weave._core)
+python/lattice_weave/
+  core.py                 the core with Python values (search, place, boards)
+  cli.py                  the `weave` command
+  serve.py                the local GUI server (`weave serve`)
+  frontend.py             circuit -> diagram JSON (PyZX), with gflow orders
+  schedule.py             volume -> instructions (LS-instruction style)
+  volume_check.py         the checker: block rules, order, factories, meaning
+  schedule_replay.py      replays a schedule and compares it with the circuit
+  readers.py              board and diagram readers for the checker
+  bench.py                `weave bench`
+  viz/                    GUI page, 3D viewer, layer viewer
+bench/diagrams/           scale circuits (8-32 qubits) for `weave bench`
+tools/                    viewer acceptance (check-all.sh, check.js)
 ```
 
 ## Use
+
+Needs Python 3.11+ and a Rust toolchain; `pip install` builds the core with
+maturin.
 
 ```bash
 uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
@@ -41,20 +48,19 @@ uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
 
 A browser page served on this machine (127.0.0.1 only). Set the circuit (an
 example, QASM, a random circuit or a diagram file), the board (the board
-search by default) and the packing order, then press **Compile**: it
-compiles the circuit, picks the board, packs the spiders and writes the
-schedule, then checks it (the volume checker, and the schedule replayed
-against the circuit: badges volume ✓ and = circuit ✓). The schedule is the
-only file: view it as a 3D block volume or layer by layer with each step's
-instructions (two side by side), download it (JSON, or its instructions as
-text) and open it again later.
+search by default, or a fixed board) and the packing order, then press
+**Compile**: it compiles the circuit, picks the board, packs the spiders and
+writes the schedule, then checks it (the volume checker, and the schedule
+replayed against the circuit). The schedule is the only file: view it as a
+3D block volume or layer by layer with each step's instructions (two side
+by side), download it (JSON, or its instructions as text) and open it again
+later.
 
 ```bash
-cargo run --release --bin weave -- serve --open
+weave serve --open
 ```
 
-Options: `--port 8765`, `--examples DIR` (default: the test fixtures),
-`--python PATH` (default: `.venv/bin/python`, else `python3`).
+Options: `--port 8765`, `--examples DIR` (default: the test fixtures).
 
 ### Command line
 
@@ -62,97 +68,79 @@ Options: `--port 8765`, `--examples DIR` (default: the test fixtures),
 weave-frontend circuit.qasm --level clifford -o diagram.json --check-matrix
 ```
 
-Place on the board the board search picks, writing the volume file and a 3D
-viewer page (`--candidates` lists the boards tried, `--json` a summary):
+Pack on the board the board search picks and write the schedule, with a 3D
+viewer page and both checks (`--candidates` lists the boards tried, `--json`
+prints a summary, `--lli` writes the instructions as text):
 
 ```bash
-cargo run --release --bin weave -- place diagram.json -o volume.json --viz volume.html
+weave place diagram.json -o schedule.json --viz volume.html --check
 ```
 
 ```bash
-weave-check volume.json
+weave viz --layers schedule.json [other.json] -o layers.html
 ```
 
-As a step-by-step schedule of lattice-surgery operations (the LS-instruction
-style of latticesurgery.com), replayed on a state vector and compared with
-the source circuit by a checker that shares no code with the writer:
+```bash
+weave-check schedule.json
+```
 
 ```bash
-weave-schedule volume.json -o schedule.json
 weave-replay schedule.json
-cargo run --release --bin weave -- viz --layers schedule.json -o layers.html
 ```
 
 The schedule (`lattice-schedule`, see [`docs/formats.md`](docs/formats.md))
-is the output: the whole volume (board, blocks, pipes, injections) and the
-instruction list, so the viewers and both checks read it alone. `--lli`
-writes the instructions alone as text.
+holds the whole volume (board, blocks, pipes, injections) and the
+instruction list, so the viewers and both checks read it alone.
+
+On a board of your own (`--board-out` saves the one the search picked),
+with every order or one (`greedy`, `frontier`, `index`, `shuffled-N`), or a
+spider priority list:
 
 ```bash
-cargo run --release --bin weave -- viz --layers volume.json [other.json] -o layers.html
-```
-
-On a board of your own, with every order or one (`greedy`, `frontier`,
-`index` or a shuffle seed):
-
-```bash
-cargo run --release --bin weave -- board family --cols single --rows paired -c 6 -r 4 --inputs 4 --outputs 4 --t-ports 2 --s-sources 1 -o board.json
+weave place diagram.json --board board.json --order greedy -o schedule.json
 ```
 
 ```bash
-cargo run --release --bin weave -- place diagram.json --board board.json --order all -o volume.json
+weave place diagram.json --given 4,0,2,1,3 -o schedule.json
 ```
 
-### Board search
+```bash
+weave board check board.json
+```
 
-Candidate boards come from a parametrised family (single or paired slot
-rows and columns, sizes from the smallest that fits up to twice that,
-three port placements). Each is packed once with the greedy order, giving
-up as soon as it cannot beat the best so far; the three smallest then get
-every order and the smallest volume wins. With more than 300 candidates the
-quick search packs seed boards and then better neighbours (`--full` packs
-all). On the 43 test circuits (2 to 40 qubits) every placement passes the
-checker; volume is a median 42% below packing on the old heuristic's
-board choice and 75% below the old heuristic compiler.
+### From Python
 
-### How the packer works
+```python
+from lattice_weave import core
+r = core.search(diagram_json)                  # {"board", "schedule", "summary"}
+s = core.place(diagram_json, r["board"], given=[4, 0, 2, 1, 3], instructions=False)
+print(s["steps"], s["volume"])
+```
 
-Following [`docs/spider-placement-plan.md`](docs/spider-placement-plan.md):
-spiders are placed one at a time as connected regions of spacetime cells.
-Each placement routes a tree (breadth-first search over free cells, the
-past included) to one cell next to every placed neighbour (one pipe per
-wire, Hadamard or plain as the wire is), to a T port after the spider's R10 predecessors have ended
-and then an S source for the fix (or an S source for an S spider), and, if
-the spider still owes anything, to a column on a slot at the top. Spiders
-may be split: a neighbour or phase that cannot be reached yet is joined
-later from the column (a link). The top rises only when a job cannot be
-routed in the volume built so far. Several placement orders are tried and
-the smallest volume is kept.
+`core.place` raises `ValueError` when no order fits the board.
 
-The router enforces the block rules of lattice-surgery block diagrams: every
-cell is a block with X/Z boundaries on its x, y and t faces, no link along
-its odd axis (so no cell has links on all three axes), letters that match
-across plain pipes and swap across Hadamard pipes, and the right orientation
-at inputs and outputs (each wire's and boundary's Hadamard flag is honoured).
-It tracks one frame bit per link and routes over (cell, incoming axis,
-frame) so a path's two ends agree. Output is a `lattice-volume` file (every
-spider's cells, block types and pipes, the wires' pipes, the injections),
-with its own checker, which also reads the volume back as a ZX diagram and
-compares it with the input:
+### T factories and the board search
 
-The packer is built not to corner itself: T port and S source tiles are
-lanes except in a layer they give a state; a spider's own output tile at
-the top keeps its +t link free (a path may end there, not pass through);
-when no slot is free, a waiting spider's column may sit on a lane tile
-whose loss keeps the lanes connected and touching every slot, port and
-column; a finished spider whose blocks would all be X-type turns is
-rerouted. With all orders tried it finished every test circuit on 8
-random boards each (dead tiles, some with no free slot) in the tests, and
-900 of 900 in a wider run; a single fixed order failed in under 1% of
-random boards, where waiting spiders outnumber the places they can wait.
-Still not
-modelled: port reaction time beyond one step, and a board family of its own.
+A T port is fed by a factory on the board (5×3 tiles by default): it holds
+one T state, is empty at the start and is full 10 steps after it was last
+used (`--period`). Factories take up board area, so the board search
+chooses how many: it walks board sizes, slot patterns, the number of T
+factories (up to `--max-t`, 6) and S sources (up to `--max-s`, 3) from
+small boards, packing each greedily and keeping a step only while it lowers
+the volume; the best three get every order.
 
+### Benchmark
+
+```bash
+weave bench --set fixtures
+```
+
+```bash
+weave bench --set scale -o results.json
+```
+
+Packs each diagram with the board search, checks every schedule and prints
+the board, factories, steps, volume, winning order and time.
 
 ## Tests
 
@@ -161,13 +149,11 @@ cargo test
 ```
 
 ```bash
-cargo build --release --bin weave && python -m pytest
+python -m pytest
 ```
-
-(The checker's tests check placements made by the Rust tool.)
 
 Viewer pages replay in headless Chromium (needs Node with Playwright):
 
 ```bash
-crates/lattice-weave/viz/check-all.sh
+tools/check-all.sh
 ```

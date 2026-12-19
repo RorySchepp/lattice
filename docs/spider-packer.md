@@ -1,0 +1,146 @@
+# The spider packer
+
+How Lattice Weave turns a ZX diagram into a packed volume of lattice
+surgery, as it works now. Code: `crates/lattice-weave/src/place.rs` (the
+packer), `search.rs` (the board search), `generate.rs` and `board.rs`
+(boards); the checker is `python/lattice_weave/volume_check.py`.
+
+## 1. The idea
+
+The spider is the primitive. The packer takes one spider at a time, in an
+order, and grows one connected region of spacetime cells that belongs to it
+alone: a 3D Steiner tree that reaches
+
+- a cell touching each already-placed neighbour (one pipe per wire),
+- a T port (then an S source, for the fix) or an S source if the spider
+  has a phase,
+- its input tile at step 1, or its output tile at the last step,
+- and, while the spider still owes something, a **column**: one line of
+  cells running up to the top of the volume, where later neighbours attach.
+
+Paths may use free cells anywhere in the volume already built, so work is
+pulled down into the holes earlier spiders left; the top of the volume rises
+only when a spider cannot be placed otherwise. Parallelism comes from this
+packing: spiders placed one after another end up side by side in the same
+layers. The cost is the volume V = W·H·N (board area times steps).
+
+## 2. The model
+
+**Volume.** Cells (x, y, t), 0 ≤ x < W, 0 ≤ y < H, 1 ≤ t ≤ N, one
+patch-sized block for one step. Dead and factory tiles hold no cells.
+
+**Ownership and pipes.** Each cell is empty or owned by one spider. Two
+face-adjacent cells are joined only by a pipe. A pipe between cells of one
+spider fuses them; between two spiders it stands for their wire, and there
+is exactly one per wire, within one step.
+
+**Time and flow.** A T spider's T state is injected only after every spider
+in its R10 predecessors has ended; its S fix comes from an S source at a
+later step. A spider ends no earlier than its R13 predecessors. Clifford
+corrections go into the Pauli frame.
+
+**Factories.** A T port is fed by a factory on the board: `F` tiles (5×3 by
+default) that hold no cells, so a factory's area counts in the volume for
+every step. A factory holds one T state: empty at the start, full `period`
+steps (default 10) after it was last emptied. An S source gives one S state
+per step. An idle port or source tile is a lane.
+
+## 3. Block rules
+
+Each cell is a block with three letters (X or Z) for its x, y and t
+boundaries, not all equal; the letter that appears once marks the odd axis,
+and no link (pipe, wire, injection, input, output) leaves along it. A plain
+pipe joins blocks whose letters agree on the two axes across it; a Hadamard
+pipe joins blocks whose letters there are swapped. A block is a spider of
+its majority letter. Qubit patches have X boundaries on their x faces,
+which fixes the orientation at inputs and outputs.
+
+The router keeps one bit per link: which of the two axes across it carries
+the X boundary. A straight cell keeps it, a turn changes it by a fixed
+amount (only x–t turns flip it), a junction pins every link to its normal,
+a Hadamard pipe flips it, inputs and outputs pin it. Paths are found by
+breadth-first search over (cell, incoming axis, frame), accepted where the
+far end agrees. Each job is checked on the cells it touched and undone if a
+rule fails; at the end a parity union-find over all links fixes every frame
+and reads off each block's letters, so that every spider keeps a Z block.
+
+## 4. Placing a spider
+
+- Inputs start as columns on their input tiles at step 1; output spiders
+  keep a column on their output tile to the end.
+- A **job** grows one spider over the free cells of the last `3 (W + H)`
+  layers (at least 16), past included: repeated searches from the spider's
+  cells to the nearest unmet goal.
+- **Splitting.** A goal that cannot be reached is deferred: the spider keeps
+  its column and a later *link* job joins it.
+- When a job cannot finish, the top rises by one layer and the job is
+  routed in fresh layers (two, then three: one layer cannot change a frame).
+- Closing a spider trims its column down to the latest end of its R13
+  predecessors; a neighbour whose last wire a job makes closes in that job,
+  freeing its column tile.
+- When half the slots hold live columns, waiting links go before
+  placements that open new columns.
+
+**Not cornering itself.** Idle ports are lanes; an output tile keeps its +t
+link; a spider made only of turns is checked for a Z block when it
+finishes; when no slot is free a waiting column may sit on a lane whose loss
+keeps the lanes connected. What is not guaranteed: the spiders waiting at
+once must fit the slots plus such lanes. On a board too small for that an
+order can get stuck; the portfolio and the board search cover it.
+
+## 5. Orders
+
+The order is the main decision. The portfolio packs with six orders and
+keeps the smallest volume: **greedy** (fewest live columns after the
+placement, then most placed neighbours), **frontier** (most placed
+neighbours minus unplaced ones), **index** (the front end's time order) and
+three **shuffled** greedy orders. Each earns its place: on the 32 fixtures
+greedy wins 12, index 8, the shuffles 10, frontier 2 (`weave bench`).
+
+A **given** order (`Order::Given`, `core.place(..., given=[...])`) is a
+priority list of spider ids, first tried first. It is the action space for
+a learned ordering policy: the packer stays the same, the policy chooses
+the list, and the reward is −V (or a failure).
+
+## 6. Boards and the board search
+
+Boards come from one family: a core of slot columns and lane rows (each
+`single` or `paired`), inputs on the left, outputs on the right, S sources
+on the core's perimeter, and factory strips above (half the factories,
+rounded up) and below, each with a lane row holding the T ports.
+
+The board search picks (size, patterns, number of T factories, number of S
+sources) by packing. It starts from the smallest near-square boards for each
+pattern pair, packs them greedily, and walks to neighbours (one more or one
+fewer slot column, slot row, factory or source) while that lowers the
+volume; a board that cannot beat the best so far is pruned by its step
+limit. The best three get every order. More factories cost area and save
+waiting; the search finds the balance per circuit.
+
+## 7. The checker
+
+`weave-check` (Python, no code shared with the packer) checks a schedule's
+volume: ownership and bounds, each spider one connected region, exactly one
+pipe per wire with the wire's Hadamard flag, one T / S / fix per spider as
+its phase needs, the fix after the T, factory timing and one S state per
+source per step, inputs at step 1 and outputs at step N, R10 and R13, the
+block rules, and the meaning (the volume read as a ZX diagram equals the
+input diagram). `weave-replay` runs the schedule's instructions on a state
+vector against the source circuit. Mutation tests cover each rule.
+
+## 8. For learning
+
+The Rust core is a Python extension (`lattice_weave._core`, built by
+`pip install -e .`) with JSON in and out and the GIL released, so a
+training loop calls `core.place(diagram, board, given=order,
+instructions=False)` many times without files or processes. The natural
+next steps: an ordering policy (a graph network over the diagram picking
+the next spider, masked to legal choices, reward −V), then a board policy
+over the search's parameters, then router guidance as cell costs.
+
+## 9. Open points
+
+- Port reaction time beyond one step; other measurement outcomes and their
+  Pauli-frame corrections in the schedule.
+- Factory shape and placement are fixed by the family (strips above and
+  below); factories elsewhere on the board are not tried.

@@ -1,5 +1,5 @@
 //! Spider-first placement in 3D spacetime: a first version of the compiler
-//! planned in `docs/spider-placement-plan.md`.
+//! described in `docs/spider-packer.md`.
 //!
 //! The volume is a grid of cells `(x, y, t)`, `1 <= t <= top`. Spiders are
 //! placed one at a time. Placing (or growing) spider `v` routes a tree of

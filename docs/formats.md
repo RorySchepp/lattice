@@ -45,45 +45,63 @@ Derived sets used by the rules:
 * R10 (T after its X frame is final): `t` waits for every `s` with `t ∈ corr[s]`.
 * R13 (closing order): non-output `v` waits for every `s` with `v ∈ corr[s] ∪ odd_corr[s]`.
 
-## Board (`lattice-board`, version 1)
+## Board (`lattice-board`, version 2)
 
-Written and checked by `weave board …` (M1).
+Made by the board search (or `core.board_family`), checked by `weave board
+check`, shown by `weave board show`.
 
 ```json
 {
-  "format": "lattice-board", "version": 1,
-  "name": "column-3",
-  "width": 5, "height": 3,
-  "tiles": ["S.S.S", ".....", "S.S.S"],
-  "inputs": [[0, 0], [0, 2]],
-  "outputs": [[4, 0], [4, 2]],
-  "t_ports": [{"pos": [0, 1], "rate": 1, "storage": 1, "initial_stock": 1}],
-  "s_sources": [{"pos": [4, 1]}]
+  "format": "lattice-board", "version": 2,
+  "width": 5, "height": 7,
+  "tiles": ["FFFFF", "FFFFF", "FFFFF", ".....", "S.S..", ".....", "S.S.."],
+  "inputs": [[0, 4], [0, 6]],
+  "outputs": [[2, 4], [2, 6]],
+  "t_ports": [{"pos": [2, 3], "period": 10,
+               "factory": [[0, 0], [1, 0], [2, 0], [3, 0], ...]}],
+  "s_sources": [{"pos": [4, 5]}]
 }
 ```
 
+`weave board show` draws it with inputs `I`, outputs `O`, the T port `T`
+and the S source `s`:
+
+```
+FFFFF
+FFFFF
+FFFFF
+..T..
+I.O..
+....s
+I.O..
+```
+
 * Positions are `[x, y]`, `x` to the right, `y` downward, from 0.
-* `tiles`: one string per row; `S` slot, `.` lane, `#` dead.
+* `tiles`: one string per row; `S` slot, `.` lane, `#` dead, `F` factory.
 * `inputs[q]`, `outputs[q]`: the tile of qubit `q`'s input or output patch.
-* `t_ports`: a factory outside the board delivering through `pos` (a lane
-  tile on the edge): one T state every `rate` steps, at most `storage` held,
-  `initial_stock` at the start. Free magic is `rate = storage = initial_stock = 1`.
+* `t_ports`: a T factory, its `factory` tiles (`F`, default 5 wide and 3
+  deep: it takes up board area, as in liblsqecc), delivering through `pos`
+  (a lane tile touching the factory). It holds one T state: empty at the
+  start, full `period` steps (default 10) after it was last emptied.
 * `s_sources`: one S state per step through `pos` (a lane tile).
 
-Validity (B1–B4): lanes connected; every slot has a lane above or below and a
-lane left or right; ports are lanes and T ports lie on the edge; input and
-output tiles are slots and all distinct.
+Validity: B1 lanes are connected; B2 ports and sources are lanes, every
+factory is its port's own connected `F` tiles touching the port, every `F`
+tile belongs to a factory, `period` is at least 1; B3 input and output tiles
+are slots and all distinct.
 
-## Volume (`lattice-volume`, version 1)
+## Schedule (`lattice-schedule`, version 3)
 
-Written by `weave place -o` (`src/place.rs`), read by the checker
-(`weave-check`, `python/lattice_weave/volume_check.py`) and both viewers.
-Cells are `[x, y, t]` with `t` from 1 to `steps`; the board and diagram are
-embedded, so a volume file can be checked alone.
+The one output file: `weave place -o`, the GUI's compile and download, both
+viewers, the checker and the replay all use it. It holds the packed volume
+(the board, the diagram, every spider's cells and pipes, the wires and the
+injections) and the instructions that run it. The packer (Rust) writes the
+volume part; the schedule writer (`python/lattice_weave/schedule.py`) adds
+the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
 
 ```json
 {
-  "format": "lattice-volume", "version": 1,
+  "format": "lattice-schedule", "version": 3,
   "fixes": "reserved",
   "order": "greedy", "steps": 14, "volume": 490, "cells_used": 295, "splits": 8,
   "board": { "format": "lattice-board", ... },
@@ -94,55 +112,37 @@ embedded, so a volume file can be checked alone.
   ],
   "wires": [{"wire": 0, "a": [2, 0, 1], "b": [3, 0, 1], "hadamard": true}],
   "injections": [{"spider": 4, "kind": "T", "source": 0, "cell": [0, 4, 2]}],
-  "jobs": [{"spider": 0, "job": "...", "top": 3}]
+  "jobs": [{"spider": 0, "job": "...", "top": 3}],
+  "orders": [{"order": "greedy", "volume": 490, "error": null}],
+  "operations": 542,
+  "instructions": ["Step 1", "# block 0,0,1 of spider 0", "Input 0 1", ...]
 }
 ```
 
 * `spiders[v].cells`: the spider's cells; `kinds`: per cell, the boundary
   letters (X or Z) on its x, y and t faces; `pipes`: plain links between
   the spider's own cells; `end`: the last step the spider needs.
-* `wires`: one pipe per diagram wire, between a cell of each end spider,
-  Hadamard or plain as the wire is.
+* `wires`: one pipe per diagram wire, between a cell of each end spider in
+  one step, Hadamard or plain as the wire is.
 * `injections`: `T`, `S` or `fix` (the S correction after a T) from T port
   or S source number `source`, into `cell`.
-* `jobs`: the packer's log (what each routing step did, and the top layer).
-* Optional `patches`: `"XZ"` (default) or `"ZX"`, the x/y boundary letters
-  of qubit patches at inputs and outputs.
+* `jobs`: the packer's log (what each routing step did, and the top layer);
+  `orders`: each order tried and its volume or error.
+* `instructions`: the lattice-surgery operations, below.
 
-`weave-check volume.json [--json]` checks the block rules, the order rules
-(T after its predecessors, the fix after the T, outputs last) and the
+`weave-check schedule.json [--json]` checks the volume it holds: block
+rules, order rules (T after its predecessors, the fix after the T, outputs
+last), factory timing (one state per factory, `period` steps apart) and
 meaning (the volume read as a ZX diagram equals the input diagram). With
 `--json` it prints `{"file": ..., "findings": [{"rule", "message", "at"}]}`.
+`weave-replay schedule.json` reads only `instructions` and the circuit in
+`diagram.source.qasm` and shares no code with the writer.
 
-## Schedule (`lattice-schedule`, version 3)
-
-The only file a user sees: the GUI makes one per compile, its viewers draw
-it, Check runs both checks on it, ↓ downloads it and Open reads it back.
-Written by `weave-schedule volume.json -o schedule.json`
-(`python/lattice_weave/schedule.py`). It holds everything a volume file
-does (below) plus the instructions, so the board, the layer view, the 3D
-view and the volume checker all read it directly:
-
-```json
-{
-  "format": "lattice-schedule", "version": 3,
-  "fixes": "reserved", "order": "greedy", "steps": 7, "volume": 210, "cells_used": 103, "splits": 4,
-  "board": { "format": "lattice-board", ... },
-  "diagram": { "format": "lattice-diagram", ... },
-  "spiders": [...], "wires": [...], "injections": [...], "jobs": [...],
-  "operations": 542,
-  "instructions": ["Step 1", "# block 0,0,1 of spider 0", "Input 0 1", ...]
-}
-```
-
-* Everything but `format`, `version`, `operations` and `instructions` is
-  as in the volume file.
-* `instructions`: the lattice-surgery operations, below. `weave-schedule
-  --lli` writes them alone as text.
-* `weave-replay schedule.json` reads only `instructions` and the circuit in
-  `diagram.source.qasm` and shares no code with the writer; `weave-check
-  schedule.json` checks the volume it holds; `weave viz [--layers]
-  schedule.json` draws it.
+Every measurement is meant with outcome +1. `weave-replay` runs the schedule
+on a state vector with every outcome post-selected to +1 and compares the
+map with the circuit's unitary up to a scalar (`--max-patches`, default 22,
+bounds the patches alive at once). Not covered yet: other outcomes and their
+Pauli-frame corrections, and patch positions on the board.
 
 ### Instructions (LS-instruction style)
 
@@ -193,16 +193,17 @@ map with the circuit's unitary up to a scalar (`--max-patches`, default 22,
 bounds the patches alive at once). Not covered yet: other outcomes and their
 Pauli-frame corrections, and patch positions on the board.
 
-## Viewer page data (`lattice-viz`, version 2)
+## Viewer page data (`lattice-viz`, version 3)
 
-`weave viz --layers` writes `viz/viz.html` with this JSON in its
-`<script id="lattice-data">` element (`<` escaped as `\u003c`):
+`weave viz --layers` writes the layer viewer (`python/lattice_weave/viz/viz.html`)
+with this JSON in its `<script id="lattice-data">` element (`<` escaped as
+`\u003c`):
 
 ```json
-{"format": "lattice-viz", "version": 2,
- "runs": [{"name": "volume.json", "volume": {"format": "lattice-volume", ...}}]}
+{"format": "lattice-viz", "version": 3,
+ "runs": [{"name": "s.json", "schedule": {"format": "lattice-schedule", ...}}]}
 ```
 
 One run, or two shown side by side on one step control. `weave viz` without
-`--layers` (and `weave place --viz`) writes `viz/volume.html` with the
-volume file itself in that element.
+`--layers` (and `weave place --viz`) writes the 3D viewer (`viz/volume.html`)
+with the schedule itself in that element.
