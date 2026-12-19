@@ -101,7 +101,7 @@ impl Req {
 }
 
 /// How the next spider to place is chosen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Order {
     /// Fewest live columns after the placement (the spider's own column, if
     /// it needs one, minus the neighbours it lets close), then most placed
@@ -113,6 +113,9 @@ pub enum Order {
     Index,
     /// Greedy with random tie-breaks.
     Shuffled(u64),
+    /// A priority list of spiders, first tried first (spiders not in it
+    /// come after, by index): the action space for a learned policy.
+    Given(std::sync::Arc<[u32]>),
 }
 
 impl Order {
@@ -122,6 +125,7 @@ impl Order {
             Order::Frontier => "frontier".into(),
             Order::Index => "index".into(),
             Order::Shuffled(s) => format!("shuffled-{s}"),
+            Order::Given(_) => "given".into(),
         }
     }
 }
@@ -129,8 +133,6 @@ impl Order {
 #[derive(Clone, Debug)]
 pub struct PlaceOptions {
     pub order: Order,
-    /// Search the last `window` layers below the top (0: automatic).
-    pub window: u32,
     /// Fixes done off the board (no S contact after a T).
     pub external_fixes: bool,
     /// Give up once more than this many layers are needed (0: no limit),
@@ -142,7 +144,6 @@ impl Default for PlaceOptions {
     fn default() -> Self {
         PlaceOptions {
             order: Order::Greedy,
-            window: 0,
             external_fixes: false,
             max_steps: 0,
         }
@@ -236,6 +237,8 @@ struct Vol<'a> {
     d: &'a Diagram,
     b: &'a Board,
     o: PlaceOptions,
+    /// Layers below the top the router searches.
+    window: u32,
     w: usize,
     a: usize,
     top: u32,
@@ -350,15 +353,13 @@ impl<'a> Vol<'a> {
             }
             out_tile[s as usize] = Some(i as u32);
         }
-        let window = if o.window == 0 {
-            (3 * (w + h)).max(16) as u32
-        } else {
-            o.window
-        };
+        // The router searches this many layers below the top.
+        let window = (3 * (w + h)).max(16) as u32;
         let mut v = Vol {
             d,
             b,
-            o: PlaceOptions { window, ..o },
+            o: o.clone(),
+            window,
             w,
             a,
             top: 0,
@@ -1453,13 +1454,6 @@ impl<'a> Vol<'a> {
                 None => break,
             }
         }
-        if !goals.is_empty() && std::env::var_os("LATTICE_PLACE_DEBUG").is_some() {
-            eprintln!(
-                "grow {v}: unmet {goals:?} (top {}, tmin {tmin}, cells {})",
-                self.top,
-                self.sp[v as usize].cells.len()
-            );
-        }
         // Neighbours this job finished close now, so their column tiles
         // are free for v's column.
         for &(u, _) in &m.wires.clone() {
@@ -1532,16 +1526,6 @@ impl<'a> Vol<'a> {
                         self.column_ok(v, xy)
                             && matches!(self.owner[c as usize], o if o == NONE || o == v)
                     });
-                    if std::env::var_os("LATTICE_PLACE_DEBUG").is_some() {
-                        let free: Vec<u32> = (0..self.a as u32)
-                            .filter(|&xy| self.column_ok(v, xy))
-                            .collect();
-                        let own: Vec<u32> = free
-                            .iter()
-                            .map(|&xy| self.owner[self.cell(xy, top) as usize])
-                            .collect();
-                        eprintln!("no column for {v} at top {top}: column tiles {free:?} owners {own:?} r13 {}", self.r13_ok(v));
-                    }
                     self.undo(v, m);
                     return Err(if room { Fail::NoColumn } else { Fail::NoRoom });
                 }
@@ -1573,9 +1557,6 @@ impl<'a> Vol<'a> {
             })
             };
         if bad {
-            if std::env::var_os("LATTICE_PLACE_DEBUG").is_some() {
-                eprintln!("blocks: undo a grow of spider {v}");
-            }
             self.undo(v, m);
             return Err(Fail::Blocks);
         }
@@ -1800,7 +1781,7 @@ impl<'a> Vol<'a> {
     }
 
     fn tmin(&self) -> u32 {
-        self.top.saturating_sub(self.o.window).max(1)
+        self.top.saturating_sub(self.window).max(1)
     }
 
     /// Does `v` have work it could try now?
@@ -1876,17 +1857,6 @@ impl<'a> Vol<'a> {
                 _ => Err(Fail::NoColumn),
             };
         }
-        if res.is_err() && std::env::var_os("LATTICE_PLACE_DEBUG").is_some() {
-            eprintln!(
-                "place {v} (force {force}) failed at top {}: {}",
-                self.top,
-                match res {
-                    Err(Fail::Blocks) => "blocks",
-                    Err(Fail::NoRoom) => "no room",
-                    _ => "no column",
-                }
-            );
-        }
         let k = res?;
         self.sp[v as usize].placed = true;
         if !self.ready_wires(v).is_empty() {
@@ -1903,8 +1873,17 @@ impl<'a> Vol<'a> {
     fn next_candidates(&self, rng: &mut Option<Rng>) -> Vec<u32> {
         let n = self.sp.len() as u32;
         let mut c: Vec<u32> = (0..n).filter(|&v| !self.sp[v as usize].placed).collect();
-        match self.o.order {
+        match &self.o.order {
             Order::Index => {}
+            Order::Given(list) => {
+                let mut rank = vec![u32::MAX; self.sp.len()];
+                for (i, &v) in list.iter().enumerate() {
+                    if let Some(r) = rank.get_mut(v as usize) {
+                        *r = (*r).min(i as u32);
+                    }
+                }
+                c.sort_by_key(|&v| (rank[v as usize], v));
+            }
             Order::Frontier => {
                 c.sort_by_key(|&v| {
                     let ws = &self.d.spider_wires[v as usize];
@@ -1989,31 +1968,6 @@ impl<'a> Vol<'a> {
                 stuck += 1;
                 if stuck > 4 {
                     let live = self.sp.iter().filter(|s| s.col.is_some()).count();
-                    if std::env::var_os("LATTICE_PLACE_DEBUG").is_some() {
-                        for v in 0..self.sp.len() as u32 {
-                            let sp = &self.sp[v as usize];
-                            if sp.placed && !sp.closed {
-                                let pend: Vec<(u32, bool)> = sp
-                                    .pending
-                                    .iter()
-                                    .map(|&wi| {
-                                        let u = self.d.other(wi, v);
-                                        (u, self.sp[u as usize].placed)
-                                    })
-                                    .collect();
-                                eprintln!(
-                                    "live {v}: k={} col={:?} pending={pend:?} t={:?} tb={:?} fix={} s={} out={:?} r13={:?} ready={} failtop={}",
-                                    self.d.k[v as usize], sp.col, sp.t_done, self.t_bound(v), sp.fix_done, sp.s_done,
-                                    self.out_tile[v as usize], self.d.r13_preds[v as usize].iter().filter(|&&s| !self.sp[s as usize].closed).collect::<Vec<_>>(),
-                                    self.has_ready(v), sp.fail_top
-                                );
-                            }
-                        }
-                        let un: Vec<u32> = (0..self.sp.len() as u32)
-                            .filter(|&v| !self.sp[v as usize].placed)
-                            .collect();
-                        eprintln!("unplaced: {un:?}");
-                    }
                     return Err(format!(
                         "stuck at step {} with {live} live columns (board too small for this order)",
                         self.top
@@ -2352,13 +2306,14 @@ pub fn place_best(d: &Diagram, b: &Board, base: &PlaceOptions) -> (Option<Placed
     let mut best: Option<Placed> = None;
     let mut log = Vec::new();
     for order in portfolio() {
+        let label = order.label();
         let o = PlaceOptions {
             order,
             ..base.clone()
         };
         match place(d, b, &o) {
             Ok(p) => {
-                log.push((order.label(), Ok(p.volume)));
+                log.push((label, Ok(p.volume)));
                 if best
                     .as_ref()
                     .is_none_or(|q| (p.volume, p.cells_used) < (q.volume, q.cells_used))
@@ -2366,7 +2321,7 @@ pub fn place_best(d: &Diagram, b: &Board, base: &PlaceOptions) -> (Option<Placed
                     best = Some(p);
                 }
             }
-            Err(e) => log.push((order.label(), Err(e))),
+            Err(e) => log.push((label, Err(e))),
         }
     }
     (best, log)

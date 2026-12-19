@@ -154,7 +154,7 @@ fn placement_is_deterministic() {
         let b = r.board().clone();
         for order in place::portfolio() {
             let o = PlaceOptions {
-                order,
+                order: order.clone(),
                 ..PlaceOptions::default()
             };
             let (a, c) = (place::place(&d, &b, &o), place::place(&d, &b, &o));
@@ -174,6 +174,15 @@ fn placement_is_deterministic() {
                 _ => panic!("{name} {}: runs differ", order.label()),
             }
         }
-        let _ = Order::Greedy;
+        // A given order listing every spider by index is the index order.
+        let given = Order::Given((0..d.n() as u32).collect());
+        let at = |order| {
+            let o = PlaceOptions {
+                order,
+                ..PlaceOptions::default()
+            };
+            place::place(&d, &b, &o).map(|p| (p.steps, p.cells_used))
+        };
+        assert_eq!(at(given), at(Order::Index), "{name}");
     }
 }

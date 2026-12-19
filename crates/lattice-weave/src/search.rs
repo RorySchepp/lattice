@@ -266,7 +266,6 @@ fn screen(
                             order: Order::Greedy,
                             external_fixes: o.external_fixes,
                             max_steps: beat.map_or(0, |v| u32::try_from(v / area).unwrap_or(0)),
-                            ..PlaceOptions::default()
                         };
                         got.push((i, place::place(d, b, &po).ok().map(|p| p.steps)));
                     }
