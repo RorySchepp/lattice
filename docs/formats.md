@@ -130,7 +130,7 @@ meaning (the volume read as a ZX diagram equals the input diagram). With
 ## Schedule (`lattice-schedule`, version 3)
 
 The only file a user sees: the GUI makes one per compile, its viewers draw
-it, Check runs both checks on it, ↓ downloads it and Open reads it back.
+it, Check runs the checks on it, ↓ downloads it and Open reads it back.
 Written by `weave-schedule volume.json -o schedule.json`
 (`python/lattice_weave/schedule.py`). It holds everything a volume file
 does (below) plus the instructions, so the board, the layer view, the 3D
@@ -144,12 +144,24 @@ view and the volume checker all read it directly:
   "diagram": { "format": "lattice-diagram", ... },
   "spiders": [...], "wires": [...], "injections": [...], "jobs": [...],
   "operations": 542,
-  "instructions": ["Step 1", "# block 0,0,1 of spider 0", "Input 0 1", ...]
+  "instructions": ["Step 1", "# block 0,0,1 of spider 0", "Input 0 1", ...],
+  "tqec": {"name": "r3-s1", "cubes": [...], "pipes": [...], "ports": {...}}
 }
 ```
 
-* Everything but `format`, `version`, `operations` and `instructions` is
-  as in the volume file.
+* Everything but `format`, `version`, `operations`, `instructions` and
+  `tqec` is as in the volume file.
+* `tqec`: the same blocks as a TQEC block graph, in TQEC's JSON form
+  (`BlockGraph.from_dict`; `BlockGraph.from_json` reads it from a file):
+  every cell a cube with its letters swapped X <-> Z (TQEC names a block's
+  colour the other way round), every link a pipe (`OXZ`-style kinds, `H`
+  for Hadamard), and ports `in<q>` below each input cell, `out<q>` above
+  each output cell, and `T<v>`, `S<v>`, `fix<v>` (spider `v`) on the T port
+  or S source tile beside each injection. `weave-tqec schedule.json
+  --check` reads it back (with TQEC when installed) and compares it with
+  the schedule's blocks, compares TQEC's ZX reading with the diagram, and
+  with `--stim always` compiles it with TQEC and checks the circuit in
+  Stim.
 * `instructions`: the lattice-surgery operations, below. `weave-schedule
   --lli` writes them alone as text.
 * `weave-replay schedule.json` reads only `instructions` and the circuit in

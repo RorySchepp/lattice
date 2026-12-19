@@ -229,12 +229,18 @@ def schedule_file(f: dict[str, Any]) -> dict[str, Any]:
     """A volume as a ``lattice-schedule`` (version 3) file: everything the
     volume file holds (board, diagram, every spider's cells, block types and
     pipes, wires, injections) plus the instruction list that ``weave-replay``
-    checks. The schedule is the only file a user sees: the viewers draw it,
-    the volume checker reads it, and the replay runs its instructions."""
+    checks, and ``tqec``: the same blocks as a TQEC block graph
+    (``tqec_export.block_graph``), the file TQEC is given. The schedule is
+    the only file a user sees: the viewers draw it, the volume checker reads
+    it, the replay runs its instructions, and TQEC reads its block graph."""
     lines = write_schedule(f)
     ops = sum(1 for ln in lines if ln and not ln.startswith(("#", "Step", "Input", "Output")))
-    out = {k: v for k, v in f.items() if k not in ("format", "version")}
-    return {"format": "lattice-schedule", "version": 3, **out, "operations": ops, "instructions": lines}
+    out = {k: v for k, v in f.items() if k not in ("format", "version", "tqec")}
+    # The same blocks as a TQEC block graph: what TQEC is given.
+    from .tqec_export import block_graph
+
+    return {"format": "lattice-schedule", "version": 3, **out, "operations": ops, "instructions": lines,
+            "tqec": block_graph(f)}
 
 
 def main(argv: list[str] | None = None) -> int:

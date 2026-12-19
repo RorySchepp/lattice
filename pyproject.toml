@@ -11,12 +11,16 @@ dependencies = ["pyzx>=0.10", "numpy"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+# TQEC's GitHub code, pinned: TQEC 0.2.0 (PyPI) compiles some Hadamard pipes
+# wrongly. Only the TQEC checks need it (weave-tqec --check).
+tqec = ["tqec @ git+https://github.com/tqec/tqec@6a88133754bb464aea020dd01968a81dc75a380d"]
 
 [project.scripts]
 weave-frontend = "lattice_weave.frontend:main"
 weave-check = "lattice_weave.volume_check:main"
 weave-schedule = "lattice_weave.schedule:main"
 weave-replay = "lattice_weave.schedule_replay:main"
+weave-tqec = "lattice_weave.tqec_export:main"
 
 [tool.setuptools.packages.find]
 where = ["python"]
