@@ -169,6 +169,19 @@ weave-board-data -o data/dense.jsonl --circuits 100 --qubits 8-32 --depth 500-12
 weave-board-train data/boards.jsonl data/dense.jsonl -o models/board-2.pt
 ```
 
+Without the walk, `pack_top(diagram, ModelPicker(path), k)` packs only the
+model's k best boards, each with every order, in parallel (the full search
+only if none packs). To see whether the walk still earns its time:
+
+```bash
+weave-board-eval models/board-fail.pt --set scale --no-walk 1,2,3,5
+weave-board-eval models/board-fail.pt --data data/boards.jsonl --no-walk 1,2,3,5
+```
+
+The extra table gives each k's volume against the built-in search and
+against the model plus the walk, how many came within 1% of the latter,
+how often it fell back, and the time.
+
 In the GUI, pick **Learned board picker** under Board and give the model
 file (or start with `weave serve --model models/board.pt` to fill it in);
 the board panel shows the boards the model proposed.

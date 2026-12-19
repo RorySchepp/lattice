@@ -100,6 +100,31 @@ def test_model_picker_round_trip(tmp_path):
     assert search_with(diagram(), p, instructions=False)["summary"]["volume"] > 0
 
 
+def test_pack_top_packs_only_the_models_boards(tmp_path):
+    pytest.importorskip("torch")
+    import torch
+
+    from lattice_weave.board_model import features, model
+    from lattice_weave import core
+    from lattice_weave.board_model.picker import ModelPicker, pack_top
+    from lattice_weave.schedule_replay import check as replay
+    from lattice_weave.volume_check import check_volume
+    n = len(features.DIAGRAM_FEATURES) + len(features.BOARD_FEATURES)
+    m = model.BoardScorer(n, hidden=8, layers=1)
+    m.set_scaling(torch.randn(16, n))
+    model.save(m, tmp_path / "m.pt", meta={"held_out": []})
+    p = ModelPicker(tmp_path / "m.pt")
+    r = pack_top(diagram(), p, 2, threads=2)
+    assert r["picker"]["proposed"] == p.propose(diagram(), 2, 10)[:2]
+    if not r["picker"]["fell_back"]:
+        assert r["picker"]["packed"] == 2 * len(core.portfolio())
+        assert len(r["summary"]["candidates"]) == 2
+        vols = [c["volume"] for c in r["summary"]["candidates"] if c["volume"]]
+        assert r["summary"]["volume"] == min(vols) == r["schedule"]["volume"]
+    assert check_volume(r["schedule"]) == []
+    assert replay(r["schedule"])[0] != "differs"
+
+
 def test_failed_boards_are_learned_and_ranked_last(tmp_path):
     pytest.importorskip("torch")
     from lattice_weave.board_model import data, model, train

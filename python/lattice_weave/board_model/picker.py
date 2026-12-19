@@ -4,8 +4,10 @@ A picker looks at the diagram and returns a short list of board keys
 (``{cols, rows, c, r}``); ``search_with`` hands them to the search as
 ``seeds``. The search packs them, walks to neighbours while the volume
 drops and packs the best boards with every order, as it does from its own
-seeds. The framework (the search and the packer) owns every rule, so a
-picker can only make the search slower or its result larger, never wrong.
+seeds. ``pack_top`` skips the walk: it packs only the model's best
+boards, each with every order. The framework (the search and the packer)
+owns every rule, so a picker can only make the search slower or its
+result larger, never wrong.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .. import core
+from ..schedule import schedule_file
 from . import features, space
 
 Json = dict[str, Any]
@@ -81,6 +84,63 @@ def search_with(diagram: Json | str, picker: BoardPicker, instructions: bool = T
     r = core.search(d, instructions=instructions, **options)
     r["picker"] = {"proposed": seeds, "fell_back": bool(seeds)}
     return r
+
+
+def pack_top(diagram: Json | str, picker: "ModelPicker", k: int, instructions: bool = True,
+             **options: Any) -> Json:
+    """The picker in place of the walk: pack only its ``k`` best boards,
+    each with every order of the portfolio (in parallel threads), and keep
+    the smallest volume (ties: fewer steps, then the better-ranked board,
+    then the earlier order). If none of them packs, the full built-in
+    search instead (``picker.fell_back``). Options as for ``core.search``;
+    ``threads`` (0: one per core) sets the threads here too.
+
+    Returns ``{"board", "schedule", "summary", "picker"}`` like
+    ``search_with``; the summary holds ``volume``, ``steps``, ``order`` and
+    per board (``candidates``) its key and best volume."""
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    d = json.loads(diagram) if isinstance(diagram, str) else diagram
+    t = options.get("t_factories", 2) if features.needs_t(d) else 0
+    period = options.get("period", 10)
+    keys = [key for _, key in picker.scores(d, t, period)[:k]]
+    boards = [space.board(d, key, t, period) for key in keys]
+    route = {x: options[x] for x in ("height_weight", "route_costs") if options.get(x) is not None}
+    orders = core.portfolio()
+    jobs = [(bi, j) for bi in range(len(boards)) for j in range(len(orders)) if boards[bi] is not None]
+
+    def run(job):
+        bi, j = job
+        try:
+            return bi, j, core.place(d, boards[bi], order=orders[j], instructions=False,
+                                     external_fixes=options.get("external_fixes", False), **route)
+        except ValueError:
+            return bi, j, None
+
+    threads = options.get("threads") or os.cpu_count() or 1
+    with ThreadPoolExecutor(max_workers=max(1, min(threads, len(jobs) or 1))) as ex:
+        done = list(ex.map(run, jobs))
+    proposed = [{x: key[x] for x in ("cols", "rows", "c", "r")} for key in keys]
+    ok = [(s["volume"], s["steps"], bi, j, s) for bi, j, s in done if s is not None]
+    if not ok:
+        rest = {x: v for x, v in options.items() if x not in ("seeds",)}
+        r = core.search(d, instructions=instructions, **rest)
+        r["picker"] = {"proposed": proposed, "fell_back": True, "packed": len(jobs)}
+        return r
+    vol, steps, bi, j, best = min(ok, key=lambda x: x[:4])
+    best.pop("orders", None)
+    per_board = []
+    for i, key in enumerate(proposed):
+        vs = [x[0] for x in ok if x[2] == i]
+        per_board.append({**key, "volume": min(vs) if vs else None})
+    sch = schedule_file(best) if instructions else best
+    sch["orders"] = [{"order": orders[jj], "board": ii, "volume": s["volume"] if s else None}
+                     for ii, jj, s in done]
+    return {"board": boards[bi], "schedule": sch,
+            "summary": {"volume": vol, "steps": steps, "order": orders[j], "board_index": bi,
+                        "candidates": per_board},
+            "picker": {"proposed": proposed, "fell_back": False, "packed": len(jobs)}}
 
 
 def _fell_back(r: Json, seeds: list[Json]) -> bool:
