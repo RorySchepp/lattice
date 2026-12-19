@@ -134,6 +134,18 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Read a finished schedule as a block volume (a `lattice-volume` file,
+    /// as `place` writes): its patches and merge regions become spacetime
+    /// cells, its contacts pipes, with block types. Same volume, W * H * N.
+    Convert {
+        schedule: String,
+        /// Write the volume file here.
+        #[arg(short, long)]
+        output: Option<String>,
+        /// Write a 3D viewer page for the volume here.
+        #[arg(long)]
+        viz: Option<String>,
+    },
     /// Write a self-contained viewer page (open it in a browser, no server)
     /// for one schedule or spider placement, or two side by side, with their audit findings.
     Viz {
@@ -274,6 +286,18 @@ fn viz_page(runs: &[(String, Schedule, Vec<Finding>)]) -> Result<String, String>
         .map(|(name, s, f)| serde_json::json!({ "name": name, "schedule": s, "findings": f }))
         .collect();
     viz_page_values(runs)
+}
+
+/// A finished schedule as a `lattice-volume` file.
+fn schedule_volume(s: &Schedule) -> Result<serde_json::Value, String> {
+    let board_json = s.board.to_string();
+    let diagram_json = s.diagram.to_string();
+    let b = Board::from_json(&board_json)?;
+    let d = Diagram::from_json(&diagram_json)?;
+    let p = lattice_core::place::from_schedule(s, &d, &b)?;
+    let mut file = p.to_json(&board_json, &diagram_json, s.fixes == "external")?;
+    file["source"] = serde_json::json!("schedule");
+    Ok(file)
 }
 
 /// The 3D viewer page filled with a `lattice-volume` file.
@@ -664,6 +688,28 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                         100.0 * (p.volume as f64 / hv as f64 - 1.0)
                     );
                 }
+            }
+            Ok(true)
+        }
+        Cmd::Convert {
+            schedule,
+            output,
+            viz,
+        } => {
+            let text = fs::read_to_string(&schedule).map_err(|e| format!("{schedule}: {e}"))?;
+            let s = Schedule::from_json(&text).map_err(|e| format!("{schedule}: {e}"))?;
+            let file = schedule_volume(&s).map_err(|e| format!("{schedule}: {e}"))?;
+            println!(
+                "{schedule}: {} steps, volume {}, {} cells used",
+                file["steps"], file["volume"], file["cells_used"]
+            );
+            if let Some(path) = &viz {
+                fs::write(path, volume_page(&file)).map_err(|e| format!("{path}: {e}"))?;
+                eprintln!("viewer written to {path}");
+            }
+            if let Some(path) = &output {
+                fs::write(path, serde_json::to_string(&file).unwrap())
+                    .map_err(|e| format!("{path}: {e}"))?;
             }
             Ok(true)
         }

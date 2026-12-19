@@ -6,7 +6,7 @@ injections. This checker shares no code with the compiler; it reuses only
 the board and diagram readers of the schedule checker. It checks:
 
 - Structure: cells inside the volume, on live tiles, never on a T port or
-  S source tile, each owned once; pipes join face-adjacent cells of one spider; every spider is one
+  S source tile in a step it gives a state (else it is a lane), each owned once; pipes join face-adjacent cells of one spider; every spider is one
   connected region.
 - Wires: exactly one pipe per diagram wire (Hadamard or plain, as the wire
   is), between spatially adjacent cells (same step) of its two spiders.
@@ -27,8 +27,10 @@ the board and diagram readers of the schedule checker. It checks:
   so no cell has links on all three axes. A plain pipe joins cells whose
   letters agree on the two axes across the pipe; a Hadamard pipe joins cells
   whose letters there are swapped. Qubit patches at inputs and outputs have
-  X boundaries on their x faces: an input or output link is plain if the
-  cell's (x, y) letters are (X, Z), Hadamard if (Z, X).
+  the (x, y) boundary letters the file's ``patches`` field gives ("XZ", the
+  default, or "ZX" for volumes read from a schedule, whose model measures Z
+  on the patches' top and bottom edges): an input or output link is plain if
+  the cell's (x, y) letters are those, Hadamard if they are swapped.
 - Meaning: the volume read as a ZX diagram (each cell a spider of its
   majority letter, pipes as plain or Hadamard edges, injections as phase
   states on plain edges, inputs and outputs as boundary edges), reduced by
@@ -92,6 +94,14 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
     port_tile = {p: i for i, (p, *_) in enumerate(b.t_ports)}
     src_tile = {p: i for i, p in enumerate(b.s_sources)}
 
+    # A port or source tile is a lane, except in a step its state is taken.
+    giving = set()
+    for e in f["injections"]:
+        lst = b.t_ports if e["kind"] == "T" else b.s_sources
+        src = int(e["source"])
+        if 0 <= src < len(lst):
+            tile = lst[src][0] if e["kind"] == "T" else lst[src]
+            giving.add((tile, int(e["cell"][2])))
     owner: dict[tuple[int, int, int], int] = {}
     for v, sp in enumerate(spiders):
         cells = [tuple(c) for c in sp["cells"]]
@@ -106,8 +116,8 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
             i = y * b.w + x
             if b.tiles[i] not in "S.":
                 bad("Structure", f"cell {c} of spider {v} is on a dead tile", spider=v)
-            if i in port_tile or i in src_tile:
-                bad("Structure", f"cell {c} of spider {v} is on a T port or S source tile", spider=v)
+            if (i, t) in giving:
+                bad("Structure", f"cell {c} of spider {v} is on a T port or S source tile in a step it gives a state", spider=v)
             if c in owner:
                 bad("Structure", f"cell {c} is owned by spiders {owner[c]} and {v}", spider=v)
             owner[c] = v
@@ -259,12 +269,16 @@ def _legs(f, b, d, n_steps, owner, bad):
         c = tuple(e["cell"])
         tile = b.t_ports[int(e["source"])][0] if e["kind"] == "T" else b.s_sources[int(e["source"])]
         add(c, face(c, (tile % b.w, tile // b.w, c[2])), ("inj", e))
+    orient = tuple(f.get("patches", "XZ"))
+    if orient not in (("X", "Z"), ("Z", "X")):
+        bad("Format", f"patches is {f.get('patches')!r}, not XZ or ZX")
+        orient = ("X", "Z")
     for q, (s, hflag) in enumerate(d.inputs):
         i = b.inputs[q]
-        add((i % b.w, i // b.w, 1), (2, -1), ("in", (q, hflag)))
+        add((i % b.w, i // b.w, 1), (2, -1), ("in", (q, hflag, orient)))
     for q, (s, hflag) in enumerate(d.outputs):
         i = b.outputs[q]
-        add((i % b.w, i // b.w, n_steps), (2, 1), ("out", (q, hflag)))
+        add((i % b.w, i // b.w, n_steps), (2, 1), ("out", (q, hflag, orient)))
     return legs
 
 
@@ -355,7 +369,7 @@ def _solve_report(legs, owner, bad) -> None:
                 of = (fc[0], -fc[1])
                 unite((c, fc), (other, of), 1 if what == "h" else 0, c)
             elif what in ("in", "out"):
-                unite((c, fc), ZERO, int(other[1]), c)
+                unite((c, fc), ZERO, int(other[1]) ^ int(other[2] == ("Z", "X")), c)
         if len(faces) >= 3:
             n = _third(*axes)
             for fc in faces:
@@ -413,9 +427,9 @@ def _check_meaning(f, d, legs, kinds, owner, bad) -> None:
                 nodes[node] = {"color": "Z", "owner": None, "inj": other}
                 edge(c, node, 0)
             elif what in ("in", "out"):
-                q, hflag = other
+                q, hflag, orient = other
                 k = kinds[c]
-                ht = 0 if (k[0], k[1]) == ("X", "Z") else 1
+                ht = 0 if (k[0], k[1]) == orient else 1
                 node = (what, q)
                 nodes[node] = {"color": "B", "owner": None, "boundary": (what, q)}
                 edge(c, node, ht)
