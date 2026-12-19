@@ -1,7 +1,7 @@
 # File formats
 
 All files are JSON. Each has a `format` name and a `version`; readers reject
-anything else. The specification is `docs/spec.tex` (PDF alongside).
+anything else.
 
 ## Diagram (`lattice-diagram`, version 1)
 

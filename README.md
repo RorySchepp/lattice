@@ -11,7 +11,6 @@ input.
 
 * Plan and design notes: [`docs/spider-placement-plan.md`](docs/spider-placement-plan.md)
 * File formats: [`docs/formats.md`](docs/formats.md)
-* Original specification (schedule model, now superseded): [`docs/spec.tex`](docs/spec.tex)
 
 ```text
 python/lattice_weave/frontend.py      circuit -> diagram JSON (PyZX), with gflow orders
