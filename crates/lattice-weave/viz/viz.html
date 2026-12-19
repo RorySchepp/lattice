@@ -3,48 +3,48 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lattice schedule viewer</title>
+<title>Lattice Weave · layers</title>
 <style>
 .viz-root {
   color-scheme: light;
-  --surface-0: #f6f6f4;
-  --surface-1: #ffffff;
-  --text-primary: #191919;
-  --text-secondary: #666666;
+  --surface-0: #f5f3ee;
+  --surface-1: #fffdf9;
+  --text-primary: #1c1b22;
+  --text-secondary: #5f5d68;
   --grid: #e4e4e0;
   --slot: #ecebe6;
   --lane: #ffffff;
   --dead: #8f8f8a;
-  --patch: #3d3d3a;
+  --patch: #3b3950;
   --patch-text: #ffffff;
   --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
   --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
-  --smooth: #008a17;
-  --rough: #dc3c3d;
+  --plain: #4338ca;
+  --hadamard: #00b894;
   --select: #f47230;
   --fault: #dc3c3d;
   --closed: #a7a7a2;
-  --open: #257de0;
-  --border: #d8d8d3;
+  --open: #4338ca;
+  --border: #e3dfd6;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .viz-root {
     color-scheme: dark;
-    --surface-0: #111111; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
     --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --patch: #d6d6d2; --patch-text: #191919;
     --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
     --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
-    --smooth: #0aac23; --rough: #eb6263; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
+    --plain: #818cf8; --hadamard: #00a888; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
     --border: #333331;
   }
 }
 :root[data-theme="dark"] .viz-root {
   color-scheme: dark;
-  --surface-0: #111111; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
   --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --patch: #d6d6d2; --patch-text: #191919;
   --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
   --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
-  --smooth: #0aac23; --rough: #eb6263; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
+  --plain: #818cf8; --hadamard: #00a888; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
   --border: #333331;
 }
 * { box-sizing: border-box; }
@@ -99,7 +99,7 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 
 <body>
 <div class="viz-root" id="root">
 <header>
-  <h1>Lattice schedule viewer</h1>
+  <h1>Lattice Weave <span class="muted" style="font-weight:400">layers</span></h1>
   <button id="first" title="First step (Home)">⏮</button>
   <button id="prev" title="Previous step (←)">◀</button>
   <button id="play" title="Play / pause (space)">▶</button>
@@ -111,13 +111,13 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 
   <span style="flex:1"></span>
   <span id="sel-info" class="muted"></span>
   <button id="clear-sel" title="Clear selection (Esc)">Clear selection</button>
-  <label><button id="open-btn">Open schedule…</button><input type="file" id="file" accept=".json,application/json" multiple hidden></label>
+  <label><button id="open-btn">Open placement…</button><input type="file" id="file" accept=".json,application/json" multiple hidden></label>
   <button id="theme" title="Switch light / dark">Light / dark</button>
 </header>
-<main id="main"><div class="empty">No schedule loaded. Use <b>Open schedule…</b> or drop schedule files here (two files show side by side).<br><br>
+<main id="main"><div class="empty">No placement loaded. Use <b>Open placement…</b> or drop placement files here (two files show side by side).<br><br>
 <span class="muted">Keys: <kbd>←</kbd> <kbd>→</kbd> step, <kbd>Home</kbd> <kbd>End</kbd>, <kbd>space</kbd> play, <kbd>Esc</kbd> clear selection.</span></div></main>
 <div id="tooltip"></div>
-<div id="drop">Drop schedule files to open them</div>
+<div id="drop">Drop placement files to open them</div>
 </div>
 <script id="lattice-data" type="application/json">null</script>
 <script>
@@ -177,21 +177,25 @@ function volumeAsSchedule(f) {
     if (e.kind === "fix") m.kind = "fix";
   }
   for (const e of f.wires) get(d.wires[e.wire].a, e.a[2]).realises.push({ wire: e.wire });
-  const contact = (m, c, other) => {
+  // A pipe from a slot cell (patch) to a neighbour in the same layer:
+  // plain inside a spider, Hadamard for a wire.
+  const contact = (m, c, other, edge) => {
     const id = cellPatch.get(key(c));
-    if (id == null || m.contacts.some((x) => x.patch === id)) return;
-    m.contacts.push({ patch: id, effect: "touch", edge: c[0] !== other[0] ? "rough" : "smooth" });
+    const side = [other[0] - c[0], other[1] - c[1]];
+    if (id == null || other[2] !== c[2] || (!side[0] && !side[1])) return;
+    if (m.contacts.some((x) => x.patch === id && x.side[0] === side[0] && x.side[1] === side[1])) return;
+    m.contacts.push({ patch: id, effect: "touch", edge, side });
   };
   for (const m of reg.values()) {
     for (const t of m.region) {
       const x = t % W, y = Math.floor(t / W);
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const c = [x + dx, y + dy, m.step], o = owner.get(key(c));
-        if (o && o.v === m.owner) contact(m, c, [x, y]);
+        if (o && o.v === m.owner) contact(m, c, [x, y, m.step], "plain");
       }
     }
   }
-  for (const e of f.wires) { const m = get(d.wires[e.wire].a, e.a[2]); contact(m, e.a, e.b); contact(m, e.b, e.a); }
+  for (const e of f.wires) { const m = get(d.wires[e.wire].a, e.a[2]); const h = e.hadamard === false ? "plain" : "hadamard"; contact(m, e.a, e.b, h); contact(m, e.b, e.a, h); }
   const merges = [...reg.values()].filter((m) => m.region.length || m.contacts.length || m.t_port != null || m.s_source != null)
     .sort((a, b) => a.step - b.step || a.owner - b.owner);
   const opens = [], closes = [];
@@ -440,7 +444,7 @@ function drawBoard(r, view) {
   const g = setupCanvas(cv, w, h);
   view.ts = ts;
   const step = S.step, W = r.W;
-  const col = { slot: css("--slot"), lane: css("--lane"), dead: css("--dead"), grid: css("--grid"), patch: css("--patch"), ptext: css("--patch-text"), sel: css("--select"), fault: css("--fault"), smooth: css("--smooth"), rough: css("--rough"), text: css("--text-secondary") };
+  const col = { slot: css("--slot"), lane: css("--lane"), dead: css("--dead"), grid: css("--grid"), patch: css("--patch"), ptext: css("--patch-text"), sel: css("--select"), fault: css("--fault"), plain: css("--plain"), hadamard: css("--hadamard"), text: css("--text-secondary") };
   const series = SERIES.map(css);
   // Tiles.
   for (let i = 0; i < r.tiles.length; i++) {
@@ -513,18 +517,15 @@ function drawBoard(r, view) {
     if (createdNow.has(p.id) && ts >= 12) { g.fillStyle = col.sel; g.font = `700 ${Math.max(8, ts * 0.38)}px system-ui`; g.fillText("+", x + s - 1, y + 3); }
     if (gone && ts >= 10) { g.strokeStyle = css("--text-primary"); g.lineWidth = 1.5; g.beginPath(); g.moveTo(x + 2, y + 2); g.lineTo(x + s - 2, y + s - 2); g.moveTo(x + s - 2, y + 2); g.lineTo(x + 2, y + s - 2); g.stroke(); }
   }
-  // Contacts: a mark on the patch edge the region touches.
+  // Pipes: a mark on the slot cell's edge, solid for plain, dashed for Hadamard.
   g.lineCap = "round";
   for (const m of merges) {
-    const reg = new Set(m.region);
     for (const c of m.contacts) {
-      const p = r.patches[c.patch]; if (!p) continue;
+      const p = r.patches[c.patch]; if (!p || !c.side) continue;
       const [px, py] = p.tile;
-      const dirs = c.edge === "smooth" ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]];
-      g.strokeStyle = c.edge === "smooth" ? col.smooth : col.rough; g.lineWidth = Math.max(2, ts * 0.12);
-      for (const [dx, dy] of dirs) {
-        const nx = px + dx, ny = py + dy;
-        if (nx < 0 || ny < 0 || nx >= r.W || ny >= r.H || !reg.has(ny * W + nx)) continue;
+      g.strokeStyle = c.edge === "hadamard" ? col.hadamard : col.plain; g.lineWidth = Math.max(2, ts * 0.12);
+      g.setLineDash(c.edge === "hadamard" ? [Math.max(2, ts * 0.1), Math.max(2, ts * 0.08)] : []);
+      for (const [dx, dy] of [c.side]) {
         const cx = px * ts + ts / 2, cy = py * ts + ts / 2, hh = ts / 2 - pad / 2, len = ts * 0.32;
         g.beginPath();
         if (dy) { g.moveTo(cx - len, cy + dy * hh); g.lineTo(cx + len, cy + dy * hh); } else { g.moveTo(cx + dx * hh, cy - len); g.lineTo(cx + dx * hh, cy + len); }
@@ -532,7 +533,7 @@ function drawBoard(r, view) {
       }
     }
   }
-  g.lineCap = "butt";
+  g.setLineDash([]); g.lineCap = "butt";
   // Fault highlight.
   const fl = faultLoc();
   if (fl && fl.r === r && fl.f.at.step === step) {
@@ -635,9 +636,9 @@ function diagramHit(r, view, e) {
 }
 function spiderTip(r, v) {
   const lines = [`spider ${v}: phase ${r.k[v]}π/4 (${spiderStatus(r, v, S.step)})`];
-  if (r.openStep[v] != null) lines.push(`opened in step ${r.openStep[v]}`);
-  if (r.closeStep[v] != null) lines.push(`closed in step ${r.closeStep[v]}`);
-  lines.push(`${r.ownerMerges[v].length} merges as owner`);
+  if (r.openStep[v] != null) lines.push(`starts in step ${r.openStep[v]}`);
+  if (r.closeStep[v] != null) lines.push(`ends in step ${r.closeStep[v]}`);
+  lines.push(`lane cells in ${r.ownerMerges[v].length} steps`);
   return lines.join("\n");
 }
 
@@ -900,9 +901,9 @@ function draw3d(r, view) {
   for (const b of solid) b.hull = convexHull(Array.from({ length: 8 }, (_, i) => corner(b, i)));
   const sw = (c, t) => `<span><i class="sw" style="background:${c}"></i>${t}</span>`;
   let leg = sel != null
-    ? sw("var(--select)", `spider ${sel}: its holder, copies, inputs and outputs, and its merges`) + sw("var(--series-1)", `other spiders' merges that touch its patches`) + (ghost ? `<span>faint: everything else</span>` : "")
+    ? sw("var(--select)", `spider ${sel}: its cells`) + sw("var(--series-1)", `other spiders' lane cells piped to it`) + (ghost ? `<span>faint: everything else</span>` : "")
     : byspider ? `<span>one colour per spider (colours repeat every 8)</span>`
-    : sw("var(--patch)", "holder") + sw("var(--series-3)", "copy, split merge") + sw("var(--series-1)", "input, piece merge") + sw("var(--series-7)", "output, move merge") + sw("var(--series-2)", "fix merge, T port");
+    : sw("var(--patch)", "slot cell") + sw("var(--series-1)", "input, lane cells") + sw("var(--series-7)", "output") + sw("var(--series-2)", "S fix, T port");
   leg += `<span class="muted">${solid.length.toLocaleString()} blocks${faintMany ? "; too many to draw the others faintly" : ""}</span>`;
   Object.assign(C, { solid, legend: leg, a0, a1 });
   view.v3cache = C;
@@ -1058,14 +1059,14 @@ function drawMeasures(r, view) {
 function drawStepTable(r, view) {
   const ms = r.mergesByStep.get(S.step) || [];
   const series = SERIES.map(css);
-  if (S.step === 0) { view.stepTable.innerHTML = `<p class="muted">Step 0 is the start: the board is empty apart from the input patches, which hold the input qubits. Holders are opened and merges begin in step 1.</p>`; return; }
+  if (S.step === 0) { view.stepTable.innerHTML = `<p class="muted">Step 0 is the start: only the input qubits are on the board. Spider cells begin in step 1.</p>`; return; }
   if (!ms.length) {
     const closing = r.sch.closes.filter((c) => c.step === S.step).map((c) => c.spider);
-    view.stepTable.innerHTML = `<p class="muted">No merges in step ${S.step}.${closing.length ? ` Closed this step: spider${closing.length > 1 ? "s" : ""} ${closing.join(", ")}.` : ""}</p>`;
+    view.stepTable.innerHTML = `<p class="muted">No lane cells in step ${S.step}.${closing.length ? ` Ending this step: spider${closing.length > 1 ? "s" : ""} ${closing.join(", ")}.` : ""}</p>`;
     return;
   }
-  view.stepTable.innerHTML = `<table><thead><tr><th></th><th>#</th><th>kind</th><th>owner</th><th>tiles</th><th>contacts</th><th>magic</th><th>realises</th></tr></thead><tbody>` +
-    ms.map((m) => `<tr data-spider="${m.owner}"><td><span class="sw" style="background:${series[m.slot]}"></span></td><td>${m.index}</td><td>${m.kind}</td><td><a href="#" data-spider="${m.owner}">${m.owner}</a></td><td class="num">${m.region.length}</td><td>${m.contacts.map((c) => `<a href="#" data-patch="${c.patch}">${c.effect} ${c.patch}</a> <span style="color:${c.edge === "smooth" ? "var(--smooth)" : "var(--rough)"}">${c.edge === "smooth" ? "Z" : "X"}</span>`).join(", ")}</td><td>${[m.t_port != null ? "T" + m.t_port : "", m.s_source != null ? "S" + m.s_source : ""].filter(Boolean).join(" ")}</td><td>${m.realises.map((x) => Object.entries(x).map(([a, b]) => a + " " + b)[0]).join(", ")}</td></tr>`).join("") + "</tbody></table>";
+  view.stepTable.innerHTML = `<table><thead><tr><th></th><th>#</th><th>kind</th><th>spider</th><th>lane cells</th><th>pipes to slot cells</th><th>injection</th><th>wires</th></tr></thead><tbody>` +
+    ms.map((m) => `<tr data-spider="${m.owner}"><td><span class="sw" style="background:${series[m.slot]}"></span></td><td>${m.index}</td><td>${m.kind}</td><td><a href="#" data-spider="${m.owner}">${m.owner}</a></td><td class="num">${m.region.length}</td><td>${m.contacts.map((c) => `<a href="#" data-patch="${c.patch}">cells ${c.patch}</a> <span style="color:${c.edge === "hadamard" ? "var(--hadamard)" : "var(--plain)"}">${c.edge === "hadamard" ? "H" : "plain"}</span>`).join(", ")}</td><td>${[m.t_port != null ? "T" + m.t_port : "", m.s_source != null ? "S" + m.s_source : ""].filter(Boolean).join(" ")}</td><td>${m.realises.map((x) => Object.entries(x).map(([a, b]) => a + " " + b)[0]).join(", ")}</td></tr>`).join("") + "</tbody></table>";
 }
 
 function drawSelection(r, view) {
@@ -1074,7 +1075,7 @@ function drawSelection(r, view) {
   if (S.patch && S.patch.run === view.ri) {
     const p = r.patches[S.patch.id];
     if (p) {
-      lines.push(`<b>Patch ${p.id}</b>: ${p.kind} of spider <a href="#" data-spider="${p.spider}">${p.spider}</a>${p.wire != null ? `, tagged wire ${p.wire}` : ""}${p.qubit != null ? `, qubit ${p.qubit}` : ""} at (${p.tile[0]}, ${p.tile[1]})`);
+      lines.push(`<b>Slot cells ${p.id}</b>: ${p.kind === "holder" ? "cells" : p.kind} of spider <a href="#" data-spider="${p.spider}">${p.spider}</a>${p.wire != null ? `, tagged wire ${p.wire}` : ""}${p.qubit != null ? `, qubit ${p.qubit}` : ""} at (${p.tile[0]}, ${p.tile[1]})`);
       const hist = [];
       hist.push({ step: Math.max(1, p.created), text: p.kind === "input" ? "on the board from the start" : "" });
       for (const ev of p.events) {
@@ -1082,7 +1083,7 @@ function drawSelection(r, view) {
         if (ev.close) { hist.push({ step: ev.step, text: "measured out at the end of the step (Close)" }); continue; }
         const m = r.sch.merges[ev.merge];
         if (ev.effect === "create" && !hist[0].text) hist[0].text = `created by merge ${m.index} (${m.kind} of ${m.owner})`;
-        else hist.push({ step: ev.step, text: `${ev.effect === "touch" ? "touched" : ev.effect === "consume" ? "used up" : "created"} by merge ${m.index} (${m.kind} of ${m.owner}), ${ev.edge} edge` });
+        else hist.push({ step: ev.step, text: `piped to spider ${m.owner}'s cells, ${ev.edge === "hadamard" ? "Hadamard pipe" : "plain pipe"}` });
       }
       if (p.removed == null) hist.push({ step: Math.max(r.N, 1), text: "still on the board at the end" });
       lines.push(`<ol class="hist">${hist.map((h) => `<li data-step="${h.step}">step ${h.step}: ${h.text || "created"}</li>`).join("")}</ol>`);
@@ -1095,20 +1096,20 @@ function drawSelection(r, view) {
     const copies = r.patches.filter((p) => p.spider === v && p.kind === "copy");
     const t = r.tPieces.find((x) => x.spider === v), fx = r.fixes.find((x) => x.spider === v);
     lines.push(`<b>Spider ${v}</b>: phase ${r.k[v]}π/4, ${spiderStatus(r, v, S.step)}; ${r.openStep[v] != null ? `opened in step <a href="#" data-step="${r.openStep[v]}">${r.openStep[v]}</a>` : "never opened"}, ${r.closeStep[v] != null ? `closed in step <a href="#" data-step="${r.closeStep[v]}">${r.closeStep[v]}</a>` : "not closed"}${t ? `; T piece in step <a href="#" data-step="${t.step}">${t.step}</a>` : ""}${fx ? `, fix in step <a href="#" data-step="${fx.step}">${fx.step}</a>` : ""}.`);
-    lines.push(`Merges as owner: ${ms.length ? ms.map((m) => `<a href="#" data-step="${m.step}">${m.kind}@${m.step}</a>`).join(" ") : "none"}`);
-    lines.push(`Holders: ${holders.map((p) => `<a href="#" data-patch="${p.id}">${p.id}</a>`).join(" ") || "none"} · Copies: ${copies.map((p) => `<a href="#" data-patch="${p.id}">${p.id}</a> (wire ${p.wire})`).join(" ") || "none"}`);
+    lines.push(`Lane cells in steps: ${ms.length ? ms.map((m) => `<a href="#" data-step="${m.step}">${m.kind}@${m.step}</a>`).join(" ") : "none"}`);
+    lines.push(`Slot cells: ${holders.map((p) => `<a href="#" data-patch="${p.id}">${p.id}</a>`).join(" ") || "none"}`);
   }
-  el.innerHTML = lines.length ? lines.map((l) => (l.startsWith("<ol") ? l : `<p style="margin:4px 0">${l}</p>`)).join("") : `<p class="muted">Click a patch, a spider or a T marker to follow it across steps and views.</p>`;
+  el.innerHTML = lines.length ? lines.map((l) => (l.startsWith("<ol") ? l : `<p style="margin:4px 0">${l}</p>`)).join("") : `<p class="muted">Click a cell, a spider or a T marker to follow it across steps and views.</p>`;
 }
 
 function drawFindings(r, view) {
   const el = view.findings;
   if (r.findings == null) { el.style.display = "none"; return; }
   el.style.display = "";
-  if (!r.findings.length) { el.className = "card wide"; el.innerHTML = `<p class="ok-banner">Audit: no findings.</p>`; return; }
+  if (!r.findings.length) { el.className = "card wide"; el.innerHTML = `<p class="ok-banner">Checker: no findings.</p>`; return; }
   el.className = "card wide findings";
   const fl = faultLoc();
-  el.innerHTML = `<h2>Audit findings <span class="muted">${r.findings.length}</span></h2>` +
+  el.innerHTML = `<h2>Checker findings <span class="muted">${r.findings.length}</span></h2>` +
     (fl && fl.r === r ? `<div class="fault-banner"><b>${fl.f.rule}</b>: ${escapeHtml(fl.f.message)}</div>` : "") +
     `<ol>${r.findings.map((f, i) => `<li data-finding="${i}" class="${fl && fl.r === r && S.fault.index === i ? "current" : ""}"><b>${f.rule}</b>${f.at.step != null ? ` (step ${f.at.step})` : ""}: ${escapeHtml(f.message)}</li>`).join("")}</ol>`;
 }
@@ -1125,18 +1126,18 @@ function buildViews() {
     const col = document.createElement("section");
     col.className = "run";
     col.innerHTML = `
-      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps${r.sch.complete ? "" : " (partial)"}${r.sch.placement ? " · spider placement: cells on slots shown as patches, cells on lanes as each step's regions" : ""}</span></div>
+      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps${r.sch.complete ? "" : " (partial)"} · blocks: cells on slots; shaded: cells on lanes</span></div>
       <div class="card wide" data-k="findings"></div>
       <div class="card wide"><h2>Board <span class="muted">step <span data-k="bstep"></span></span></h2><div style="overflow:auto"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--patch)"></i>holder (owner)</span><span><i class="sw" style="border:2px solid var(--patch)"></i>copy (owner)</span><span>▶ input</span><span>o output</span><span><i class="sw line" style="background:var(--smooth)"></i>smooth (Z) contact</span><span><i class="sw line" style="background:var(--rough)"></i>rough (X) contact</span><span>shaded: merge regions, dashed: fix</span><span>+ created, × used up</span><span>T port stock·countdown</span></div>
+        <div class="legend"><span><i class="sw" style="background:var(--patch)"></i>spider cell on a slot (number: spider)</span><span>▶ input</span><span>o output</span><span><i class="sw line" style="background:var(--plain)"></i>plain pipe</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--hadamard) 0 4px,transparent 4px 6px)"></i>Hadamard pipe</span><span>shaded: spider cells on lanes, dashed: S fix</span><span>T port stock·countdown</span></div>
         <div data-k="steptable" style="margin-top:8px"></div></div>
       <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
-      <div class="card"><h2>Diagram <span class="muted">open · closed · not started</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--text-primary);border-radius:50%;width:8px;height:8px"></i>input / output</span><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>not started</span><span><i class="sw" style="background:var(--open);border-radius:50%"></i>open</span><span><i class="sw" style="background:var(--closed);border-radius:50%"></i>closed</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire realised</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard</span><span>ring: owner of a merge this step</span></div></div>
+      <div class="card"><h2>Diagram <span class="muted">running · done · not started</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
+        <div class="legend"><span><i class="sw" style="background:var(--text-primary);border-radius:50%;width:8px;height:8px"></i>input / output</span><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>not started</span><span><i class="sw" style="background:var(--open);border-radius:50%"></i>open</span><span><i class="sw" style="background:var(--closed);border-radius:50%"></i>closed</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire realised</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard</span><span>ring: has lane cells this step</span></div></div>
       <div class="card wide"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div style="overflow:auto"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
         <div class="legend" data-k="circlegend"><span><i class="sw" style="background:var(--series-2)"></i>T / T† gate</span><span><i class="sw" style="border:1.5px solid var(--text-primary)"></i>other single-qubit gate</span><span>● control, ⊕ target</span><span class="muted">The circuit as given to the front end; the diagram above is its simplified form.</span></div></div>
       <div class="card wide"><h2>Spacetime <span class="muted" data-k="sthead">slots × steps</span></h2><div class="scroll"><canvas data-k="st" aria-label="Slot occupancy over time"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>input</span><span><i class="sw" style="background:var(--patch)"></i>holder</span><span><i class="sw" style="background:var(--series-3)"></i>copy</span><span><i class="sw" style="background:var(--series-7)"></i>output</span><span>ticks: merges touching the patch</span></div></div>
+        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>input</span><span><i class="sw" style="background:var(--patch)"></i>spider cells</span><span><i class="sw" style="background:var(--series-7)"></i>output</span><span>ticks: pipes to lane cells</span></div></div>
       <div class="card wide"><h2>3D spacetime <span class="muted" data-k="v3head">board × steps, time going up</span></h2>
         <div class="v3-bar">
           <label>Colour <select data-k="v3colour"><option value="kind">by patch and merge kind</option><option value="spider">by spider</option></select></label>

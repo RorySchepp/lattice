@@ -5,7 +5,7 @@ anything else. The specification is `docs/spec.tex` (PDF alongside).
 
 ## Diagram (`lattice-diagram`, version 1)
 
-Written by the front end (`lattice-frontend`, M0). A graph-like ZX diagram:
+Written by the front end (`weave-frontend`). A graph-like ZX diagram:
 green spiders, Hadamard wires between spiders, and an XY-plane gflow.
 
 ```json
@@ -74,132 +74,56 @@ Validity (B1–B4): lanes connected; every slot has a lane above or below and a
 lane left or right; ports are lanes and T ports lie on the edge; input and
 output tiles are slots and all distinct.
 
-## Schedule (`lattice-schedule`, version 1)
+## Volume (`lattice-volume`, version 1)
 
-Written by `lattice rollout` (M2; since M4 the run is finished by the
-fallback) and checked by `lattice audit`. The board
-and the diagram are embedded, so a schedule file can be checked alone.
+Written by `weave place -o` (`src/place.rs`), read by the checker
+(`weave-check`, `python/lattice_weave/volume_check.py`) and both viewers.
+Cells are `[x, y, t]` with `t` from 1 to `steps`; the board and diagram are
+embedded, so a volume file can be checked alone.
 
 ```json
 {
-  "format": "lattice-schedule", "version": 1,
+  "format": "lattice-volume", "version": 1,
   "fixes": "reserved",
-  "complete": true,
-  "steps": 50, "volume": 8850,
+  "order": "greedy", "steps": 14, "volume": 490, "cells_used": 295, "splits": 8,
   "board": { "format": "lattice-board", ... },
   "diagram": { "format": "lattice-diagram", ... },
-  "patches": [
-    {"id": 0, "kind": "input", "spider": 0, "qubit": 0, "tile": [0, 0], "created": 0, "removed": 3},
-    {"id": 4, "kind": "holder", "spider": 2, "tile": [2, 0], "created": 1, "removed": 6},
-    {"id": 5, "kind": "copy", "spider": 2, "wire": 3, "tile": [4, 2], "created": 2, "removed": 4},
-    {"id": 9, "kind": "output", "spider": 7, "qubit": 0, "tile": [58, 0], "created": 9}
+  "spiders": [
+    {"id": 0, "cells": [[1, 0, 1], [2, 0, 1]], "kinds": ["ZXZ", "ZXZ"],
+     "pipes": [[[1, 0, 1], [2, 0, 1]]], "end": 3}
   ],
-  "opens": [{"step": 1, "spider": 2, "patch": 4}],
-  "closes": [{"step": 6, "spider": 2, "patch": 4}, {"step": 7, "spider": 3}],
-  "merges": [
-    {
-      "step": 2, "kind": "split", "owner": 2,
-      "region": [61, 62],
-      "contacts": [
-        {"patch": 4, "edge": "smooth", "effect": "touch"},
-        {"patch": 5, "edge": "smooth", "effect": "create"}
-      ],
-      "t_port": null, "s_source": null, "realises": []
-    }
-  ]
+  "wires": [{"wire": 0, "a": [2, 0, 1], "b": [3, 0, 1], "hadamard": true}],
+  "injections": [{"spider": 4, "kind": "T", "source": 0, "cell": [0, 4, 2]}],
+  "jobs": [{"spider": 0, "job": "...", "top": 3}]
 }
 ```
 
-* `fixes`: `reserved` (each T piece in step `n` is followed by a forced fix
-  merge of kind `fix` in step `n + 1`) or `external` (fixes assumed done off
-  the board; for comparison only).
-* `steps` is `N`; `volume` is `W · H · N`. `complete` is false for a run cut
-  short.
-* `patches`: every patch ever on the board. Patches never move: a Move
-  consumes one patch and creates another. `kind` is `input`, `holder`,
-  `copy` or `output`; copies carry the `wire` they are tagged with, inputs and
-  outputs their `qubit`. `created` is the step of the event that made it
-  (0 for inputs); `removed`, if present, the step it was consumed in or
-  measured out at the end of.
-* `opens`: holders initialised in `|+⟩` by Open.
-* `closes`: the step each spider's holder left the board: measured out at the
-  end of the step by Close, or given on its last use (`patch` is the holder
-  in both cases), or no patch for a spider done by one piece without a
-  holder. R10 and R13 count a spider as closed from the next step.
-* `merges`, in step order. `kind`: `piece`, `split`, `move` or `fix`.
-  `region` lists lane tiles as row-major indices (`y · W + x`). Each contact
-  names a patch, the edge the region touches (`smooth`: above or below;
-  `rough`: left or right) and whether the merge `touch`es, `consume`s or
-  `create`s it. `t_port` and `s_source` index the board's lists. `realises`
-  lists the leg items a piece completes: `{"wire": w}`, `{"input": q}` or
-  `{"output": q}`.
+* `spiders[v].cells`: the spider's cells; `kinds`: per cell, the boundary
+  letters (X or Z) on its x, y and t faces; `pipes`: plain links between
+  the spider's own cells; `end`: the last step the spider needs.
+* `wires`: one pipe per diagram wire, between a cell of each end spider,
+  Hadamard or plain as the wire is.
+* `injections`: `T`, `S` or `fix` (the S correction after a T) from T port
+  or S source number `source`, into `cell`.
+* `jobs`: the packer's log (what each routing step did, and the top layer).
+* Optional `patches`: `"XZ"` (default) or `"ZX"`, the x/y boundary letters
+  of qubit patches at inputs and outputs.
 
-## Frame report (`lattice frame --json`)
+`weave-check volume.json [--json]` checks the block rules, the order rules
+(T after its predecessors, the fix after the T, outputs last) and the
+meaning (the volume read as a ZX diagram equals the input diagram). With
+`--json` it prints `{"file": ..., "findings": [{"rule", "message", "at"}]}`.
 
-The result of Pauli frame tracking (M4, spec "Pauli frame and corrections")
-over a complete schedule, for one draw of the measurement outcomes:
+## Viewer page data (`lattice-viz`, version 2)
+
+`weave viz --layers` writes `viz/viz.html` with this JSON in its
+`<script id="lattice-data">` element (`<` escaped as `\u003c`):
 
 ```json
-{
-  "x": [false, true, ...], "z": [true, false, ...],
-  "fixes": [{"spider": 2, "step": 4, "r": 6, "applied": true}],
-  "outputs": [{"qubit": 0, "spider": 4, "edge": "rough", "x": true, "z": true}],
-  "measured": 69
-}
+{"format": "lattice-viz", "version": 2,
+ "runs": [{"name": "volume.json", "volume": {"format": "lattice-volume", ...}}]}
 ```
 
-* `x`, `z`: each spider's final frame bits.
-* `fixes`: one per T piece, in step order. `r` is the phase still needed
-  after the T state, in units of π/4; the fix (an S state in the next step)
-  is applied when `r` is 2 or 6.
-* `outputs`: the Pauli `X^x Z^z` to apply to each output qubit, already
-  swapped for outputs created on a rough edge.
-* `measured`: outcomes drawn. One per merge (an unapplied fix has none), one
-  per patch a merge consumed, and one per holder measured out by Close.
-  With `"fixes": "external"`, each applied fix also counts as one outcome.
-
-Choices the spec leaves open: a T piece's merge outcome is the bit `m` of the
-T rule and does not also flip `z` the generic way; spiders with `k` = 4 or 6
-start with `z = 1` (the phase table's "Pauli frame update"); in each step the
-merges come first, then the patches they consumed, then the step's closes.
-The S rule ("if the final `x_v = 1`, `z_v ^= 1`") is applied when a
-non-output spider closes, and for an output spider only at the end of the
-run: R13 does not order output spiders, so corrections can still reach one
-after it closes. The checker's sampling (M5) confirms these rules.
-
-## Checker findings (`lattice-check --json`)
-
-The checker (M5, `python/lattice/checker.py`) prints one JSON object per
-schedule, `{"file": ..., "findings": [...]}`; each finding has the same shape
-as in the viewer data below: `rule`, `message` and `at`. Rules: `Format`,
-`Board` (B1–B4), `R1`–`R11`, `R13`, `Complete` (something never done or done
-twice), `Rebuild` (the merges do not fuse back into the diagram), `Matrix`
-(the rebuilt diagram is not the circuit) and `Sampling` (with some outcomes,
-the corrected output is wrong). `lattice-check --viz page.html` writes a
-viewer page with these findings.
-
-## Viewer page data (`lattice-viz`, version 1)
-
-`weave viz` and `lattice rollout --viz` write `viz/viz.html` with this JSON
-in its `<script id="lattice-data">` element (`<` escaped as `\u003c`):
-
-```json
-{
-  "format": "lattice-viz", "version": 1,
-  "runs": [
-    {
-      "name": "schedule.json",
-      "schedule": { "format": "lattice-schedule", ... },
-      "findings": [
-        {"rule": "R2", "message": "merge 1 (step 1, Split of 6): lane tile 75 used twice in the step",
-         "at": {"step": 1, "merge": 1, "spider": 6}}
-      ]
-    }
-  ]
-}
-```
-
-One run, or two shown side by side on one step control. `findings` are the
-audit's (or the checker's, for pages it writes); `at` may give any of `step`, `merge` (index into `merges`),
-`patch`, `spider` and `tile` (row-major index). A file of this format can also
-be opened from the page.
+One run, or two shown side by side on one step control. `weave viz` without
+`--layers` (and `weave place --viz`) writes `viz/volume.html` with the
+volume file itself in that element.

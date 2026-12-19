@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lattice volume viewer</title>
+<title>Lattice Weave · 3D volume</title>
 <style>
 .viz-root {
   color-scheme: light;
-  --surface-0: #f6f6f4; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666;
+  --surface-0: #f5f3ee; --surface-1: #fffdf9; --text-primary: #1c1b22; --text-secondary: #5f5d68;
   --grid: #e4e4e0; --slot: #ecebe6; --lane: #ffffff; --dead: #8f8f8a; --patch: #3d3d3a;
   --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
   --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
@@ -16,7 +16,7 @@
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .viz-root {
     color-scheme: dark;
-    --surface-0: #111111; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
     --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --patch: #d6d6d2;
     --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
     --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
@@ -25,7 +25,7 @@
 }
 :root[data-theme="dark"] .viz-root {
   color-scheme: dark;
-  --surface-0: #111111; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
   --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --patch: #d6d6d2;
   --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
   --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
@@ -63,7 +63,7 @@ th { color: var(--text-secondary); font-weight: 500; }
 <body>
 <div class="viz-root" id="root">
 <header>
-  <h1>Lattice volume viewer</h1>
+  <h1>Lattice Weave <span class="muted" style="font-weight:400">3D volume</span></h1>
   <label>Spider <input type="number" id="pick" min="0" style="width:70px"></label>
   <button id="clear">Clear selection</button>
   <label>Build up to step <input type="range" id="cut" min="1" max="1" value="1"></label>

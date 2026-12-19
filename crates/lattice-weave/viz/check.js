@@ -74,7 +74,7 @@ const path = require("path");
       const txt = document.querySelector('[data-k="selection"]').textContent;
       return { spider: m.owner, patch: h.patch, txt };
     });
-    if (sel && !(sel.txt.includes(`Patch ${sel.patch}`) && sel.txt.includes(`Spider ${sel.spider}`))) problems.push("selection panel does not follow the selection");
+    if (sel && !(sel.txt.includes(`Slot cells ${sel.patch}`) && sel.txt.includes(`Spider ${sel.spider}`))) problems.push("selection panel does not follow the selection");
     // Click a spider in the diagram: the one with most room around it.
     await page.locator('canvas[data-k="diagram"]').first().evaluate((el) => el.scrollIntoView({ block: "center" }));
     const target = await page.evaluate(() => {
