@@ -87,7 +87,7 @@ const S = { r: null, sel: null, cam: { yaw: 0.65, pitch: -0.55, zoom: 1 }, cache
 function build(f) {
   const b = f.board, d = f.diagram, W = b.width, H = b.height, N = f.steps;
   const tiles = [];
-  for (const row of b.tiles) for (const ch of row) tiles.push(ch === "S" ? 0 : ch === "." ? 1 : 2);
+  for (const row of b.tiles) for (const ch of row) tiles.push(ch === "S" ? 0 : ch === "." ? 1 : ch === "F" ? 3 : 2);
   const tPort = new Map(b.t_ports.map((p, i) => [p.pos[1] * W + p.pos[0], i]));
   const sSrc = new Map(b.s_sources.map((p, i) => [p.pos[1] * W + p.pos[0], i]));
   const k = d.spiders.map((s) => s.k);
@@ -173,7 +173,7 @@ function draw() {
     const g = off.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
     C = { r, key, img: off };
     const quad = (pts, fill) => { g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.closePath(); g.fillStyle = fill; g.fill(); };
-    const tileCol = [css("--slot"), css("--lane"), css("--dead")];
+    const tileCol = [css("--slot"), css("--lane"), css("--dead"), css("--series-4")];
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const t = y * W + x; let col = tileCol[r.tiles[t]];
       if (r.tPort.has(t)) col = css("--series-2"); else if (r.sSrc.has(t)) col = css("--series-4");

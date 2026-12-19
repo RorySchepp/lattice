@@ -15,6 +15,7 @@
   --slot: #ecebe6;
   --lane: #ffffff;
   --dead: #8f8f8a;
+  --factory: #e9dcc0;
   --patch: #3b3950;
   --patch-text: #ffffff;
   --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
@@ -31,7 +32,7 @@
   :root:where(:not([data-theme="light"])) .viz-root {
     color-scheme: dark;
     --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
-    --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --patch: #d6d6d2; --patch-text: #191919;
+    --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --factory: #3b3426; --patch: #d6d6d2; --patch-text: #191919;
     --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
     --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
     --plain: #818cf8; --hadamard: #00a888; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
@@ -41,7 +42,7 @@
 :root[data-theme="dark"] .viz-root {
   color-scheme: dark;
   --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
-  --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --patch: #d6d6d2; --patch-text: #191919;
+  --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552; --factory: #3b3426; --patch: #d6d6d2; --patch-text: #191919;
   --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
   --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
   --plain: #818cf8; --hadamard: #00a888; --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced;
@@ -76,7 +77,7 @@ canvas { display: block; touch-action: none; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
 th { color: var(--text-secondary); font-weight: 500; }
-td.num { text-align: right; }
+td.num, th.num { text-align: right; }
 .findings { border-color: var(--fault); }
 .findings li { cursor: pointer; margin: 2px 0; }
 .findings li:hover { text-decoration: underline; }
@@ -89,10 +90,6 @@ td.num { text-align: right; }
 .hist { margin: 4px 0 0; padding-left: 18px; }
 #drop { display: none; position: fixed; inset: 0; background: rgba(37,125,224,.12); border: 3px dashed var(--series-1); z-index: 30; align-items: center; justify-content: center; font-size: 18px; }
 .empty { padding: 40px; text-align: center; color: var(--text-secondary); }
-.v3-bar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 6px; font-size: 12px; }
-.v3-bar select { font: inherit; }
-canvas[data-k="v3"] { cursor: grab; touch-action: none; }
-canvas[data-k="v3"].dragging { cursor: grabbing; }
 kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; font-size: 11px; }
 </style>
 </head>
@@ -123,216 +120,87 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 
 <script>
 "use strict";
 // ---------------------------------------------------------------- state
-const S = { runs: [], step: 1, maxStep: 1, spider: null, patch: null /* {run, id} */, fault: null /* {run, index} */, playing: null };
+const S = { runs: [], step: 0, maxStep: 1, spider: null, tile: null /* {run, t} */, fault: null /* {run, index} */, playing: null };
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle($("root")).getPropertyValue(name).trim();
 const SERIES = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => "--series-" + i);
-const MERGE_KIND_SLOT = { piece: 1, split: 3, move: 7, fix: 2 };
+const colourOf = (v) => SERIES[v % SERIES.length];
 
 // ---------------------------------------------------------------- model
-// A spider placement (`lattice-volume`) read as a schedule, layer by layer:
-// a spider's cells on slot tiles are patches (one per tile and run of steps),
-// its cells on lanes in a step are that step's region (drawn like a merge),
-// and wires, T and S injections happen in the step of their pipe.
-function volumeAsSchedule(f) {
-  const b = f.board, d = f.diagram, W = b.width, N = f.steps;
+// A schedule (lattice-schedule version 3) read layer by layer: in each step,
+// the cell each spider owns on each tile, the pipes inside the step (plain
+// inside a spider, a wire's pipe plain or Hadamard), and the injections.
+// T factories hold one state, full `period` steps after it was last taken.
+function buildRun(name, sch, findings) {
+  const b = sch.board, d = sch.diagram, W = b.width, H = b.height, N = sch.steps;
   const tiles = [];
   for (const row of b.tiles) for (const ch of row) tiles.push(ch);
   const idx = (p) => p[1] * W + p[0];
-  const inQ = new Map(b.inputs.map((p, q) => [idx(p), q])), outQ = new Map(b.outputs.map((p, q) => [idx(p), q]));
-  const key = (c) => c.join(",");
-  const owner = new Map();
-  f.spiders.forEach((sp, v) => sp.cells.forEach((c, i) => owner.set(key(c), { v, kind: sp.kinds ? sp.kinds[i] : null })));
-  // Patches: runs of consecutive steps of one spider on one slot tile.
-  const patches = [], cellPatch = new Map();
-  f.spiders.forEach((sp, v) => {
-    const byTile = new Map();
-    for (const c of sp.cells) { const t = c[1] * W + c[0]; if (tiles[t] !== "S") continue; if (!byTile.has(t)) byTile.set(t, []); byTile.get(t).push(c[2]); }
-    for (const [t, ts] of byTile) {
-      ts.sort((x, y) => x - y);
-      let a = ts[0];
-      for (let i = 1; i <= ts.length; i++) {
-        if (i < ts.length && ts[i] === ts[i - 1] + 1) continue;
-        const z = ts[i - 1], id = patches.length;
-        const isIn = inQ.has(t) && a === 1 && d.inputs[inQ.get(t)]?.spider === v;
-        const isOut = outQ.has(t) && z === N && d.outputs[outQ.get(t)]?.spider === v;
-        patches.push({ id, kind: isIn ? "input" : isOut ? "output" : "holder", spider: v, tile: [t % W, Math.floor(t / W)],
-          created: isIn ? 0 : a, removed: isOut ? null : z, qubit: isIn ? inQ.get(t) : isOut ? outQ.get(t) : null });
-        for (let s = a; s <= z; s++) cellPatch.set(`${t % W},${Math.floor(t / W)},${s}`, id);
-        if (i < ts.length) a = ts[i];
-      }
-    }
-  });
-  // Regions: per spider and step.
-  const reg = new Map();
-  const get = (v, s) => {
-    const k = v + "|" + s;
-    if (!reg.has(k)) reg.set(k, { step: s, owner: v, kind: "piece", region: [], contacts: [], realises: [], t_port: null, s_source: null });
-    return reg.get(k);
-  };
-  f.spiders.forEach((sp, v) => { for (const c of sp.cells) if (tiles[c[1] * W + c[0]] !== "S") get(v, c[2]).region.push(c[1] * W + c[0]); });
-  for (const e of f.injections) {
-    const m = get(e.spider, e.cell[2]);
-    if (e.kind === "T") m.t_port = e.source; else m.s_source = e.source;
-    if (e.kind === "fix") m.kind = "fix";
-  }
-  for (const e of f.wires) get(d.wires[e.wire].a, e.a[2]).realises.push({ wire: e.wire });
-  // A pipe from a slot cell (patch) to a neighbour in the same layer:
-  // plain inside a spider, Hadamard for a wire.
-  const contact = (m, c, other, edge) => {
-    const id = cellPatch.get(key(c));
-    const side = [other[0] - c[0], other[1] - c[1]];
-    if (id == null || other[2] !== c[2] || (!side[0] && !side[1])) return;
-    if (m.contacts.some((x) => x.patch === id && x.side[0] === side[0] && x.side[1] === side[1])) return;
-    m.contacts.push({ patch: id, effect: "touch", edge, side });
-  };
-  for (const m of reg.values()) {
-    for (const t of m.region) {
-      const x = t % W, y = Math.floor(t / W);
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const c = [x + dx, y + dy, m.step], o = owner.get(key(c));
-        if (o && o.v === m.owner) contact(m, c, [x, y, m.step], "plain");
-      }
-    }
-  }
-  for (const e of f.wires) { const m = get(d.wires[e.wire].a, e.a[2]); const h = e.hadamard === false ? "plain" : "hadamard"; contact(m, e.a, e.b, h); contact(m, e.b, e.a, h); }
-  const merges = [...reg.values()].filter((m) => m.region.length || m.contacts.length || m.t_port != null || m.s_source != null)
-    .sort((a, b) => a.step - b.step || a.owner - b.owner);
-  const opens = [], closes = [];
-  f.spiders.forEach((sp, v) => {
-    const ts = sp.cells.map((c) => c[2]);
-    opens.push({ spider: v, step: Math.min(...ts) });
-    if (!d.outputs.some((o) => o.spider === v)) closes.push({ spider: v, step: sp.end ?? Math.max(...ts) });
-  });
-  return { format: "lattice-schedule", placement: true, board: b, diagram: d, steps: N, volume: f.volume, complete: true,
-    fixes: f.fixes, patches, merges, opens, closes, blocks: owner };
-}
-
-function buildRun(name, sch, findings) {
-  // A schedule file (`weave-schedule`) holds the whole volume and its
-  // instructions; the board, layers and blocks are all read from it.
-  if (sch.format === "lattice-volume" || (sch.format === "lattice-schedule" && Array.isArray(sch.spiders))) {
-    const { instructions, operations } = sch;
-    sch = { ...volumeAsSchedule(sch), instructions, operations };
-  }
-  // The schedule's instructions, by step (schedule files only).
-  const instr = new Map();
-  if (Array.isArray(sch.instructions)) {
-    let step = 0;
-    for (const ln of sch.instructions) {
-      const m = /^Step (\d+)/.exec(ln);
-      if (m) { step = +m[1]; continue; }
-      if (!instr.has(step)) instr.set(step, []);
-      instr.get(step).push(ln);
-    }
-  }
-  const b = sch.board, d = sch.diagram;
-  const W = b.width, H = b.height, N = sch.steps;
-  const tiles = [];
-  for (const row of b.tiles) for (const ch of row) tiles.push(ch === "S" ? 0 : ch === "." ? 1 : 2);
-  const idx = (p) => p[1] * W + p[0];
-  const outTile = new Set(b.outputs.map(idx));
-  const inTile = new Map(b.inputs.map((p, q) => [idx(p), q]));
-  const tPort = new Map(b.t_ports.map((t, i) => [idx(t.pos), i]));
-  const sSrc = new Map(b.s_sources.map((t, i) => [idx(t.pos), i]));
-  const n = d.spiders.length;
-  const k = d.spiders.map((s) => s.k);
+  const n = d.spiders.length, k = d.spiders.map((s) => s.k);
   const wires = d.wires.map((w) => [w.a, w.b, w.hadamard]);
-  const patches = sch.patches.map((p) => ({ ...p, t: idx(p.tile), events: [] }));
-  const mergesByStep = new Map();
+  const layers = Array.from({ length: N + 2 }, () => new Map());
+  const stepsOf = Array.from({ length: n }, () => []);
+  const cellsOf = new Array(n).fill(0);
+  sch.spiders.forEach((sp, v) => {
+    const seen = new Set();
+    sp.cells.forEach((c, i) => {
+      layers[c[2]].set(idx(c), { v, kind: sp.kinds ? sp.kinds[i] : null });
+      seen.add(c[2]);
+      cellsOf[v]++;
+    });
+    stepsOf[v] = [...seen].sort((x, y) => x - y);
+  });
+  const firstStep = stepsOf.map((s) => (s.length ? s[0] : null));
+  const lastStep = sch.spiders.map((sp, v) => sp.end ?? (stepsOf[v].length ? stepsOf[v][stepsOf[v].length - 1] : null));
+  const pipes = Array.from({ length: N + 2 }, () => []);
+  sch.spiders.forEach((sp, v) => { for (const [a, c] of sp.pipes) if (a[2] === c[2]) pipes[a[2]].push({ a: idx(a), b: idx(c), v, had: false }); });
   const realisedStep = new Array(wires.length).fill(null);
-  const ownerMerges = Array.from({ length: n }, () => []);
-  const inStep = d.inputs.map(() => null), outStep = d.outputs.map(() => null);
-  const tPieces = [], fixes = [];
-  const tUse = b.t_ports.map(() => new Map());
-  sch.merges.forEach((m, i) => {
-    if (!mergesByStep.has(m.step)) mergesByStep.set(m.step, []);
-    const list = mergesByStep.get(m.step);
-    m.index = i;
-    m.slot = list.length % 8;
-    list.push(m);
-    ownerMerges[m.owner].push(i);
-    for (const c of m.contacts) if (patches[c.patch]) patches[c.patch].events.push({ step: m.step, merge: i, effect: c.effect, edge: c.edge });
-    for (const r of m.realises) {
-      if ("wire" in r) realisedStep[r.wire] = m.step;
-      if ("input" in r) inStep[r.input] = m.step;
-      if ("output" in r) outStep[r.output] = m.step;
-    }
-    if (m.t_port != null) { tPieces.push({ step: m.step, spider: m.owner, port: m.t_port, merge: i }); tUse[m.t_port].set(m.step, (tUse[m.t_port].get(m.step) || 0) + 1); }
-    if (m.kind === "fix") fixes.push({ step: m.step, spider: m.owner, source: m.s_source, merge: i });
-  });
-  const openStep = new Array(n).fill(null), closeStep = new Array(n).fill(null), closePatch = new Array(n).fill(null);
-  for (const o of sch.opens) { openStep[o.spider] = o.step; if (patches[o.patch]) patches[o.patch].events.unshift({ step: o.step, open: true }); }
-  for (const c of sch.closes) { closeStep[c.spider] = c.step; closePatch[c.spider] = c.patch ?? null; if (c.patch != null && patches[c.patch]) patches[c.patch].events.push({ step: c.step, close: true }); }
-  const firstStep = new Array(n).fill(null);
-  for (let v = 0; v < n; v++) {
-    let f = openStep[v];
-    for (const mi of ownerMerges[v]) { const s = sch.merges[mi].step; if (f == null || s < f) f = s; }
-    firstStep[v] = f;
+  for (const e of sch.wires) {
+    pipes[e.a[2]].push({ a: idx(e.a), b: idx(e.b), wire: e.wire, had: e.hadamard !== false });
+    realisedStep[e.wire] = e.a[2];
   }
-  for (let w = 0; w < wires.length; w++) {
-    const s = realisedStep[w];
-    if (s == null) continue;
-    for (const v of wires[w].slice(0, 2)) if (firstStep[v] == null || s < firstStep[v]) firstStep[v] = s;
+  const inj = Array.from({ length: N + 2 }, () => []);
+  const injOf = Array.from({ length: n }, () => []);
+  for (const e of sch.injections) {
+    const src = e.kind === "T" ? b.t_ports[e.source].pos : b.s_sources[e.source].pos;
+    const x = { spider: e.spider, kind: e.kind, source: e.source, from: idx(src), at: idx(e.cell), step: e.cell[2] };
+    inj[x.step].push(x);
+    injOf[e.spider].push(x);
   }
-  // Factories: stock and countdown at the start of each step.
+  // T factories: steps until full at the start of each step (0: full).
+  const factoryOf = new Map(), tPort = new Map(), sSrc = new Map(b.s_sources.map((s, i) => [idx(s.pos), i]));
   const factories = b.t_ports.map((tp, i) => {
-    const stock = [], timer = [];
-    let st = tp.initial_stock, tm = tp.rate;
-    for (let s = 1; s <= Math.max(N, 1); s++) {
-      stock[s] = st; timer[s] = tm;
-      if (s === 1) { stock[0] = st; timer[0] = tm; }
-      st = Math.max(0, st - (tUse[i].get(s) || 0));
-      tm = Math.max(0, tm - 1);
-      if (tm === 0) { st = Math.min(st + 1, tp.storage); tm = tp.rate; }
+    tPort.set(idx(tp.pos), i);
+    for (const f of tp.factory || []) factoryOf.set(idx(f), i);
+    const used = new Map();
+    for (const e of sch.injections) if (e.kind === "T" && e.source === i) used.set(e.cell[2], (used.get(e.cell[2]) || 0) + 1);
+    const wait = [];
+    let full = false, timer = tp.period;
+    for (let s = 1; s <= N + 1; s++) {
+      wait[s] = full ? 0 : timer;
+      if (used.get(s)) { full = false; timer = tp.period; }
+      if (!full && --timer === 0) full = true;
     }
-    return { stock, timer, rate: tp.rate, storage: tp.storage };
+    wait[0] = tp.period;
+    return { period: tp.period, wait, uses: [...used.keys()].sort((x, y) => x - y) };
   });
-  // Slots in use per step.
-  const slotsUsed = new Array(Math.max(N, 1) + 1).fill(0);
-  slotsUsed[0] = patches.filter((p) => p.created === 0).length;
-  for (const p of patches) {
-    const a = Math.max(1, p.created), z = p.removed ?? Math.max(N, 1);
-    for (let s = a; s <= z && s <= N; s++) slotsUsed[s]++;
+  // Spacetime rows: tiles ever used, in row-major order.
+  const used = new Set();
+  for (const L of layers) for (const t of L.keys()) used.add(t);
+  const rows = [...used].sort((x, y) => x - y);
+  const inTile = new Map(b.inputs.map((p, q) => [idx(p), q])), outTile = new Map(b.outputs.map((p, q) => [idx(p), q]));
+  const instr = new Map();
+  let step = 0;
+  for (const ln of sch.instructions || []) {
+    const m = /^Step (\d+)/.exec(ln);
+    if (m) { step = +m[1]; continue; }
+    if (!instr.has(step)) instr.set(step, []);
+    instr.get(step).push(ln);
   }
-  // Measures.
-  const nT = k.filter((x) => x % 2 === 1).length;
-  let tFloor = 0;
-  if (nT > 0 && b.t_ports.length > 0) {
-    const st = b.t_ports.map((t) => t.initial_stock), tm = b.t_ports.map((t) => t.rate);
-    let got = 0;
-    while (got < nT && tFloor < 1e7) {
-      tFloor++;
-      for (let i = 0; i < st.length; i++) {
-        if (st[i] > 0 && got < nT) { st[i]--; got++; }
-        tm[i] = Math.max(0, tm[i] - 1);
-        if (tm[i] === 0) { st[i] = Math.min(st[i] + 1, b.t_ports[i].storage); tm[i] = b.t_ports[i].rate; }
-      }
-    }
-  }
-  const kinds = { piece: 0, split: 0, move: 0, fix: 0 };
-  for (const m of sch.merges) kinds[m.kind]++;
-  const freeMagic = b.t_ports.every((t) => t.rate === 1 && t.storage === 1 && t.initial_stock === 1);
-  // Spacetime rows: slots that ever hold a patch, in row-major order.
-  const usedTiles = new Set(patches.map((p) => p.t));
-  const slotTiles = [];
-  let nSlots = 0;
-  tiles.forEach((t, i) => { if (t === 0) { nSlots++; if (usedTiles.has(i)) slotTiles.push(i); } });
-  const slotRow = new Map(slotTiles.map((t, r) => [t, r]));
   const run = {
-    name, sch, instr, findings: findings || null, W, H, N, tiles, outTile, inTile, tPort, sSrc, n, k, wires, patches, mergesByStep,
-    realisedStep, inStep, outStep, ownerMerges, tPieces, fixes, openStep, closeStep, closePatch, firstStep, factories, slotsUsed, slotTiles, slotRow,
-    measures: {
-      V: sch.volume, W, H, N, merges: sch.merges.length, ...kinds, peak: Math.max(0, ...slotsUsed.slice(1)), slots: nSlots, slotsEverUsed: slotTiles.length,
-      rho: b.t_ports.length && N ? b.t_ports.length / (2 * (W + H) * N) : 0, nT, tPorts: b.t_ports.length, sSources: b.s_sources.length,
-      tFloor, ratio: tFloor ? N / tFloor : null, freeMagic, fixes: sch.fixes, complete: sch.complete,
-    },
+    name, sch, instr, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, inj, injOf, stepsOf, cellsOf,
+    firstStep, lastStep, realisedStep, factories, factoryOf, tPort, sSrc, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
   };
-  if (sch.placement) {
-    // Inputs are there from the start, outputs at the end.
-    run.inStep = d.inputs.map(() => 1);
-    run.outStep = d.outputs.map(() => N);
-  }
   run.layout = layoutDiagram(run, d);
   run.circuit = d.source && d.source.qasm ? parseQasm(d.source.qasm) : null;
   return run;
@@ -369,10 +237,9 @@ function parseQasm(text) {
 }
 
 function spiderStatus(r, v, step) {
-  const c = r.closeStep[v];
-  if (c != null && c < step) return "closed";
-  if (c != null && c === step) return "closing";
-  if (r.firstStep[v] != null && r.firstStep[v] <= step) return "open";
+  const z = r.lastStep[v], a = r.firstStep[v];
+  if (z != null && z < step && !r.sch.diagram.outputs.some((o) => o.spider === v)) return "closed";
+  if (a != null && a <= step) return "open";
   return "new";
 }
 
@@ -428,137 +295,86 @@ function roundRect(g, x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(
 const tip = $("tooltip");
 function showTip(e, text) { if (!text) return hideTip(); tip.textContent = text; tip.style.display = "block"; const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8); tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px"; }
 function hideTip() { tip.style.display = "none"; }
-function mergeLabel(r, m) {
-  const parts = [r.sch.placement ? `spider ${m.owner}'s lane cells in step ${m.step}${m.kind === "fix" ? " (fix)" : ""}` : `merge ${m.index}: ${m.kind} of spider ${m.owner}`, `region ${m.region.length} lane tile${m.region.length === 1 ? "" : "s"}`];
-  if (r.sch.placement) {
-    const ks = m.region.map((t) => r.sch.blocks.get(`${t % r.W},${Math.floor(t / r.W)},${m.step}`)?.kind).filter(Boolean);
-    if (ks.length) parts.push("blocks " + [...new Set(ks)].join(" "));
-  }
-  if (m.t_port != null) parts.push(`T state from port ${m.t_port}`);
-  if (m.s_source != null) parts.push(`S state from source ${m.s_source}`);
-  if (m.realises.length) parts.push("realises " + m.realises.map((x) => Object.entries(x).map(([a, b]) => a + " " + b)[0]).join(", "));
-  for (const c of m.contacts) { const p = r.patches[c.patch]; parts.push(`  ${c.effect} ${p ? p.kind : "?"} ${c.patch} (${c.edge})`); }
+function cellLabel(r, t, step) {
+  const c = r.layers[step] && r.layers[step].get(t);
+  if (!c) return "";
+  const parts = [`spider ${c.v}'s cell (${t % r.W}, ${Math.floor(t / r.W)}, ${step})${c.kind ? ", block " + c.kind : ""}`];
+  for (const x of r.inj[step] || []) if (x.at === t) parts.push(`${x.kind === "fix" ? "fix (S state)" : x.kind + " state"} from ${x.kind === "T" ? "T port" : "S source"} ${x.source}`);
+  for (const p of r.pipes[step] || []) if (p.wire != null && (p.a === t || p.b === t)) parts.push(`wire ${p.wire}: ${p.had ? "Hadamard" : "plain"} pipe`);
   return parts.join("\n");
-}
-function patchLabel(r, p) {
-  let s = `${r.sch.placement ? "column" : "patch"} ${p.id}: ${p.kind} of spider ${p.spider}`;
-  if (p.wire != null) s += `, wire ${p.wire}`;
-  if (p.qubit != null) s += `, qubit ${p.qubit}`;
-  s += `\ntile (${p.tile[0]}, ${p.tile[1]}); steps ${Math.max(1, p.created)}–${p.removed ?? "end"}`;
-  return s;
 }
 function faultLoc() { if (!S.fault) return null; const r = S.runs[S.fault.run]; return { r, f: r.findings[S.fault.index] }; }
 
 // ---------------------------------------------------------------- views
-function aliveAt(p, step) { return p.created <= step && (p.removed == null || p.removed >= step); }
-
 function drawBoard(r, view) {
-  const cv = view.board, wrap = cv.parentElement;
-  const avail = wrap.clientWidth;
+  const cv = view.board, avail = cv.parentElement.clientWidth;
   const ts = Math.max(5, Math.min(44, Math.floor(avail / r.W), Math.floor(760 / r.H)));
-  const w = ts * r.W, h = ts * r.H;
+  const W = r.W, w = ts * W, h = ts * r.H, step = S.step;
   const g = setupCanvas(cv, w, h);
   view.ts = ts;
-  const step = S.step, W = r.W;
-  const col = { slot: css("--slot"), lane: css("--lane"), dead: css("--dead"), grid: css("--grid"), patch: css("--patch"), ptext: css("--patch-text"), sel: css("--select"), fault: css("--fault"), plain: css("--plain"), hadamard: css("--hadamard"), text: css("--text-secondary") };
-  const series = SERIES.map(css);
-  // Tiles.
-  for (let i = 0; i < r.tiles.length; i++) {
-    const x = (i % W) * ts, y = Math.floor(i / W) * ts, t = r.tiles[i];
-    g.fillStyle = t === 0 ? col.slot : t === 1 ? col.lane : col.dead;
-    g.fillRect(x, y, ts, ts);
-  }
-  g.strokeStyle = col.grid; g.lineWidth = 1;
-  g.beginPath();
-  for (let x = 0; x <= r.W; x++) { g.moveTo(x * ts + 0.5, 0); g.lineTo(x * ts + 0.5, h); }
+  const col = { S: css("--slot"), ".": css("--lane"), "#": css("--dead"), F: css("--factory"), grid: css("--grid"), sel: css("--select"), fault: css("--fault"), plain: css("--plain"), hadamard: css("--hadamard"), text: css("--text-secondary"), ink: css("--text-primary") };
+  const X = (t) => (t % W) * ts, Y = (t) => Math.floor(t / W) * ts;
+  for (let i = 0; i < r.tiles.length; i++) { g.fillStyle = col[r.tiles[i]] || col["#"]; g.fillRect(X(i), Y(i), ts, ts); }
+  g.strokeStyle = col.grid; g.lineWidth = 1; g.beginPath();
+  for (let x = 0; x <= W; x++) { g.moveTo(x * ts + 0.5, 0); g.lineTo(x * ts + 0.5, h); }
   for (let y = 0; y <= r.H; y++) { g.moveTo(0, y * ts + 0.5); g.lineTo(w, y * ts + 0.5); }
   g.stroke();
-  // Reserved output tiles.
-  g.setLineDash([3, 2]); g.strokeStyle = col.text; g.lineWidth = 1;
-  for (const t of r.outTile) g.strokeRect((t % W) * ts + 1.5, Math.floor(t / W) * ts + 1.5, ts - 3, ts - 3);
+  // Factories: full ones solid, filling ones faint.
+  r.factories.forEach((f, i) => {
+    g.globalAlpha = (f.wait[step] ?? f.period) === 0 ? 0.9 : 0.35;
+    g.fillStyle = css("--series-4");
+    for (const [t, j] of r.factoryOf) if (j === i) g.fillRect(X(t) + 1, Y(t) + 1, ts - 1, ts - 1);
+  });
+  g.globalAlpha = 1;
+  // Output tiles.
+  g.setLineDash([3, 2]); g.strokeStyle = col.text;
+  for (const t of r.outTile.keys()) g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3);
   g.setLineDash([]);
-  // Merge regions.
-  const merges = r.mergesByStep.get(step) || [];
-  for (const m of merges) {
-    const c = series[m.slot];
-    g.globalAlpha = m.kind === "fix" ? 0.28 : 0.55;
-    g.fillStyle = c;
-    for (const t of m.region) g.fillRect((t % W) * ts + 1, Math.floor(t / W) * ts + 1, ts - 1, ts - 1);
-    g.globalAlpha = 1;
-    if (m.kind === "fix") {
-      g.setLineDash([4, 3]); g.strokeStyle = c; g.lineWidth = 2;
-      for (const t of m.region) g.strokeRect((t % W) * ts + 2, Math.floor(t / W) * ts + 2, ts - 4, ts - 4);
-      g.setLineDash([]);
-    }
-    if (S.spider === m.owner) {
-      g.strokeStyle = col.sel; g.lineWidth = 2;
-      for (const t of m.region) g.strokeRect((t % W) * ts + 1, Math.floor(t / W) * ts + 1, ts - 2, ts - 2);
-    }
-  }
-  // Ports.
+  // Cells: a spider's colour, solid on slots, lighter on lanes.
+  const L = r.layers[step] || new Map(), pad = Math.max(1, Math.round(ts * 0.1));
   g.textAlign = "center"; g.textBaseline = "middle";
+  for (const [t, c] of L) {
+    g.globalAlpha = r.tiles[t] === "S" ? 0.95 : 0.6;
+    g.fillStyle = css(colourOf(c.v));
+    roundRect(g, X(t) + pad, Y(t) + pad, ts - 2 * pad, ts - 2 * pad, Math.max(2, ts * 0.15)); g.fill();
+    g.globalAlpha = 1;
+    if (ts >= 16) { g.fillStyle = "#ffffff"; g.font = `600 ${Math.max(7, Math.floor(ts * 0.38))}px system-ui`; g.fillText(String(c.v), X(t) + ts / 2, Y(t) + ts / 2); }
+    if (S.spider === c.v) { g.strokeStyle = col.sel; g.lineWidth = 2.5; g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3); }
+  }
+  // Pipes inside the step: thin inside a spider, thick for a wire.
+  g.lineCap = "round";
+  for (const p of r.pipes[step] || []) {
+    const ax = X(p.a) + ts / 2, ay = Y(p.a) + ts / 2, bx = X(p.b) + ts / 2, by = Y(p.b) + ts / 2;
+    g.strokeStyle = p.had ? col.hadamard : col.plain;
+    g.lineWidth = p.wire != null ? Math.max(2, ts * 0.12) : Math.max(1, ts * 0.05);
+    g.setLineDash(p.had ? [Math.max(2, ts * 0.1), Math.max(2, ts * 0.08)] : []);
+    g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+  }
+  g.setLineDash([]);
+  // Injections: from the port or source to the cell.
+  for (const x of r.inj[step] || []) {
+    g.strokeStyle = x.kind === "T" ? css("--series-4") : css("--series-3"); g.lineWidth = Math.max(2, ts * 0.12);
+    g.beginPath(); g.moveTo(X(x.from) + ts / 2, Y(x.from) + ts / 2); g.lineTo(X(x.at) + ts / 2, Y(x.at) + ts / 2); g.stroke();
+  }
+  g.lineCap = "butt";
+  // Ports, sources, inputs.
   const fs = Math.max(7, Math.floor(ts * 0.42));
   for (const [t, i] of r.tPort) {
-    const x = (t % W) * ts, y = Math.floor(t / W) * ts, f = r.factories[i];
-    g.fillStyle = css("--text-primary"); g.font = `600 ${fs}px system-ui`;
-    g.fillText("T", x + ts / 2, y + ts * (ts >= 18 ? 0.35 : 0.5));
-    if (ts >= 18) { g.font = `${Math.max(7, fs - 3)}px system-ui`; g.fillStyle = col.text; g.fillText(`${f.stock[step] ?? 0}·${f.timer[step] ?? 0}`, x + ts / 2, y + ts * 0.75); }
+    const f = r.factories[i], wait = f.wait[step] ?? f.period;
+    g.fillStyle = col.ink; g.font = `600 ${fs}px system-ui`; g.fillText("T", X(t) + ts / 2, Y(t) + ts * (ts >= 18 ? 0.36 : 0.5));
+    if (ts >= 18) { g.font = `${Math.max(7, fs - 3)}px system-ui`; g.fillStyle = col.text; g.fillText(wait ? String(wait) : "full", X(t) + ts / 2, Y(t) + ts * 0.76); }
   }
-  for (const [t] of r.sSrc) { const x = (t % W) * ts, y = Math.floor(t / W) * ts; g.fillStyle = css("--text-primary"); g.font = `600 ${fs}px system-ui`; g.fillText("S", x + ts / 2, y + ts / 2); }
-  // Patches.
-  const pad = Math.max(1, Math.round(ts * 0.12));
-  const createdNow = new Set(), usedNow = new Set();
-  for (const m of merges) for (const c of m.contacts) (c.effect === "create" ? createdNow : c.effect === "consume" ? usedNow : new Set()).add(c.patch);
-  for (const p of r.patches) {
-    if (!aliveAt(p, step)) continue;
-    const x = p.tile[0] * ts + pad, y = p.tile[1] * ts + pad, s = ts - 2 * pad;
-    const gone = !r.sch.placement && p.removed === step; // a placement cell lasts its whole layer
-    g.globalAlpha = gone ? 0.45 : 1;
-    g.lineWidth = Math.max(1.5, ts * 0.08);
-    if (p.kind === "holder" || p.kind === "input") { g.fillStyle = col.patch; roundRect(g, x, y, s, s, Math.max(2, s * 0.18)); g.fill(); }
-    else { g.fillStyle = css("--surface-1"); roundRect(g, x, y, s, s, Math.max(2, s * 0.18)); g.fill(); g.strokeStyle = col.patch; g.stroke(); }
-    if (p.kind === "output") { g.strokeStyle = col.patch; g.lineWidth = 1; roundRect(g, x + 3, y + 3, s - 6, s - 6, 2); g.stroke(); }
-    if (p.kind === "input") { g.fillStyle = col.ptext; g.beginPath(); g.moveTo(x + s * 0.3, y + s * 0.2); g.lineTo(x + s * 0.3, y + s * 0.8); g.lineTo(x + s * 0.55, y + s * 0.5); g.fill(); }
-    if (ts >= 16) {
-      g.font = `600 ${Math.max(7, Math.floor(s * 0.42))}px system-ui`;
-      g.fillStyle = p.kind === "holder" ? col.ptext : css("--text-primary");
-      const label = p.kind === "input" ? "" : p.kind === "output" ? "o" + p.qubit : String(p.spider);
-      if (label) g.fillText(label, x + s / 2 + (p.kind === "input" ? s * 0.15 : 0), y + s / 2);
-    }
-    g.globalAlpha = 1;
-    if (S.spider === p.spider || (S.patch && S.patch.run === view.ri && S.patch.id === p.id)) {
-      g.strokeStyle = col.sel; g.lineWidth = S.patch && S.patch.id === p.id && S.patch.run === view.ri ? 3 : 2;
-      roundRect(g, x - pad + 1, y - pad + 1, ts - 2, ts - 2, 3); g.stroke();
-    }
-    if (createdNow.has(p.id) && ts >= 12) { g.fillStyle = col.sel; g.font = `700 ${Math.max(8, ts * 0.38)}px system-ui`; g.fillText("+", x + s - 1, y + 3); }
-    if (gone && ts >= 10) { g.strokeStyle = css("--text-primary"); g.lineWidth = 1.5; g.beginPath(); g.moveTo(x + 2, y + 2); g.lineTo(x + s - 2, y + s - 2); g.moveTo(x + s - 2, y + 2); g.lineTo(x + 2, y + s - 2); g.stroke(); }
+  for (const t of r.sSrc.keys()) { g.fillStyle = col.ink; g.font = `600 ${fs}px system-ui`; g.fillText("S", X(t) + ts / 2, Y(t) + ts / 2); }
+  if (step <= 1) for (const t of r.inTile.keys()) {
+    const x = X(t) + ts * 0.3, y = Y(t) + ts * 0.25, s = ts * 0.5;
+    g.fillStyle = col.ink; g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + s); g.lineTo(x + s * 0.6, y + s / 2); g.fill();
   }
-  // Pipes: a mark on the slot cell's edge, solid for plain, dashed for Hadamard.
-  g.lineCap = "round";
-  for (const m of merges) {
-    for (const c of m.contacts) {
-      const p = r.patches[c.patch]; if (!p || !c.side) continue;
-      const [px, py] = p.tile;
-      g.strokeStyle = c.edge === "hadamard" ? col.hadamard : col.plain; g.lineWidth = Math.max(2, ts * 0.12);
-      g.setLineDash(c.edge === "hadamard" ? [Math.max(2, ts * 0.1), Math.max(2, ts * 0.08)] : []);
-      for (const [dx, dy] of [c.side]) {
-        const cx = px * ts + ts / 2, cy = py * ts + ts / 2, hh = ts / 2 - pad / 2, len = ts * 0.32;
-        g.beginPath();
-        if (dy) { g.moveTo(cx - len, cy + dy * hh); g.lineTo(cx + len, cy + dy * hh); } else { g.moveTo(cx + dx * hh, cy - len); g.lineTo(cx + dx * hh, cy + len); }
-        g.stroke();
-      }
-    }
-  }
-  g.setLineDash([]); g.lineCap = "butt";
-  // Fault highlight.
+  if (S.tile && S.tile.run === view.ri) { g.strokeStyle = col.sel; g.lineWidth = 3; g.strokeRect(X(S.tile.t) + 1.5, Y(S.tile.t) + 1.5, ts - 3, ts - 3); }
+  // The fault's spider.
   const fl = faultLoc();
-  if (fl && fl.r === r && fl.f.at.step === step) {
+  if (fl && fl.r === r && fl.f.at.spider != null) {
     g.strokeStyle = col.fault; g.lineWidth = 3;
-    const mark = (t) => g.strokeRect((t % W) * ts + 1.5, Math.floor(t / W) * ts + 1.5, ts - 3, ts - 3);
-    const at = fl.f.at;
-    if (at.merge != null && r.sch.merges[at.merge]) for (const t of r.sch.merges[at.merge].region) mark(t);
-    if (at.patch != null && r.patches[at.patch]) mark(r.patches[at.patch].t);
-    if (at.tile != null) mark(at.tile);
+    for (const [t, c] of L) if (c.v === fl.f.at.spider) g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3);
   }
 }
 
@@ -566,18 +382,17 @@ function boardHit(r, view, e) {
   const rect = view.board.getBoundingClientRect(), ts = view.ts;
   const x = Math.floor((e.clientX - rect.left) / ts), y = Math.floor((e.clientY - rect.top) / ts);
   if (x < 0 || y < 0 || x >= r.W || y >= r.H) return null;
-  const t = y * r.W + x;
-  const patch = r.patches.find((p) => p.t === t && aliveAt(p, S.step));
-  const merge = (r.mergesByStep.get(S.step) || []).find((m) => m.region.includes(t));
-  return { x, y, t, patch, merge };
+  const t = y * r.W + x, c = (r.layers[S.step] || new Map()).get(t);
+  return { x, y, t, spider: c ? c.v : null };
 }
 function boardTip(r, h) {
-  const kind = ["slot", "lane", "dead"][r.tiles[h.t]];
-  const lines = [`tile (${h.x}, ${h.y}) ${kind}${r.outTile.has(h.t) ? ", reserved output" : ""}`];
-  if (r.tPort.has(h.t)) { const i = r.tPort.get(h.t), f = r.factories[i]; lines.push(`T port ${i}: stock ${f.stock[S.step] ?? 0} of ${f.storage}, next in ${f.timer[S.step] ?? 0} (rate ${f.rate})`); }
+  const kind = { S: "slot", ".": "lane", "#": "dead", F: "factory" }[r.tiles[h.t]] || "tile";
+  const lines = [`tile (${h.x}, ${h.y}) ${kind}${r.outTile.has(h.t) ? `, output ${r.outTile.get(h.t)}` : ""}${r.inTile.has(h.t) ? `, input ${r.inTile.get(h.t)}` : ""}`];
+  if (r.tPort.has(h.t)) { const i = r.tPort.get(h.t), f = r.factories[i], wt = f.wait[S.step] ?? f.period; lines.push(`T port ${i}: ${wt ? `full in ${wt} step${wt === 1 ? "" : "s"}` : "full"} (period ${f.period})`); }
+  if (r.factoryOf.has(h.t)) lines.push(`T factory of port ${r.factoryOf.get(h.t)}`);
   if (r.sSrc.has(h.t)) lines.push(`S source ${r.sSrc.get(h.t)}`);
-  if (h.patch) lines.push(patchLabel(r, h.patch));
-  if (h.merge) lines.push(mergeLabel(r, h.merge));
+  const c = cellLabel(r, h.t, S.step);
+  if (c) lines.push(c);
   return lines.join("\n");
 }
 
@@ -592,9 +407,8 @@ function drawDiagram(r, view) {
   const QY = (q) => m + ((q + 0.5) / nq) * (h - 2 * m);
   view.diagPos = { X, Y, QY, xIn: m, xOut: w - m };
   const step = S.step;
-  const active = new Map();
-  for (const mg of r.mergesByStep.get(step) || []) active.set(mg.owner, mg.slot);
-  const series = SERIES.map(css);
+  const active = new Set();
+  for (const c of (r.layers[step] || new Map()).values()) active.add(c.v);
   const rad = Math.max(3, Math.min(8, (h - 2 * m) / L.maxColSize / 2.6));
   view.diagRad = rad;
   // Wires.
@@ -614,7 +428,7 @@ function drawDiagram(r, view) {
   // Boundary wires and nodes: inputs on the left, outputs on the right, in black.
   const bnd = [...r.sch.diagram.inputs.map((b) => ({ ...b, out: false })), ...r.sch.diagram.outputs.map((b) => ({ ...b, out: true }))];
   for (const b of bnd) {
-    const bx = b.out ? w - m : m, by = QY(b.qubit), rs = (b.out ? r.outStep : r.inStep)[b.qubit];
+    const bx = b.out ? w - m : m, by = QY(b.qubit), rs = b.out ? r.N : 1;
     const done = rs != null && rs <= step, sel = S.spider === b.spider;
     g.strokeStyle = sel ? css("--select") : done ? css("--text-primary") : css("--closed");
     g.globalAlpha = done || sel ? 0.85 : 0.5; g.lineWidth = rs === step ? 3 : sel ? 2 : 1;
@@ -640,7 +454,7 @@ function drawDiagram(r, view) {
     g.lineWidth = 1.2; g.strokeStyle = st === "new" ? css("--text-secondary") : st === "closing" ? css("--text-primary") : g.fillStyle; g.stroke();
     if (r.k[v] % 2 === 1 && rad >= 4) { g.fillStyle = st === "new" ? css("--text-primary") : css("--surface-1"); g.font = `700 ${Math.round(rad * 1.2)}px system-ui`; g.fillText("T", X(v), Y(v) + 0.5); }
     else if ((r.k[v] === 2 || r.k[v] === 6) && rad >= 4) { g.fillStyle = st === "new" ? css("--text-primary") : css("--surface-1"); g.font = `700 ${Math.round(rad * 1.2)}px system-ui`; g.fillText("S", X(v), Y(v) + 0.5); }
-    if (active.has(v)) { g.strokeStyle = series[active.get(v)]; g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 3, 0, 2 * Math.PI); g.stroke(); }
+    if (active.has(v)) { g.strokeStyle = css(colourOf(v)); g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 3, 0, 2 * Math.PI); g.stroke(); }
     if (S.spider === v) { g.strokeStyle = css("--select"); g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 6, 0, 2 * Math.PI); g.stroke(); }
   }
 }
@@ -652,9 +466,7 @@ function diagramHit(r, view, e) {
 }
 function spiderTip(r, v) {
   const lines = [`spider ${v}: phase ${r.k[v]}π/4 (${spiderStatus(r, v, S.step)})`];
-  if (r.openStep[v] != null) lines.push(`starts in step ${r.openStep[v]}`);
-  if (r.closeStep[v] != null) lines.push(`ends in step ${r.closeStep[v]}`);
-  lines.push(`lane cells in ${r.ownerMerges[v].length} steps`);
+  if (r.firstStep[v] != null) lines.push(`cells in steps ${r.firstStep[v]}–${r.lastStep[v]} (${r.cellsOf[v]} cells)`);
   return lines.join("\n");
 }
 
@@ -713,383 +525,63 @@ function circuitHit(r, view, e) {
 
 function drawSpacetime(r, view) {
   const cv = view.st, w = cv.parentElement.clientWidth - 2;
-  const rows = r.slotTiles.length, N = Math.max(r.N, 1);
-  const rowH = Math.max(3, Math.min(10, Math.floor(420 / Math.max(rows, 1))));
-  const left = 34, top = 6, bottom = 20;
-  const h = top + rows * rowH + bottom;
+  const rows = r.rows.length, N = Math.max(r.N, 1);
+  const rowH = Math.max(2, Math.min(10, Math.floor(420 / Math.max(rows, 1))));
+  const left = 34, top = 6, bottom = 20, h = top + rows * rowH + bottom;
   const g = setupCanvas(cv, w, h);
   const sx = (w - left - 6) / N;
   const X = (s) => left + (s - 1) * sx, Y = (row) => top + row * rowH;
   view.stGeo = { left, top, rowH, sx, rows, N };
-  view.sthead.textContent = `${rows} slots ever used (of ${r.measures.slots}) × ${r.N} steps`;
-  const kindCol = { input: css("--series-1"), holder: css("--patch"), copy: css("--series-3"), output: css("--series-7") };
+  view.sthead.textContent = `${rows} tiles ever used × ${r.N} steps`;
   g.fillStyle = css("--grid");
   for (let i = 0; i < rows; i += 2) g.fillRect(left, Y(i), w - left - 6, rowH);
-  for (const p of r.patches) {
-    const row = r.slotRow.get(p.t); if (row == null) continue;
-    const a = Math.max(1, p.created), z = Math.min(p.removed ?? N, N);
-    const sel = S.spider === p.spider || (S.patch && S.patch.run === view.ri && S.patch.id === p.id);
-    g.globalAlpha = S.spider != null && !sel ? 0.35 : 1;
-    g.fillStyle = sel ? css("--select") : kindCol[p.kind];
-    g.fillRect(X(a), Y(row) + 0.5, Math.max(1, (z - a + 1) * sx - 0.5), Math.max(1, rowH - 1));
+  for (let s = 1; s <= r.N; s++) {
+    for (const [t, c] of r.layers[s]) {
+      const sel = S.spider === c.v;
+      g.globalAlpha = S.spider != null && !sel ? 0.3 : 1;
+      g.fillStyle = sel ? css("--select") : css(colourOf(c.v));
+      g.fillRect(X(s), Y(r.rowOf.get(t)) + 0.5, Math.max(1, sx - 0.3), Math.max(1, rowH - 1));
+    }
   }
   g.globalAlpha = 1;
-  // Pieces: a tick on every patch a merge touches.
-  g.fillStyle = css("--text-primary");
-  if (sx >= 1.5) for (const m of r.sch.merges) {
-    if (S.spider != null && m.owner !== S.spider) continue;
-    for (const c of m.contacts) { const p = r.patches[c.patch]; const row = p && r.slotRow.get(p.t); if (row == null) continue; g.fillRect(X(m.step) + sx / 2 - 1, Y(row), 2, rowH); }
-  }
-  // Axis.
   g.fillStyle = css("--text-secondary"); g.font = "10px system-ui"; g.textAlign = "center"; g.textBaseline = "top";
   const tickEvery = niceStep(N / Math.max(2, Math.floor((w - left) / 70)));
   for (let s = tickEvery; s <= N; s += tickEvery) g.fillText(s, X(s) + sx / 2, top + rows * rowH + 4);
-  g.save(); g.translate(10, top + rows * rowH / 2); g.rotate(-Math.PI / 2); g.textAlign = "center"; g.fillText("slots", 0, 0); g.restore();
-  // Current step.
+  g.save(); g.translate(10, top + rows * rowH / 2); g.rotate(-Math.PI / 2); g.fillText("tiles", 0, 0); g.restore();
   g.strokeStyle = css("--select"); g.lineWidth = 2;
   if (S.step >= 1) g.strokeRect(X(S.step) + 0.5, top - 3, Math.max(2, sx - 1), rows * rowH + 6);
-  const fl = faultLoc();
-  if (fl && fl.r === r && fl.f.at.step) { g.strokeStyle = css("--fault"); g.setLineDash([3, 2]); g.beginPath(); g.moveTo(X(fl.f.at.step) + sx / 2, top); g.lineTo(X(fl.f.at.step) + sx / 2, top + rows * rowH); g.stroke(); g.setLineDash([]); }
 }
 function niceStep(x) { const p = 10 ** Math.floor(Math.log10(Math.max(x, 1))); for (const m of [1, 2, 5, 10]) if (m * p >= x) return m * p; return 10 * p; }
 function spacetimeHit(r, view, e) {
   const G = view.stGeo; if (!G) return null;
   const rect = view.st.getBoundingClientRect();
   const s = Math.floor((e.clientX - rect.left - G.left) / G.sx) + 1, row = Math.floor((e.clientY - rect.top - G.top) / G.rowH);
-  if (s < 1 || s > G.N || row < 0 || row >= G.rows) return { step: Math.max(1, Math.min(G.N, s)) };
-  const t = r.slotTiles[row];
-  const patch = r.patches.find((p) => p.t === t && Math.max(1, p.created) <= s && (p.removed ?? G.N) >= s);
-  return { step: s, patch, t };
-}
-
-
-// ---------------------------------------------------------------- 3D spacetime
-// Every block is one tile in one step: holders, copies, inputs and outputs
-// stand in their slots from creation to removal; a merge is the lane tiles
-// it used in its step (and the T port or S source it drew from). Drawn with
-// an orthographic camera, far blocks first, hidden faces between touching
-// blocks left out.
-function voxels(r) {
-  if (r.vox) return r.vox;
-  const W = r.W, N = Math.max(r.N, 1), out = [];
-  for (const p of r.patches) {
-    const a = Math.max(1, p.created), z = Math.min(p.removed ?? N, N);
-    for (let s = a; s <= z; s++) out.push({ x: p.t % W, y: Math.floor(p.t / W), z: s, patch: p, spider: p.spider, touch: null });
-  }
-  const portTile = new Map([...r.tPort].map(([t, i]) => [i, t])), srcTile = new Map([...r.sSrc].map(([t, i]) => [i, t]));
-  r.sch.merges.forEach((m, i) => {
-    const tiles = new Set(m.region);
-    if (m.t_port != null && portTile.has(m.t_port)) tiles.add(portTile.get(m.t_port));
-    if (m.s_source != null && srcTile.has(m.s_source)) tiles.add(srcTile.get(m.s_source));
-    const touch = new Set(m.contacts.map((c) => r.patches[c.patch] && r.patches[c.patch].spider).filter((v) => v != null && v !== m.owner));
-    for (const t of tiles) out.push({ x: t % W, y: Math.floor(t / W), z: m.step, merge: { ...m, index: i }, spider: m.owner, touch });
-  });
-  r.vox = out;
-  return out;
-}
-
-const SHADE = new Map();
-function shade(hex, f) {
-  const key = hex + f;
-  let v = SHADE.get(key);
-  if (!v) {
-    const h = hex.replace("#", ""), n = parseInt(h.length === 3 ? [...h].map((c) => c + c).join("") : h, 16);
-    v = `rgb(${Math.round(((n >> 16) & 255) * f)},${Math.round(((n >> 8) & 255) * f)},${Math.round((n & 255) * f)})`;
-    SHADE.set(key, v);
-  }
-  return v;
-}
-
-// Faces: normal (in x, t, y) and corners (bit 2: x, bit 1: t, bit 0: y).
-const FACES = [
-  { n: [1, 0, 0], c: [4, 6, 7, 5], f: 0.8 }, { n: [-1, 0, 0], c: [0, 1, 3, 2], f: 0.8 },
-  { n: [0, 1, 0], c: [2, 6, 7, 3], f: 1 }, { n: [0, -1, 0], c: [0, 4, 5, 1], f: 0.55 },
-  { n: [0, 0, 1], c: [1, 5, 7, 3], f: 0.66 }, { n: [0, 0, -1], c: [0, 2, 6, 4], f: 0.66 },
-];
-
-function draw3d(r, view) {
-  const cv = view.v3, w = Math.max(200, cv.parentElement.clientWidth - 2), h = Math.round(Math.min(620, Math.max(320, w * 0.62)));
-  const main = setupCanvas(cv, w, h);
-  let g = main;
-  const W = r.W, H = r.H, N = Math.max(r.N, 1), cam = view.cam;
-  const cut = view.v3cut.checked, ghost = view.v3ghost.checked, byspider = view.v3colour.value === "spider";
-  const top = cut ? Math.min(S.step, N) : N, sel = S.spider;
-  // The steps shown: a selected spider's lifetime, a window ending at the
-  // current step when building up, or the whole run.
-  let t0 = 1, t1 = top;
-  const span = Math.ceil(2.5 * Math.max(W, H));
-  if (sel != null) {
-    let a = Infinity, z = -Infinity;
-    for (const v of voxels(r)) if (v.spider === sel || (v.touch && v.touch.has(sel))) { a = Math.min(a, v.z); z = Math.max(z, v.z); }
-    if (a <= z) { t0 = Math.max(1, a - 2); t1 = Math.min(top, z + 2); }
-  } else if (cut) t0 = Math.max(1, top - span + 1);
-  if (t1 < t0) t1 = t0;
-  const NS = t1 - t0 + 1;
-  const hs = Math.max(0.12, Math.min(1, (1.3 * Math.max(W, H)) / NS)); // height of one step
-  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
-  // World (x, t, y) to camera: turn about the time axis, then tilt.
-  const rot = (X, T, Y) => { const x1 = X * cy - Y * sy, z1 = X * sy + Y * cy; return [x1, T * cp - z1 * sp, T * sp + z1 * cp]; };
-  const cx0 = W / 2, ct0 = (NS * hs) / 2, cy0 = H / 2;
-  const box = [];
-  for (let i = 0; i < 8; i++) box.push(rot((i & 4 ? W : 0) - cx0, (i & 2 ? NS * hs : 0) - ct0, (i & 1 ? H : 0) - cy0));
-  const ext = Math.max(...box.map((p) => Math.abs(p[0]))) * 2, exty = Math.max(...box.map((p) => Math.abs(p[1]))) * 2;
-  const sc = Math.min((w - 40) / ext, (h - 40) / exty) * cam.zoom, ox = w / 2, oy = h / 2;
-  const proj = (X, T, Y) => { const p = rot(X - cx0, T - ct0, Y - cy0); return [ox + p[0] * sc, oy - p[1] * sc, p[2]]; };
-  view.v3head.textContent = `${W}×${H} board × ${r.N} steps (volume ${r.measures.V.toLocaleString()})` + (t0 > 1 || t1 < N ? `, showing steps ${t0}–${t1}` : "");
-  // The floor and blocks change only with the camera, the steps shown, the
-  // selection and the options: they are drawn once into an image and reused
-  // while playing through steps.
-  const key = [w, h, window.devicePixelRatio, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, ghost, byspider, css("--patch")].join("|");
-  let C = view.v3cache && view.v3cache.run === r && view.v3cache.key === key ? view.v3cache : null;
-  if (!C) {
-  const off = document.createElement("canvas"), dpr = window.devicePixelRatio || 1;
-  off.width = Math.round(w * dpr); off.height = Math.round(h * dpr);
-  g = off.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  C = { run: r, key, img: off };
-  // Floor: the board's tiles at time 0.
-  const quad = (pts, fill) => { g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.closePath(); g.fillStyle = fill; g.fill(); };
-  const tileCol = [css("--slot"), css("--lane"), css("--dead")];
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const t = y * W + x;
-    let col = tileCol[r.tiles[t]];
-    if (r.tPort.has(t)) col = css("--series-2"); else if (r.sSrc.has(t)) col = css("--series-4");
-    quad([proj(x + 0.04, 0, y + 0.04), proj(x + 0.96, 0, y + 0.04), proj(x + 0.96, 0, y + 0.96), proj(x + 0.04, 0, y + 0.96)], col);
-  }
-  // Blocks to draw, with their colour and whether they are faint.
-  const kindCol = { input: css("--series-1"), holder: css("--patch"), copy: css("--series-3"), output: css("--series-7") };
-  const mergeCol = { piece: css("--series-1"), split: css("--series-3"), move: css("--series-7"), fix: css("--series-2") };
-  const list = [];
-  for (const v of voxels(r)) {
-    if (v.z > t1 || v.z < t0) continue;
-    let role = "all";
-    if (sel != null) role = v.spider === sel ? "sel" : v.touch && v.touch.has(sel) ? "touch" : "other";
-    if (role === "other" && !ghost) continue;
-    let col;
-    if (role === "sel") col = css("--select");
-    else if (role === "touch") col = css("--series-1");
-    else if (byspider) col = css(SERIES[v.spider % SERIES.length]);
-    else col = v.patch ? kindCol[v.patch.kind] : mergeCol[v.merge.kind];
-    list.push({ v, col, faint: role === "other" });
-  }
-  const faintMany = list.length > 60000;
-  const shown = faintMany ? list.filter((b) => !b.faint) : list;
-  // Boxes: a patch's blocks in consecutive steps become one column; a
-  // merge's tile is one block.
-  const pkey = (b) => (b.v.patch ? b.v.patch.id : -1);
-  shown.sort((a, b) => pkey(a) - pkey(b) || a.v.y - b.v.y || a.v.x - b.v.x || a.v.z - b.v.z);
-  const boxes = [];
-  for (const b of shown) {
-    const last = boxes[boxes.length - 1];
-    if (b.v.patch && last && last.v.patch === b.v.patch && last.faint === b.faint && last.col === b.col && last.z1 + 1 === b.v.z) { last.z1 = b.v.z; continue; }
-    boxes.push({ v: b.v, col: b.col, faint: b.faint, x: b.v.x, y: b.v.y, z0: b.v.z, z1: b.v.z });
-  }
-  // Painter's order for a camera looking down: far cells first, then
-  // bottom to top within a cell.
-  const gap = 0.08, dh = [];
-  for (let i = 0; i < 4; i++) { const p = rot((i & 2 ? 0.5 - gap : -0.5 + gap), 0, (i & 1 ? 0.5 - gap : -0.5 + gap)); dh.push([p[0] * sc, -p[1] * sc]); }
-  const up = hs * cp * sc; // screen height of one step
-  for (const b of boxes) {
-    const c = proj(b.x + 0.5, (b.z0 - t0) * hs, b.y + 0.5);
-    b.bx = c[0]; b.by = c[1]; b.h = (b.z1 - b.z0 + 1) * up;
-    b.depth = rot(b.x + 0.5 - cx0, 0, b.y + 0.5 - cy0)[2];
-  }
-  boxes.sort((a, b) => b.depth - a.depth || a.z0 - b.z0);
-  const vis = FACES.filter((f) => rot(...f.n)[2] < 0);
-  // The time axis at the far corner, behind the blocks.
-  const far = [[0, 0], [W, 0], [W, H], [0, H]].sort((p, q) => rot(q[0] - cx0, 0, q[1] - cy0)[2] - rot(p[0] - cx0, 0, p[1] - cy0)[2])[0];
-  const a0 = proj(far[0], 0, far[1]), a1 = proj(far[0], NS * hs, far[1]);
-  g.lineWidth = 1; g.strokeStyle = css("--text-secondary");
-  g.beginPath(); g.moveTo(a0[0], a0[1]); g.lineTo(a1[0], a1[1]); g.stroke();
-  const corner = (b, i) => [b.bx + dh[((i >> 1) & 2) | (i & 1)][0], b.by + dh[((i >> 1) & 2) | (i & 1)][1] - (i & 2 ? b.h : 0)];
-  for (const b of boxes) {
-    g.globalAlpha = b.faint ? 0.08 : 1;
-    for (const f of vis) {
-      g.beginPath();
-      let q = corner(b, f.c[0]); g.moveTo(q[0], q[1]);
-      for (let k = 1; k < 4; k++) { q = corner(b, f.c[k]); g.lineTo(q[0], q[1]); }
-      g.closePath();
-      g.fillStyle = shade(b.col, f.f);
-      g.fill();
-    }
-  }
-  g.globalAlpha = 1;
-  const solid = boxes.filter((b) => !b.faint);
-  for (const b of solid) b.hull = convexHull(Array.from({ length: 8 }, (_, i) => corner(b, i)));
-  const sw = (c, t) => `<span><i class="sw" style="background:${c}"></i>${t}</span>`;
-  let leg = sel != null
-    ? sw("var(--select)", `spider ${sel}: its cells`) + sw("var(--series-1)", `other spiders' lane cells piped to it`) + (ghost ? `<span>faint: everything else</span>` : "")
-    : byspider ? `<span>one colour per spider (colours repeat every 8)</span>`
-    : sw("var(--patch)", "slot cell") + sw("var(--series-1)", "input, lane cells") + sw("var(--series-7)", "output") + sw("var(--series-2)", "S fix, T port");
-  leg += `<span class="muted">${solid.length.toLocaleString()} blocks${faintMany ? "; too many to draw the others faintly" : ""}</span>`;
-  Object.assign(C, { solid, legend: leg, a0, a1 });
-  view.v3cache = C;
-  g = main;
-  }
-  g.drawImage(C.img, 0, 0, w, h);
-  view.v3geo = { shown: C.solid };
-  if (view.v3legendSet !== C.legend) { view.v3legend.innerHTML = C.legend; view.v3legendSet = C.legend; }
-  // The current step as a plane outline, and the axis labels.
-  if (S.step >= t0 && S.step <= t1) {
-    const t = (S.step - t0 + 1) * hs, pts = [proj(0, t, 0), proj(W, t, 0), proj(W, t, H), proj(0, t, H)];
-    g.lineWidth = 1.5; g.strokeStyle = css("--select"); g.setLineDash([5, 4]);
-    g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (const q of pts.slice(1)) g.lineTo(q[0], q[1]); g.closePath(); g.stroke();
-    g.setLineDash([]);
-  }
-  g.lineWidth = 1;
-  g.fillStyle = css("--text-secondary"); g.font = "11px system-ui"; g.textAlign = "right"; g.textBaseline = "middle";
-  g.fillText(`step ${t0 - 1}`, C.a0[0] - 6, C.a0[1]); g.fillText(`step ${t1}`, C.a1[0] - 6, C.a1[1]);
-  g.textAlign = "left";
-  const lx = proj(W, 0, 0), ly = proj(0, 0, H);
-  g.fillText(`x (${W})`, lx[0] + 4, lx[1] + 8); g.fillText(`y (${H})`, ly[0] + 4, ly[1] + 8);
-}
-
-function convexHull(pts) {
-  const p = pts.map((q) => [q[0], q[1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const lo = [], hi = [];
-  for (const q of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
-  for (const q of [...p].reverse()) { while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
-  return lo.slice(0, -1).concat(hi.slice(0, -1));
-}
-function inHull(hull, x, y) {
-  for (let i = 0; i < hull.length; i++) {
-    const a = hull[i], b = hull[(i + 1) % hull.length];
-    if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) return false;
-  }
-  return true;
-}
-function hit3d(view, e) {
-  const G = view.v3geo; if (!G) return null;
-  const rect = view.v3.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
-  for (let i = G.shown.length - 1; i >= 0; i--) { const b = G.shown[i]; if (inHull(b.hull, x, y)) return b; }
-  return null;
-}
-function label3d(r, b) {
-  if (b.v.patch) return `step${b.z0 === b.z1 ? " " + b.z0 : `s ${b.z0}–${b.z1}`}\n` + patchLabel(r, b.v.patch);
-  return `step ${b.z0}, tile (${b.x}, ${b.y})\n` + mergeLabel(r, b.v.merge);
-}
-function wire3d(r, view, pickPatch) {
-  const cv = view.v3;
-  let drag = null;
-  cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, yaw: view.cam.yaw, pitch: view.cam.pitch, moved: false }; cv.setPointerCapture(e.pointerId); });
-  cv.addEventListener("pointermove", (e) => {
-    if (drag) {
-      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; cv.classList.add("dragging"); }
-      if (drag.moved) {
-        view.cam.yaw = drag.yaw + dx * 0.01;
-        view.cam.pitch = Math.max(-1.5, Math.min(-0.05, drag.pitch - dy * 0.01));
-        hideTip(); render(); return;
-      }
-    }
-    const b = hit3d(view, e); showTip(e, b && label3d(r, b));
-  });
-  cv.addEventListener("pointerup", (e) => {
-    const d = drag; drag = null; cv.classList.remove("dragging");
-    if (!d || d.moved) return;
-    const b = hit3d(view, e);
-    if (!b) return;
-    if (b.v.patch) pickPatch(b.v.patch); else { S.patch = null; S.spider = b.v.spider; render(); }
-  });
-  cv.addEventListener("mouseleave", hideTip);
-  cv.addEventListener("wheel", (e) => { e.preventDefault(); view.cam.zoom = Math.max(0.3, Math.min(8, view.cam.zoom * Math.exp(-e.deltaY * 0.0015))); render(); }, { passive: false });
-  for (const k of ["v3colour", "v3ghost", "v3cut"]) view[k].addEventListener("change", render);
-  view.v3reset.addEventListener("click", () => { view.cam.yaw = 0.65; view.cam.pitch = -0.55; view.cam.zoom = 1; render(); });
-}
-
-function drawTimeline(r, view) {
-  const cv = view.tl, w = cv.parentElement.clientWidth - 2;
-  const ports = r.factories.length, N = Math.max(r.N, 1);
-  const bandH = 46, left = 34, top = 8;
-  const h = top + Math.max(1, ports) * (bandH + 10) + 26 + 20;
-  const g = setupCanvas(cv, w, h);
-  const sx = (w - left - 6) / N, X = (s) => left + (s - 1) * sx;
-  view.tlGeo = { left, top, bandH, sx, N, ports };
-  g.font = "10px system-ui"; g.textBaseline = "middle";
-  for (let i = 0; i < ports; i++) {
-    const f = r.factories[i], y0 = top + i * (bandH + 10), maxS = Math.max(1, f.storage);
-    const Y = (v) => y0 + bandH - (v / maxS) * (bandH - 12);
-    g.strokeStyle = css("--grid"); g.lineWidth = 1; g.beginPath(); g.moveTo(left, Y(0) + 0.5); g.lineTo(w - 6, Y(0) + 0.5); g.stroke();
-    g.fillStyle = css("--series-1"); g.globalAlpha = 0.25;
-    for (let s = 1; s <= N; s++) { const v = f.stock[s] ?? 0; g.fillRect(X(s), Y(v), sx, Y(0) - Y(v)); }
-    g.globalAlpha = 1; g.strokeStyle = css("--series-1"); g.lineWidth = 2; g.beginPath();
-    for (let s = 1; s <= N; s++) { const v = f.stock[s] ?? 0; if (s === 1) g.moveTo(X(s), Y(v)); else g.lineTo(X(s), Y(v)); g.lineTo(X(s) + sx, Y(v)); }
-    g.stroke();
-    g.fillStyle = css("--text-secondary"); g.textAlign = "right"; g.fillText("T" + i, left - 6, y0 + bandH / 2);
-    for (const tp of r.tPieces) {
-      if (tp.port !== i) continue;
-      const sel = S.spider === tp.spider;
-      g.fillStyle = sel ? css("--select") : css("--text-primary");
-      g.beginPath(); g.arc(X(tp.step) + sx / 2, y0 + 5, sel ? 5 : 4, 0, 2 * Math.PI); g.fill();
-    }
-  }
-  // Fix steps row.
-  const fy = top + Math.max(1, ports) * (bandH + 10) + 6;
-  g.fillStyle = css("--text-secondary"); g.textAlign = "right"; g.fillText("fix", left - 6, fy + 6);
-  for (const fx of r.fixes) { g.fillStyle = S.spider === fx.spider ? css("--select") : css("--series-2"); g.fillRect(X(fx.step) + Math.max(0, sx / 2 - 1.5), fy, 3, 12); }
-  view.tlGeo.fy = fy;
-  g.textAlign = "center"; g.fillStyle = css("--text-secondary"); g.textBaseline = "top";
-  const tickEvery = niceStep(N / Math.max(2, Math.floor((w - left) / 70)));
-  for (let s = tickEvery; s <= N; s += tickEvery) g.fillText(s, X(s) + sx / 2, fy + 18);
-  if (S.step >= 1) { g.strokeStyle = css("--select"); g.lineWidth = 2; g.beginPath(); g.moveTo(X(S.step) + sx / 2, top - 4); g.lineTo(X(S.step) + sx / 2, fy + 14); g.stroke(); }
-}
-function timelineHit(r, view, e) {
-  const G = view.tlGeo, rect = view.tl.getBoundingClientRect();
-  const x = e.clientX - rect.left, y = e.clientY - rect.top;
-  const s = Math.max(1, Math.min(G.N, Math.floor((x - G.left) / G.sx) + 1));
-  const near = (st) => Math.abs((G.left + (st - 0.5) * G.sx) - x) <= Math.max(5, G.sx / 2);
-  for (const tp of r.tPieces) { const y0 = G.top + tp.port * (G.bandH + 10) + 5; if (near(tp.step) && Math.abs(y - y0) <= 7) return { step: s, t: tp }; }
-  for (const fx of r.fixes) if (near(fx.step) && y >= G.fy - 3 && y <= G.fy + 15) return { step: s, fix: fx };
-  return { step: s };
-}
-
-function drawMeasures(r, view) {
-  const M = r.measures, f = (x, d = 0) => (x == null ? "–" : Number(x).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d }));
-  const rows = [
-    ["Volume V = W·H·N", f(M.V)], ["Board W × H", `${M.W} × ${M.H}`], ["Time steps N", f(M.N) + (M.complete ? "" : " (partial run)")],
-    r.sch.placement ? ["Lane regions (spider · step) · with a fix", `${f(M.merges)} · ${M.fix}`] : ["Merges (pieces · splits · moves · fixes)", `${f(M.merges)} (${M.piece} · ${M.split} · ${M.move} · ${M.fix})`],
-    ["Slots in use: peak / ever used / total", `${M.peak} / ${M.slotsEverUsed} / ${M.slots}`], ["Slots in use at this step", f(r.slotsUsed[S.step] ?? 0)],
-    ["T states · T ports · S sources", `${M.nT} · ${M.tPorts} · ${M.sSources}`], ["T-port density ρT = NT / (2(W+H)N)", M.rho ? M.rho.toExponential(3) : "–"],
-    ["T floor · N / T floor", `${f(M.tFloor)} · ${M.ratio == null ? "–" : f(M.ratio, 2)}`],
-    ["Settings", `${M.freeMagic ? "free magic" : "factory rates"}, ${M.fixes} fixes`],
-  ];
-  view.measures.innerHTML = "<table><tbody>" + rows.map(([a, b]) => `<tr><th scope="row">${a}</th><td class="num">${b}</td></tr>`).join("") + "</tbody></table>";
-  // Slots in use over time.
-  const cv = view.slots, w = cv.parentElement.clientWidth - 2, h = 90, N = Math.max(r.N, 1), left = 34, top = 6, bottom = 18;
-  const g = setupCanvas(cv, w, h), maxV = Math.max(1, M.slots);
-  const X = (s) => left + ((s - 1) / Math.max(1, N - 1)) * (w - left - 8), Y = (v) => top + (1 - v / maxV) * (h - top - bottom);
-  view.slotsGeo = { left, w, N, X, Y };
-  g.strokeStyle = css("--grid"); g.lineWidth = 1;
-  for (const v of [0, maxV]) { g.beginPath(); g.moveTo(left, Y(v) + 0.5); g.lineTo(w - 8, Y(v) + 0.5); g.stroke(); }
-  g.fillStyle = css("--text-secondary"); g.font = "10px system-ui"; g.textAlign = "right"; g.textBaseline = "middle";
-  g.fillText(maxV, left - 5, Y(maxV)); g.fillText(0, left - 5, Y(0));
-  g.strokeStyle = css("--series-1"); g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
-  for (let s = 1; s <= N; s++) { const v = r.slotsUsed[s] ?? 0; s === 1 ? g.moveTo(X(s), Y(v)) : g.lineTo(X(s), Y(v)); }
-  g.stroke();
-  if (S.step >= 1) {
-    g.strokeStyle = css("--select"); g.lineWidth = 1.5; g.beginPath(); g.moveTo(X(S.step), top); g.lineTo(X(S.step), h - bottom); g.stroke();
-    g.fillStyle = css("--select"); g.beginPath(); g.arc(X(S.step), Y(r.slotsUsed[S.step] ?? 0), 4, 0, 2 * Math.PI); g.fill();
-  }
+  const step = Math.max(1, Math.min(G.N, s));
+  if (row < 0 || row >= G.rows) return { step };
+  const t = r.rows[row], c = r.layers[step].get(t);
+  return { step, t, spider: c ? c.v : null };
 }
 
 function drawStepTable(r, view) {
-  const ms = r.mergesByStep.get(S.step) || [];
-  const series = SERIES.map(css);
   if (S.step === 0) { view.stepTable.innerHTML = `<p class="muted">Step 0 is the start: only the input qubits are on the board. Spider cells begin in step 1.</p>`; return; }
-  if (!ms.length) {
-    const closing = r.sch.closes.filter((c) => c.step === S.step).map((c) => c.spider);
-    view.stepTable.innerHTML = `<p class="muted">No lane cells in step ${S.step}.${closing.length ? ` Ending this step: spider${closing.length > 1 ? "s" : ""} ${closing.join(", ")}.` : ""}</p>`;
-    return;
+  const L = r.layers[S.step] || new Map(), by = new Map();
+  for (const [t, c] of L) {
+    if (!by.has(c.v)) by.set(c.v, { slots: 0, lanes: 0, wires: [], inj: [] });
+    by.get(c.v)[r.tiles[t] === "S" ? "slots" : "lanes"]++;
   }
-  view.stepTable.innerHTML = `<table><thead><tr><th></th><th>#</th><th>kind</th><th>spider</th><th>lane cells</th><th>pipes to slot cells</th><th>injection</th><th>wires</th></tr></thead><tbody>` +
-    ms.map((m) => `<tr data-spider="${m.owner}"><td><span class="sw" style="background:${series[m.slot]}"></span></td><td>${m.index}</td><td>${m.kind}</td><td><a href="#" data-spider="${m.owner}">${m.owner}</a></td><td class="num">${m.region.length}</td><td>${m.contacts.map((c) => `<a href="#" data-patch="${c.patch}">cells ${c.patch}</a> <span style="color:${c.edge === "hadamard" ? "var(--hadamard)" : "var(--plain)"}">${c.edge === "hadamard" ? "H" : "plain"}</span>`).join(", ")}</td><td>${[m.t_port != null ? "T" + m.t_port : "", m.s_source != null ? "S" + m.s_source : ""].filter(Boolean).join(" ")}</td><td>${m.realises.map((x) => Object.entries(x).map(([a, b]) => a + " " + b)[0]).join(", ")}</td></tr>`).join("") + "</tbody></table>";
+  for (const p of r.pipes[S.step] || []) if (p.wire != null) { const [a] = r.wires[p.wire]; if (by.has(a)) by.get(a).wires.push(`${p.wire}${p.had ? " H" : ""}`); }
+  for (const x of r.inj[S.step] || []) if (by.has(x.spider)) by.get(x.spider).inj.push(x.kind === "fix" ? `fix S${x.source}` : `${x.kind}${x.source}`);
+  if (!by.size) { view.stepTable.innerHTML = `<p class="muted">No spider cells in step ${S.step}.</p>`; return; }
+  const ending = [...by.keys()].filter((v) => r.lastStep[v] === S.step && spiderStatus(r, v, S.step + 1) === "closed");
+  view.stepTable.innerHTML = `<table><thead><tr><th></th><th>spider</th><th class="num">slot cells</th><th class="num">lane cells</th><th>wires (H: Hadamard)</th><th>injections</th></tr></thead><tbody>` +
+    [...by.entries()].sort((a, b) => a[0] - b[0]).map(([v, x]) => `<tr><td><span class="sw" style="background:var(${colourOf(v)})"></span></td><td><a href="#" data-spider="${v}">${v}</a>${ending.includes(v) ? " <span class=\"muted\">ends</span>" : ""}</td><td class="num">${x.slots}</td><td class="num">${x.lanes}</td><td>${x.wires.join(", ")}</td><td>${x.inj.join(" ")}</td></tr>`).join("") + "</tbody></table>";
 }
 
 // The schedule's lattice-surgery instructions for the current step.
 function drawInstructions(r, view) {
   if (!Array.isArray(r.sch.instructions)) {
     view.instrhead.textContent = "";
-    view.instr.innerHTML = `<p class="muted">This file has no instructions (an older volume file). <code>weave-schedule</code> writes its schedule.</p>`;
+    view.instr.innerHTML = `<p class="muted">This file has no instructions.</p>`;
     return;
   }
   const lines = r.instr.get(S.step) || [];
@@ -1106,36 +598,20 @@ function drawInstructions(r, view) {
 }
 
 function drawSelection(r, view) {
-  const el = view.selection;
   const lines = [];
-  if (S.patch && S.patch.run === view.ri) {
-    const p = r.patches[S.patch.id];
-    if (p) {
-      lines.push(`<b>Slot cells ${p.id}</b>: ${p.kind === "holder" ? "cells" : p.kind} of spider <a href="#" data-spider="${p.spider}">${p.spider}</a>${p.wire != null ? `, tagged wire ${p.wire}` : ""}${p.qubit != null ? `, qubit ${p.qubit}` : ""} at (${p.tile[0]}, ${p.tile[1]})`);
-      const hist = [];
-      hist.push({ step: Math.max(1, p.created), text: p.kind === "input" ? "on the board from the start" : "" });
-      for (const ev of p.events) {
-        if (ev.open) { hist[0].text = "opened in |+⟩ (Open)"; continue; }
-        if (ev.close) { hist.push({ step: ev.step, text: "measured out at the end of the step (Close)" }); continue; }
-        const m = r.sch.merges[ev.merge];
-        if (ev.effect === "create" && !hist[0].text) hist[0].text = `created by merge ${m.index} (${m.kind} of ${m.owner})`;
-        else hist.push({ step: ev.step, text: `piped to spider ${m.owner}'s cells, ${ev.edge === "hadamard" ? "Hadamard pipe" : "plain pipe"}` });
-      }
-      if (p.removed == null) hist.push({ step: Math.max(r.N, 1), text: "still on the board at the end" });
-      lines.push(`<ol class="hist">${hist.map((h) => `<li data-step="${h.step}">step ${h.step}: ${h.text || "created"}</li>`).join("")}</ol>`);
-    }
+  if (S.tile && S.tile.run === view.ri) {
+    const t = S.tile.t, own = [];
+    for (let s = 1; s <= r.N; s++) { const c = r.layers[s].get(t); if (c && (!own.length || own[own.length - 1].v !== c.v || own[own.length - 1].z !== s - 1)) own.push({ v: c.v, a: s, z: s }); else if (c) own[own.length - 1].z = s; }
+    lines.push(`<b>Tile (${t % r.W}, ${Math.floor(t / r.W)})</b>: ` + (own.length ? own.map((o) => `spider <a href="#" data-spider="${o.v}">${o.v}</a> in steps <a href="#" data-step="${o.a}">${o.a}</a>–${o.z}`).join("; ") : "never used"));
   }
   if (S.spider != null && S.spider < r.n) {
-    const v = S.spider;
-    const ms = r.ownerMerges[v].map((i) => r.sch.merges[i]);
-    const holders = r.patches.filter((p) => p.spider === v && p.kind === "holder");
-    const copies = r.patches.filter((p) => p.spider === v && p.kind === "copy");
-    const t = r.tPieces.find((x) => x.spider === v), fx = r.fixes.find((x) => x.spider === v);
-    lines.push(`<b>Spider ${v}</b>: phase ${r.k[v]}π/4, ${spiderStatus(r, v, S.step)}; ${r.openStep[v] != null ? `opened in step <a href="#" data-step="${r.openStep[v]}">${r.openStep[v]}</a>` : "never opened"}, ${r.closeStep[v] != null ? `closed in step <a href="#" data-step="${r.closeStep[v]}">${r.closeStep[v]}</a>` : "not closed"}${t ? `; T piece in step <a href="#" data-step="${t.step}">${t.step}</a>` : ""}${fx ? `, fix in step <a href="#" data-step="${fx.step}">${fx.step}</a>` : ""}.`);
-    lines.push(`Lane cells in steps: ${ms.length ? ms.map((m) => `<a href="#" data-step="${m.step}">${m.kind}@${m.step}</a>`).join(" ") : "none"}`);
-    lines.push(`Slot cells: ${holders.map((p) => `<a href="#" data-patch="${p.id}">${p.id}</a>`).join(" ") || "none"}`);
+    const v = S.spider, st = r.stepsOf[v];
+    const inj = r.injOf[v].map((x) => `${x.kind === "fix" ? "fix" : x.kind} in step <a href="#" data-step="${x.step}">${x.step}</a>`).join(", ");
+    lines.push(`<b>Spider ${v}</b>: phase ${r.k[v]}π/4, ${spiderStatus(r, v, S.step)}; ${r.cellsOf[v]} cells` +
+      (st.length ? `, steps <a href="#" data-step="${st[0]}">${st[0]}</a>–<a href="#" data-step="${r.lastStep[v]}">${r.lastStep[v]}</a>` : "") + (inj ? `; ${inj}` : "") + ".");
+    lines.push(`Cells in steps: ${st.map((s) => `<a href="#" data-step="${s}">${s}</a>`).join(" ") || "none"}`);
   }
-  el.innerHTML = lines.length ? lines.map((l) => (l.startsWith("<ol") ? l : `<p style="margin:4px 0">${l}</p>`)).join("") : `<p class="muted">Click a cell, a spider or a T marker to follow it across steps and views.</p>`;
+  view.selection.innerHTML = lines.length ? lines.map((l) => `<p style="margin:4px 0">${l}</p>`).join("") : `<p class="muted">Click a cell, a tile or a spider to follow it across steps and views.</p>`;
 }
 
 function drawFindings(r, view) {
@@ -1161,69 +637,49 @@ function buildViews() {
   S.runs.forEach((r, ri) => {
     const col = document.createElement("section");
     col.className = "run";
+    const T = r.factories.length;
     col.innerHTML = `
-      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps${r.sch.complete ? "" : " (partial)"} · blocks: cells on slots; shaded: cells on lanes</span></div>
+      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps, volume ${(r.sch.volume ?? 0).toLocaleString()}, ${T} T factor${T === 1 ? "y" : "ies"}${T ? ` (period ${r.factories[0].period})` : ""}, ${r.sSrc.size} S source${r.sSrc.size === 1 ? "" : "s"}</span></div>
       <div class="card wide" data-k="findings"></div>
       <div class="card wide"><h2>Board <span class="muted">step <span data-k="bstep"></span></span></h2><div style="overflow:auto"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--patch)"></i>spider cell on a slot (number: spider)</span><span>▶ input</span><span>o output</span><span><i class="sw line" style="background:var(--plain)"></i>plain pipe</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--hadamard) 0 4px,transparent 4px 6px)"></i>Hadamard pipe</span><span>shaded: spider cells on lanes, dashed: S fix</span><span>T port stock·countdown</span></div>
+        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>a spider's cells (number: spider; lighter on lanes)</span><span><i class="sw line" style="background:var(--plain)"></i>plain pipe</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--hadamard) 0 4px,transparent 4px 6px)"></i>Hadamard pipe</span><span><i class="sw" style="background:var(--series-4)"></i>T factory (solid: full) · T port: steps until full</span><span><i class="sw line" style="background:var(--series-3)"></i>S state</span><span>▶ input · dashed: output</span></div>
         <div data-k="steptable" style="margin-top:8px"></div></div>
       <div class="card wide"><h2>Schedule <span class="muted" data-k="instrhead"></span></h2><div data-k="instr"></div></div>
       <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
       <div class="card"><h2>Diagram <span class="muted">running · done · not started</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--text-primary);border-radius:50%;width:8px;height:8px"></i>input / output</span><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>not started</span><span><i class="sw" style="background:var(--open);border-radius:50%"></i>open</span><span><i class="sw" style="background:var(--closed);border-radius:50%"></i>closed</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire realised</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard</span><span>ring: has lane cells this step</span></div></div>
+        <div class="legend"><span><i class="sw" style="background:var(--text-primary);border-radius:50%;width:8px;height:8px"></i>input / output</span><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>not started</span><span><i class="sw" style="background:var(--open);border-radius:50%"></i>started</span><span><i class="sw" style="background:var(--closed);border-radius:50%"></i>ended</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire made</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard</span><span>ring: has cells this step</span></div></div>
       <div class="card wide"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div style="overflow:auto"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
         <div class="legend" data-k="circlegend"><span><i class="sw" style="background:var(--series-2)"></i>T / T† gate</span><span><i class="sw" style="border:1.5px solid var(--text-primary)"></i>other single-qubit gate</span><span>● control, ⊕ target</span><span class="muted">The circuit as given to the front end; the diagram above is its simplified form.</span></div></div>
-      <div class="card wide"><h2>Spacetime <span class="muted" data-k="sthead">slots × steps</span></h2><div class="scroll"><canvas data-k="st" aria-label="Slot occupancy over time"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>input</span><span><i class="sw" style="background:var(--patch)"></i>spider cells</span><span><i class="sw" style="background:var(--series-7)"></i>output</span><span>ticks: pipes to lane cells</span></div></div>
-      <div class="card wide"><h2>3D spacetime <span class="muted" data-k="v3head">board × steps, time going up</span></h2>
-        <div class="v3-bar">
-          <label>Colour <select data-k="v3colour"><option value="kind">by patch and merge kind</option><option value="spider">by spider</option></select></label>
-          <label><input type="checkbox" data-k="v3ghost" checked> Show other spiders faintly</label>
-          <label><input type="checkbox" data-k="v3cut"> Build up to the current step</label>
-          <button data-k="v3reset">Reset view</button>
-          <span class="muted">Drag to turn, scroll to zoom, click a block to select its spider.</span>
-        </div>
-        <div><canvas data-k="v3" aria-label="3D spacetime: board tiles over steps"></canvas></div>
-        <div class="legend" data-k="v3legend"></div></div>
-      <div class="card"><h2>T timeline <span class="muted">stock at the start of each step</span></h2><div><canvas data-k="tl" aria-label="T factory stock, T pieces and fixes"></canvas></div>
-        <div class="legend"><span><i class="sw line" style="background:var(--series-1)"></i>stock</span><span>● T piece</span><span><i class="sw" style="background:var(--series-2);width:4px"></i>fix merge</span></div></div>
-      <div class="card"><h2>Measures</h2><div data-k="measures"></div><div style="margin-top:6px"><span class="muted">Slots in use per step</span><canvas data-k="slots" aria-label="Slots in use per step"></canvas></div></div>`;
+      <div class="card wide"><h2>Spacetime <span class="muted" data-k="sthead">tiles × steps</span></h2><div class="scroll"><canvas data-k="st" aria-label="Tile use over time"></canvas></div>
+        <div class="legend"><span>each row a tile, each column a step, coloured by the spider owning the cell</span></div></div>`;
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
-    const view = { circuit: q("circuit"), circhead: q("circhead"), circlegend: q("circlegend"), sthead: q("sthead"), v3: q("v3"), v3head: q("v3head"), v3legend: q("v3legend"), v3colour: q("v3colour"), v3ghost: q("v3ghost"), v3cut: q("v3cut"), v3reset: q("v3reset"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 }, ri, col, board: q("board"), diagram: q("diagram"), st: q("st"), tl: q("tl"), slots: q("slots"), measures: q("measures"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep"), instr: q("instr"), instrhead: q("instrhead") };
+    const view = { ri, col, circuit: q("circuit"), circhead: q("circhead"), circlegend: q("circlegend"), sthead: q("sthead"), board: q("board"), diagram: q("diagram"), st: q("st"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep"), instr: q("instr"), instrhead: q("instrhead") };
     views.push(view);
     wireView(r, view);
   });
 }
 
 function wireView(r, view) {
-  const pickPatch = (p) => { S.patch = p ? { run: view.ri, id: p.id } : null; if (p) S.spider = p.spider; render(); };
+  const pick = (t, spider) => { S.tile = t != null ? { run: view.ri, t } : null; S.spider = spider; render(); };
   view.board.addEventListener("mousemove", (e) => { const h = boardHit(r, view, e); showTip(e, h && boardTip(r, h)); });
   view.board.addEventListener("mouseleave", hideTip);
-  view.board.addEventListener("click", (e) => { const h = boardHit(r, view, e); if (!h) return; if (h.patch) pickPatch(h.patch); else if (h.merge) { S.patch = null; S.spider = h.merge.owner; render(); } });
+  view.board.addEventListener("click", (e) => { const h = boardHit(r, view, e); if (h) pick(h.t, h.spider); });
   view.diagram.addEventListener("mousemove", (e) => { const v = diagramHit(r, view, e); showTip(e, v != null && spiderTip(r, v)); });
   view.diagram.addEventListener("mouseleave", hideTip);
-  view.diagram.addEventListener("click", (e) => { const v = diagramHit(r, view, e); S.patch = null; S.spider = v; render(); });
+  view.diagram.addEventListener("click", (e) => { S.tile = null; S.spider = diagramHit(r, view, e); render(); });
   view.circuit.addEventListener("mousemove", (e) => { const gt = circuitHit(r, view, e); showTip(e, gt && `${gt.name}${gt.param ? "(" + gt.param + ")" : ""} on ${gt.qubits.map((q) => "q" + q).join(", ")}`); });
   view.circuit.addEventListener("mouseleave", hideTip);
-  view.st.addEventListener("mousemove", (e) => { const h = spacetimeHit(r, view, e); showTip(e, h && h.patch ? `step ${h.step}\n` + patchLabel(r, h.patch) : h && `step ${h.step}`); });
+  view.st.addEventListener("mousemove", (e) => { const h = spacetimeHit(r, view, e); showTip(e, h && (h.t != null && h.spider != null ? `step ${h.step}\n` + cellLabel(r, h.t, h.step) : `step ${h.step}`)); });
   view.st.addEventListener("mouseleave", hideTip);
-  view.st.addEventListener("click", (e) => { const h = spacetimeHit(r, view, e); if (!h) return; S.step = h.step; if (h.patch) pickPatch(h.patch); else render(); });
-  wire3d(r, view, pickPatch);
-  view.tl.addEventListener("mousemove", (e) => { const h = timelineHit(r, view, e); showTip(e, h.t ? `T piece of spider ${h.t.spider}, step ${h.t.step}, port ${h.t.port}` : h.fix ? `fix of spider ${h.fix.spider}, step ${h.fix.step}` : `step ${h.step}: ` + r.factories.map((f, i) => `T${i} stock ${f.stock[h.step] ?? 0}`).join(", ")); });
-  view.tl.addEventListener("mouseleave", hideTip);
-  view.tl.addEventListener("click", (e) => { const h = timelineHit(r, view, e); S.step = h.step; if (h.t || h.fix) { S.spider = (h.t || h.fix).spider; S.patch = null; } render(); });
-  view.slots.addEventListener("mousemove", (e) => { const G = view.slotsGeo, x = e.clientX - view.slots.getBoundingClientRect().left; const s = Math.max(1, Math.min(G.N, Math.round(1 + ((x - G.left) / (G.w - G.left - 8)) * (G.N - 1)))); showTip(e, `step ${s}: ${r.slotsUsed[s] ?? 0} slots in use`); });
-  view.slots.addEventListener("mouseleave", hideTip);
-  view.slots.addEventListener("click", (e) => { const G = view.slotsGeo, x = e.clientX - view.slots.getBoundingClientRect().left; S.step = Math.max(1, Math.min(G.N, Math.round(1 + ((x - G.left) / (G.w - G.left - 8)) * (G.N - 1)))); render(); });
+  view.st.addEventListener("click", (e) => { const h = spacetimeHit(r, view, e); if (!h) return; S.step = h.step; if (h.t != null) pick(h.t, h.spider); else render(); });
   view.col.addEventListener("click", (e) => {
-    const a = e.target.closest("[data-spider],[data-patch],[data-step],[data-finding]");
-    if (!a || a.tagName === "TR") return;
+    const a = e.target.closest("[data-spider],[data-step],[data-finding]");
+    if (!a) return;
     e.preventDefault();
     if (a.dataset.finding != null) return gotoFinding(view.ri, +a.dataset.finding);
     if (a.dataset.step != null) S.step = +a.dataset.step;
-    if (a.dataset.spider != null) { S.spider = +a.dataset.spider; S.patch = null; }
-    if (a.dataset.patch != null) { const p = r.patches[+a.dataset.patch]; S.patch = { run: view.ri, id: p.id }; S.spider = p.spider; if (!aliveAt(p, S.step)) S.step = Math.max(1, p.created); }
+    if (a.dataset.spider != null) { S.spider = +a.dataset.spider; S.tile = null; }
     render();
   });
 }
@@ -1231,9 +687,7 @@ function wireView(r, view) {
 function gotoFinding(ri, i) {
   const r = S.runs[ri], f = r.findings[i];
   S.fault = { run: ri, index: i };
-  if (f.at.step != null) S.step = Math.max(1, Math.min(S.maxStep, f.at.step));
-  if (f.at.spider != null) S.spider = f.at.spider;
-  S.patch = f.at.patch != null ? { run: ri, id: f.at.patch } : null;
+  if (f.at.spider != null) { S.spider = f.at.spider; S.step = Math.max(1, r.firstStep[f.at.spider] ?? 1); }
   render();
 }
 
@@ -1247,19 +701,19 @@ function renderNow() {
   $("step-slider").max = S.maxStep; $("step-slider").value = S.step;
   $("step-num").max = S.maxStep; $("step-num").value = S.step;
   $("step-of").textContent = `of ${S.maxStep}`;
-  $("sel-info").textContent = S.spider != null ? `spider ${S.spider}${S.patch ? `, patch ${S.patch.id}` : ""} selected` : "";
+  $("sel-info").textContent = S.spider != null ? `spider ${S.spider} selected` : "";
   S.runs.forEach((r, i) => {
     const v = views[i];
     if (!v) return;
     v.bstep.textContent = S.step === 0 ? "0: start (empty board, inputs initialised)" : S.step > r.N && r.N > 0 ? `${S.step} (after the end of this run)` : S.step;
-    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawInstructions(r, v); drawSelection(r, v); drawDiagram(r, v); drawCircuit(r, v); drawSpacetime(r, v); draw3d(r, v); drawTimeline(r, v); drawMeasures(r, v);
+    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawInstructions(r, v); drawSelection(r, v); drawDiagram(r, v); drawCircuit(r, v); drawSpacetime(r, v);
   });
 }
 
 function setRuns(list) {
-  S.runs = list.map((x) => buildRun(x.name, x.volume ?? x.schedule, x.findings ?? null));
+  S.runs = list.map((x) => buildRun(x.name, x.schedule, x.findings ?? null));
   S.maxStep = Math.max(1, ...S.runs.map((r) => r.N));
-  S.step = 0; S.spider = null; S.patch = null; S.fault = null;
+  S.step = 0; S.spider = null; S.tile = null; S.fault = null;
   buildViews();
   const ri = S.runs.findIndex((r) => r.findings && r.findings.length);
   if (ri >= 0) gotoFinding(ri, 0); else render();
@@ -1272,7 +726,6 @@ function loadFiles(files) {
       try {
         const j = JSON.parse(t);
         if (j.format === "lattice-viz") runs.push(...j.runs);
-        else if (j.format === "lattice-volume") runs.push({ name, volume: j });
         else if (j.format === "lattice-schedule" && Array.isArray(j.spiders)) runs.push({ name, schedule: j });
         else throw new Error("not a schedule (lattice-schedule version 3) file");
       } catch (e) { alert(`${name}: ${e.message}`); }
@@ -1288,7 +741,7 @@ $("prev").onclick = () => { S.step--; render(); };
 $("next").onclick = () => { S.step++; render(); };
 $("step-slider").oninput = (e) => { S.step = +e.target.value; render(); };
 $("step-num").onchange = (e) => { S.step = +e.target.value; render(); };
-$("clear-sel").onclick = () => { S.spider = null; S.patch = null; S.fault = null; render(); };
+$("clear-sel").onclick = () => { S.spider = null; S.tile = null; S.fault = null; render(); };
 function togglePlay() {
   if (S.playing) { clearInterval(S.playing); S.playing = null; $("play").textContent = "▶"; return; }
   if (S.step >= S.maxStep) S.step = 0;
@@ -1308,7 +761,7 @@ document.addEventListener("keydown", (e) => {
   const k = e.key;
   if (k === "ArrowRight") S.step++; else if (k === "ArrowLeft") S.step--;
   else if (k === "Home") S.step = 0; else if (k === "End") S.step = S.maxStep;
-  else if (k === "Escape") { S.spider = null; S.patch = null; S.fault = null; }
+  else if (k === "Escape") { S.spider = null; S.tile = null; S.fault = null; }
   else if (k === " ") { togglePlay(); } else return;
   e.preventDefault(); render();
 });
