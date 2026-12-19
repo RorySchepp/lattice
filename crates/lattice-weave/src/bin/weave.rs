@@ -353,17 +353,11 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                     serde_json::from_str(&text).map_err(|e| format!("{f}: {e}"))?;
                 let key = match v["format"].as_str() {
                     Some("lattice-volume") => "volume",
-                    Some("lattice-schedule") if layers => "schedule",
-                    Some("lattice-schedule") => {
-                        return Err(format!(
-                            "{f}: the 3D view needs the placement (lattice-volume) file; \
-                             a schedule opens with --layers"
-                        ))
-                    }
+                    Some("lattice-schedule") if v["spiders"].is_array() => "schedule",
                     _ => {
                         return Err(format!(
-                        "{f}: not a schedule (lattice-schedule) or placement (lattice-volume) file"
-                    ))
+                            "{f}: not a schedule (lattice-schedule version 3) or placement (lattice-volume) file"
+                        ))
                     }
                 };
                 vols.push(serde_json::json!({ "name": f, key: v }));
@@ -371,7 +365,13 @@ fn run(cmd: Cmd) -> Result<bool, String> {
             let page = if layers {
                 viz_page_values(vols)?
             } else {
-                volume_page(&vols[0]["volume"])
+                // A schedule holds the whole volume: the 3D view reads it as one.
+                let r = &vols[0];
+                volume_page(if r["volume"].is_null() {
+                    &r["schedule"]
+                } else {
+                    &r["volume"]
+                })
             };
             fs::write(&output, page).map_err(|e| format!("{output}: {e}"))?;
             eprintln!("viewer written to {output}");

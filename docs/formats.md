@@ -114,37 +114,35 @@ embedded, so a volume file can be checked alone.
 meaning (the volume read as a ZX diagram equals the input diagram). With
 `--json` it prints `{"file": ..., "findings": [{"rule", "message", "at"}]}`.
 
-## Schedule (`lattice-schedule`, version 2)
+## Schedule (`lattice-schedule`, version 3)
 
-The output: what the GUI makes for every placement, shows in its layer view
-and downloads with ↓. Written by `weave-schedule volume.json -o
-schedule.json` (`python/lattice_weave/schedule.py`), replayed by
-`weave-replay schedule.json` (`python/lattice_weave/schedule_replay.py`, which
-shares no code with the writer and reads only `instructions` and the
-circuit in `diagram.source.qasm`). Open it with `weave viz --layers
-schedule.json` or the layer viewer's Open button.
+The only file a user sees: the GUI makes one per compile, its viewers draw
+it, Check runs both checks on it, ↓ downloads it and Open reads it back.
+Written by `weave-schedule volume.json -o schedule.json`
+(`python/lattice_weave/schedule.py`). It holds everything a volume file
+does (below) plus the instructions, so the board, the layer view, the 3D
+view and the volume checker all read it directly:
 
 ```json
 {
-  "format": "lattice-schedule", "version": 2, "placement": true, "complete": true,
-  "steps": 7, "volume": 210, "fixes": "reserved", "operations": 542,
+  "format": "lattice-schedule", "version": 3,
+  "fixes": "reserved", "order": "greedy", "steps": 7, "volume": 210, "cells_used": 103, "splits": 4,
   "board": { "format": "lattice-board", ... },
   "diagram": { "format": "lattice-diagram", ... },
-  "patches": [{"id": 0, "kind": "input", "spider": 1, "tile": [0, 0], "created": 0, "removed": 2, "qubit": 0}],
-  "merges": [{"step": 1, "owner": 4, "kind": "piece", "region": [5, 6], "contacts": [...], "realises": [{"wire": 3}], "t_port": null, "s_source": null}],
-  "opens": [{"spider": 0, "step": 1}], "closes": [{"spider": 2, "step": 3}],
-  "blocks": [{"cell": [0, 0, 1], "spider": 0, "kind": "ZXZ"}],
+  "spiders": [...], "wires": [...], "injections": [...], "jobs": [...],
+  "operations": 542,
   "instructions": ["Step 1", "# block 0,0,1 of spider 0", "Input 0 1", ...]
 }
 ```
 
-* `patches`, `merges`, `opens`, `closes`: the layout, step by step, as the
-  layer viewer draws it: a patch is a spider's run of steps on one slot
-  tile; a merge is a spider's lane cells in one step, with its pipes to
-  patches (`contacts`), the wires it realises and its T port or S source.
-* `blocks`: every cell with its spider and block type (x, y, t letters).
+* Everything but `format`, `version`, `operations` and `instructions` is
+  as in the volume file.
 * `instructions`: the lattice-surgery operations, below. `weave-schedule
   --lli` writes them alone as text.
+* `weave-replay schedule.json` reads only `instructions` and the circuit in
+  `diagram.source.qasm` and shares no code with the writer; `weave-check
+  schedule.json` checks the volume it holds; `weave viz [--layers]
+  schedule.json` draws it.
 
 ### Instructions (LS-instruction style)
 

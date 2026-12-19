@@ -60,4 +60,7 @@ for name in clifford-q3-s1 fusion-q5-s2 bench20-fusion; do
   $L place "$F/$name.json" --viz "$out/volume-$name.html" >/dev/null 2>&1
   vols+=("$out/volume-$name.html")
 done
+# A schedule holds the whole volume: the 3D viewer opens it too.
+$L viz "$out/fusion-q5-s2.schedule.json" -o "$out/volume-schedule.html" >/dev/null 2>&1
+vols+=("$out/volume-schedule.html")
 node "$root/crates/lattice-weave/viz/check-volume.js" "${vols[@]}"

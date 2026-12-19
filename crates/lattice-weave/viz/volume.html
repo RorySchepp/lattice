@@ -271,7 +271,7 @@ function info() {
     <tr><th>Order</th><td>${f.order}</td></tr>`;
   if (f.compare && f.compare.heuristic_volume) {
     const c = f.compare, pct = (100 * (f.volume / c.heuristic_volume - 1)).toFixed(1);
-    h += `<tr><th>Heuristic</th><td>${c.heuristic_steps} steps, volume ${c.heuristic_volume.toLocaleString()} on the same board (this placement: ${pct > 0 ? "+" : ""}${pct}%)</td></tr>`;
+    h += `<tr><th>Heuristic</th><td>${c.heuristic_steps} steps, volume ${c.heuristic_volume.toLocaleString()} on the same board (this schedule: ${pct > 0 ? "+" : ""}${pct}%)</td></tr>`;
   }
   h += "</table>";
   el.innerHTML = h;

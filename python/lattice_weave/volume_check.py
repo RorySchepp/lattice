@@ -1,4 +1,6 @@
 """Checker for the spider-placement compiler's volume files (first version).
+It also reads schedule files (``lattice-schedule`` version 3), which hold
+the whole volume.
 
 A ``lattice-volume`` file gives, per spider, the spacetime cells it owns and
 the pipes between them, one Hadamard pipe per diagram wire, and the T/S
@@ -78,8 +80,8 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
         if len(out) < 200:
             out.append({"rule": rule, "message": msg, "at": at})
 
-    if f.get("format") != "lattice-volume" or f.get("version") != 1:
-        bad("Format", "not a lattice-volume version 1 file")
+    if (f.get("format"), f.get("version")) not in (("lattice-volume", 1), ("lattice-schedule", 3)):
+        bad("Format", "not a lattice-volume version 1 or lattice-schedule version 3 file")
         return out
     b = Board(f["board"])
     d = Diagram(f["diagram"])

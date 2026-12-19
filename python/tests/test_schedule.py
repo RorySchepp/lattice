@@ -139,22 +139,27 @@ def test_replay_by_hand():
 
 @needs_tool
 def test_schedule_file_is_self_contained(volumes, tmp_path):
-    """The JSON schedule carries the layout the viewer draws and the
-    instructions; the replay reads it alone (its own circuit included)."""
+    """The schedule file holds the whole volume and the instructions: the
+    volume checker passes it, the replay reads it alone (its own circuit
+    included), and both notice a broken one."""
     from lattice_weave.schedule import schedule_file
     from lattice_weave.schedule_replay import main as replay_main
+    from lattice_weave.volume_check import check_volume
     f = volumes["clifford-q3-s1"]
     sch = schedule_file(f)
-    assert sch["format"] == "lattice-schedule" and sch["version"] == 2
-    for k in ("board", "diagram", "patches", "merges", "opens", "closes", "blocks", "instructions"):
+    assert (sch["format"], sch["version"]) == ("lattice-schedule", 3)
+    for k in ("board", "diagram", "spiders", "wires", "injections", "steps", "volume", "instructions"):
         assert k in sch, k
-    assert len(sch["blocks"]) == sum(len(sp["cells"]) for sp in f["spiders"])
     assert sch["operations"] > 0 and sch["instructions"][0] == "Step 1"
     assert any(ln.startswith("# block ") for ln in sch["instructions"])
+    assert check_volume(sch) == []
+    assert write_schedule(sch) == sch["instructions"]
     p = tmp_path / "s.json"
     p.write_text(json.dumps(sch))
     assert replay_main([str(p)]) == 0
-    # A wrong instruction in the file is caught.
+    bad = copy.deepcopy(sch)
+    bad["spiders"][0]["kinds"][0] = "ZZZ"
+    assert check_volume(bad)
     i = next(i for i, ln in enumerate(sch["instructions"]) if ln.startswith("RequestMagicState"))
     sch["instructions"][i] = "Init " + sch["instructions"][i].split()[1] + " +"
     p.write_text(json.dumps(sch))

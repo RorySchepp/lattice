@@ -1,11 +1,12 @@
 //! `weave serve`: a local GUI. A small web server on this machine that
-//! keeps diagrams and placements in memory and serves a control page
+//! keeps diagrams and schedules in memory and serves a control page
 //! (`viz/app.html`) around the viewers (`viz/volume.html`, the 3D block
 //! volume; `viz/viz.html`, layer by layer). Compiling circuits, the
 //! schedule writer, the volume checker and the schedule replay are the
-//! Python package's; they are run as `python -m lattice_weave.…`. Every
-//! placement gets its schedule (`lattice-schedule`), which is what the
-//! layer view shows and what ↓ downloads.
+//! Python package's; they are run as `python -m lattice_weave.…`. The
+//! user's only file is the schedule (`lattice-schedule` version 3, which
+//! holds the whole volume): every run is one, the viewers and both checks
+//! read it, ↓ downloads it and Open reads it back.
 
 use std::collections::HashMap;
 use std::fs;
@@ -40,14 +41,11 @@ struct DiagramEntry {
     d: Diagram,
 }
 
-/// A placement: its `lattice-volume` file (null for an uploaded schedule),
-/// its schedule (`lattice-schedule`), and what the GUI shows about it.
+/// A compiled circuit: its schedule file and what the GUI shows about it.
 struct RunEntry {
     id: usize,
     name: String,
     file: Value,
-    schedule: Option<Value>,
-    schedule_error: Option<String>,
     check: Option<Vec<Value>>,
     replay: Option<Value>,
     info: Value,
@@ -190,21 +188,17 @@ fn api(ctx: &Ctx, what: &str, a: &Value) -> R {
         "compile" => compile(ctx, a),
         "board" => board(ctx, a),
         "run" => run(ctx, a),
-        "volume" => {
+        "open" => {
             let text = s(a, "text")?;
             let file: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-            let name = a["name"].as_str().unwrap_or("uploaded").to_string();
-            match file["format"].as_str() {
-                Some("lattice-volume") => {
-                    Ok(add_run(ctx, name, file, json!({ "mode": "uploaded" })))
-                }
-                Some("lattice-schedule") if file["instructions"].is_array() => {
-                    Ok(add_schedule_run(ctx, name, file))
-                }
-                _ => Err(
-                    "not a schedule (lattice-schedule) or placement (lattice-volume) file".into(),
-                ),
-            }
+            let name = a["name"].as_str().unwrap_or("opened").to_string();
+            let file = match file["format"].as_str() {
+                Some("lattice-schedule") if file["spiders"].is_array() => file,
+                // An older placement file: made into its schedule.
+                Some("lattice-volume") => make_schedule(ctx, &file)?,
+                _ => return Err("not a schedule (lattice-schedule version 3) file".into()),
+            };
+            Ok(add_run(ctx, name, file, json!({ "mode": "opened" })))
         }
         "check" => check(ctx, a),
         "delete" => {
@@ -247,25 +241,23 @@ fn diagram_info(e: &DiagramEntry) -> Value {
 }
 
 fn run_info(r: &RunEntry) -> Value {
-    let f = if r.file.is_null() {
-        r.schedule.as_ref().unwrap_or(&Value::Null)
-    } else {
-        &r.file
-    };
+    let f = &r.file;
     let mut v = r.info.clone();
     v["id"] = json!(r.id);
     v["name"] = json!(r.name);
-    for k in ["steps", "volume", "fixes", "cells_used", "splits", "order"] {
+    for k in [
+        "steps",
+        "volume",
+        "fixes",
+        "cells_used",
+        "splits",
+        "order",
+        "operations",
+    ] {
         v[k] = f[k].clone();
     }
     v["width"] = f["board"]["width"].clone();
     v["height"] = f["board"]["height"].clone();
-    v["has_volume"] = json!(!r.file.is_null());
-    v["operations"] = r
-        .schedule
-        .as_ref()
-        .map_or(Value::Null, |s| s["operations"].clone());
-    v["schedule_error"] = json!(r.schedule_error);
     v["check"] = match &r.check {
         None => Value::Null,
         Some(f) => json!({ "findings": f.len(), "first": f.first() }),
@@ -581,7 +573,7 @@ fn run(ctx: &Ctx, a: &Value) -> R {
         };
         (p, log, b, None)
     };
-    let file = p.to_json(&b.to_json(), &text, ext)?;
+    let file = make_schedule(ctx, &p.to_json(&b.to_json(), &text, ext)?)?;
     let info = json!({
         "mode": "placement", "diagram": dname, "board": label,
         "seconds": t0.elapsed().as_secs_f64(),
@@ -599,34 +591,12 @@ fn run(ctx: &Ctx, a: &Value) -> R {
 }
 
 fn add_run(ctx: &Ctx, name: String, file: Value, info: Value) -> Value {
-    let (schedule, schedule_error) = match make_schedule(ctx, &file) {
-        Ok(s) => (Some(s), None),
-        Err(e) => (None, Some(e)),
-    };
-    push_run(ctx, name, file, schedule, schedule_error, info)
-}
-
-fn add_schedule_run(ctx: &Ctx, name: String, schedule: Value) -> Value {
-    let info = json!({ "mode": "uploaded schedule" });
-    push_run(ctx, name, Value::Null, Some(schedule), None, info)
-}
-
-fn push_run(
-    ctx: &Ctx,
-    name: String,
-    file: Value,
-    schedule: Option<Value>,
-    schedule_error: Option<String>,
-    info: Value,
-) -> Value {
     let mut st = ctx.state.lock().unwrap();
     let id = st.runs.iter().map(|r| r.id + 1).max().unwrap_or(0);
     st.runs.push(RunEntry {
         id,
         name,
         file,
-        schedule,
-        schedule_error,
         check: None,
         replay: None,
         info,
@@ -634,7 +604,7 @@ fn push_run(
     run_info(st.runs.last().unwrap())
 }
 
-/// The schedule of a placement, from the Python schedule writer.
+/// The schedule of a volume (the packer's output), from the Python schedule writer.
 fn make_schedule(ctx: &Ctx, file: &Value) -> Result<Value, String> {
     let f = tmp("vol.json");
     let o = tmp("schedule.json");
@@ -656,61 +626,49 @@ fn make_schedule(ctx: &Ctx, file: &Value) -> Result<Value, String> {
     serde_json::from_str(&text.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
-/// The checks on a placement: the volume checker (block rules, order,
-/// meaning) and the schedule replay (the schedule run on a state vector
-/// against the source circuit).
+/// The checks on a schedule: the volume checker (block rules, order,
+/// meaning) on the volume it holds, and the replay (its instructions run on
+/// a state vector against the source circuit).
 fn check(ctx: &Ctx, a: &Value) -> R {
     let id = u(a, "run")?;
-    let (file, schedule) = {
+    let file = {
         let st = ctx.state.lock().unwrap();
         let r = st.runs.iter().find(|r| r.id == id).ok_or("no such run")?;
-        (r.file.clone(), r.schedule.clone())
+        r.file.to_string()
     };
-    let findings = if file.is_null() {
-        None
+    let f = tmp("schedule.json");
+    fs::write(&f, file).map_err(|e| e.to_string())?;
+    let fs_ = f.to_string_lossy().into_owned();
+    let checked = python(ctx, &["-m", "lattice_weave.volume_check", &fs_, "--json"]);
+    let replayed = python(ctx, &["-m", "lattice_weave.schedule_replay", &fs_]);
+    let _ = fs::remove_file(&f);
+    let (out, err, _) = checked?;
+    let v: Value = serde_json::from_str(out.trim()).map_err(|_| {
+        format!(
+            "checker failed: {}",
+            err.trim().lines().last().unwrap_or("no output")
+        )
+    })?;
+    let findings = v["findings"].as_array().cloned().unwrap_or_default();
+    let (out, err, ok) = replayed?;
+    let line = out.trim().lines().last().unwrap_or("").to_string();
+    let message = line
+        .split_once(": ")
+        .map_or(line.as_str(), |x| x.1)
+        .to_string();
+    let status = if ok {
+        "equal"
+    } else if message.starts_with("too large") {
+        "too large"
+    } else if message.is_empty() {
+        "error"
     } else {
-        let f = tmp("run.json");
-        fs::write(&f, file.to_string()).map_err(|e| e.to_string())?;
-        let fs_ = f.to_string_lossy().into_owned();
-        let (out, err, _) = python(ctx, &["-m", "lattice_weave.volume_check", &fs_, "--json"])?;
-        let _ = fs::remove_file(&f);
-        let v: Value = serde_json::from_str(out.trim()).map_err(|_| {
-            format!(
-                "checker failed: {}",
-                err.trim().lines().last().unwrap_or("no output")
-            )
-        })?;
-        Some(v["findings"].as_array().cloned().unwrap_or_default())
+        "differs"
     };
-    let replay = match &schedule {
-        None => json!({ "status": "error", "message": "no schedule" }),
-        Some(s) => {
-            let f = tmp("schedule.json");
-            fs::write(&f, s.to_string()).map_err(|e| e.to_string())?;
-            let fs_ = f.to_string_lossy().into_owned();
-            let (out, err, ok) = python(ctx, &["-m", "lattice_weave.schedule_replay", &fs_])?;
-            let _ = fs::remove_file(&f);
-            let line = out.trim().lines().last().unwrap_or("").to_string();
-            let message = line
-                .split_once(": ")
-                .map_or(line.as_str(), |x| x.1)
-                .to_string();
-            let status = if ok {
-                "equal"
-            } else if message.starts_with("too large") {
-                "too large"
-            } else if message.is_empty() {
-                "error"
-            } else {
-                "differs"
-            };
-            let message = if message.is_empty() {
-                err.trim().lines().last().unwrap_or("no output").to_string()
-            } else {
-                message
-            };
-            json!({ "status": status, "message": message })
-        }
+    let message = if message.is_empty() {
+        err.trim().lines().last().unwrap_or("no output").to_string()
+    } else {
+        message
     };
     let mut st = ctx.state.lock().unwrap();
     let r = st
@@ -718,12 +676,12 @@ fn check(ctx: &Ctx, a: &Value) -> R {
         .iter_mut()
         .find(|r| r.id == id)
         .ok_or("no such run")?;
-    r.check = findings;
-    r.replay = Some(replay);
+    r.check = Some(findings);
+    r.replay = Some(json!({ "status": status, "message": message }));
     Ok(run_info(r))
 }
 
-/// The viewer: mode `3d` (the default) shows the last selected placement in
+/// The viewer: mode `3d` (the default) shows the last selected schedule in
 /// the 3D viewer; mode `layers` shows one or two layer by layer.
 fn view(ctx: &Ctx, q: &HashMap<String, String>) -> Result<String, String> {
     let ids: Vec<usize> = q
@@ -735,11 +693,7 @@ fn view(ctx: &Ctx, q: &HashMap<String, String>) -> Result<String, String> {
     let mut runs = vec![];
     for id in ids.iter().take(2) {
         let r = st.runs.iter().find(|r| r.id == *id).ok_or("no such run")?;
-        // The layer view shows the schedule; the 3D view needs the volume.
-        runs.push(match (&r.schedule, layers) {
-            (Some(s), true) => json!({ "name": r.name, "schedule": s }),
-            _ => json!({ "name": r.name, "volume": r.file }),
-        });
+        runs.push(json!({ "name": r.name, "schedule": r.file }));
     }
     if layers {
         if runs.is_empty() {
@@ -747,60 +701,40 @@ fn view(ctx: &Ctx, q: &HashMap<String, String>) -> Result<String, String> {
         }
         return super::viz_page_values(runs);
     }
+    // The schedule holds the whole volume: the 3D view reads it as one.
     Ok(match runs.last() {
-        Some(r) if r["volume"].is_null() => {
-            return Err("this run is an uploaded schedule: open it in Layers (the 3D view needs the placement file)".into())
-        }
-        Some(r) => super::volume_page(&r["volume"]),
+        Some(r) => super::volume_page(&r["schedule"]),
         None => super::volume_page(&Value::Null),
     })
 }
 
-/// Downloads: `ID.json` the schedule, `ID.lli` its instructions as text,
-/// `ID.vol.json` the placement (volume) file.
+/// Downloads: `ID.json` the schedule, `ID.lli` its instructions as text.
 fn download(ctx: &Ctx, what: &str) -> Result<(String, String, &'static str), String> {
-    let (id, kind) = if let Some(x) = what.strip_suffix(".vol.json") {
-        (x, "volume")
-    } else if let Some(x) = what.strip_suffix(".lli") {
-        (x, "text")
+    let (id, text) = if let Some(x) = what.strip_suffix(".lli") {
+        (x, true)
     } else if let Some(x) = what.strip_suffix(".json") {
-        (x, "schedule")
+        (x, false)
     } else {
         return Err("bad download".into());
     };
     let id: usize = id.parse().map_err(|_| "bad id".to_string())?;
     let st = ctx.state.lock().unwrap();
     let r = st.runs.iter().find(|r| r.id == id).ok_or("no such run")?;
-    let missing = || {
-        r.schedule_error
-            .clone()
-            .unwrap_or_else(|| "this run has no schedule".into())
-    };
-    Ok(match kind {
-        "volume" if r.file.is_null() => {
-            return Err("this run is an uploaded schedule: no placement file".into())
-        }
-        "volume" => (
-            format!("placement-{id}.vol.json"),
+    Ok(if text {
+        let lines: Vec<&str> = r.file["instructions"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+            .unwrap_or_default();
+        (
+            format!("schedule-{id}.lli"),
+            lines.join("\n") + "\n",
+            "text/plain; charset=utf-8",
+        )
+    } else {
+        (
+            format!("schedule-{id}.json"),
             r.file.to_string() + "\n",
             "application/json",
-        ),
-        "text" => {
-            let s = r.schedule.as_ref().ok_or_else(missing)?;
-            let lines: Vec<&str> = s["instructions"]
-                .as_array()
-                .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
-                .unwrap_or_default();
-            (
-                format!("schedule-{id}.lli"),
-                lines.join("\n") + "\n",
-                "text/plain; charset=utf-8",
-            )
-        }
-        _ => (
-            format!("schedule-{id}.json"),
-            r.schedule.as_ref().ok_or_else(missing)?.to_string() + "\n",
-            "application/json",
-        ),
+        )
     })
 }

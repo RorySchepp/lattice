@@ -25,8 +25,8 @@ Every operation is a standard one; every measurement is meant with outcome
 The replay checker (``schedule_replay.py``), which shares no code with this
 file, runs the schedule and compares it with the source circuit.
 
-The output is a ``lattice-schedule`` JSON file: the board, the diagram, the
-step-by-step layout the layer viewer draws, every block, and the
+The output is a ``lattice-schedule`` JSON file: everything the volume file
+holds (board, diagram, every block and pipe, injections) and the
 instruction list (``--lli`` writes the instruction list alone as text). The
 instruction list: one instruction per line, ``#`` starts a comment, plus
 three lines of our own: ``Step t``, ``Input q p`` (qubit q enters as patch p)
@@ -46,8 +46,8 @@ Cell = tuple[int, int, int]
 
 def write_schedule(f: dict[str, Any]) -> list[str]:
     """The schedule of a volume file, as lines."""
-    if f.get("format") != "lattice-volume" or f.get("version") != 1:
-        raise ValueError("not a lattice-volume version 1 file")
+    if (f.get("format"), f.get("version")) not in (("lattice-volume", 1), ("lattice-schedule", 3)):
+        raise ValueError("not a lattice-volume version 1 or lattice-schedule version 3 file")
     b, d = f["board"], f["diagram"]
     width, steps = b["width"], f["steps"]
     orient = tuple(f.get("patches", "XZ"))
@@ -217,115 +217,16 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
     return lines
 
 
-def layer_view(f: dict[str, Any]) -> dict[str, Any]:
-    """The step-by-step layout the layer viewer draws: patches (a spider's
-    run of steps on one slot tile), per spider and step its lane region,
-    contacts, wires and injections, and when each spider opens and closes."""
-    b, d = f["board"], f["diagram"]
-    width, steps = b["width"], f["steps"]
-    tiles = "".join(b["tiles"])
-    idx = lambda p: p[1] * width + p[0]  # noqa: E731
-    in_q = {idx(p): q for q, p in enumerate(b["inputs"])}
-    out_q = {idx(p): q for q, p in enumerate(b["outputs"])}
-    owner: dict[Cell, int] = {}
-    for v, sp in enumerate(f["spiders"]):
-        for c in sp["cells"]:
-            owner[tuple(c)] = v
-    patches: list[dict] = []
-    cell_patch: dict[Cell, int] = {}
-    for v, sp in enumerate(f["spiders"]):
-        by_tile: dict[int, list[int]] = defaultdict(list)
-        for x, y, t in sp["cells"]:
-            if tiles[y * width + x] == "S":
-                by_tile[y * width + x].append(t)
-        for tl, ts in by_tile.items():
-            ts.sort()
-            runs, a = [], ts[0]
-            for i in range(1, len(ts) + 1):
-                if i < len(ts) and ts[i] == ts[i - 1] + 1:
-                    continue
-                runs.append((a, ts[i - 1]))
-                if i < len(ts):
-                    a = ts[i]
-            for a, z in runs:
-                is_in = tl in in_q and a == 1 and d["inputs"][in_q[tl]]["spider"] == v
-                is_out = tl in out_q and z == steps and d["outputs"][out_q[tl]]["spider"] == v
-                pid = len(patches)
-                patches.append({"id": pid, "kind": "input" if is_in else "output" if is_out else "holder", "spider": v,
-                                "tile": [tl % width, tl // width], "created": 0 if is_in else a,
-                                "removed": None if is_out else z,
-                                "qubit": in_q[tl] if is_in else out_q[tl] if is_out else None})
-                for t in range(a, z + 1):
-                    cell_patch[(tl % width, tl // width, t)] = pid
-    regions: dict[tuple[int, int], dict] = {}
-
-    def region(v: int, t: int) -> dict:
-        if (v, t) not in regions:
-            regions[(v, t)] = {"step": t, "owner": v, "kind": "piece", "region": [], "contacts": [], "realises": [],
-                               "t_port": None, "s_source": None}
-        return regions[(v, t)]
-
-    for v, sp in enumerate(f["spiders"]):
-        for x, y, t in sp["cells"]:
-            if tiles[y * width + x] != "S":
-                region(v, t)["region"].append(y * width + x)
-    for e in f["injections"]:
-        m = region(e["spider"], e["cell"][2])
-        if e["kind"] == "T":
-            m["t_port"] = e["source"]
-        else:
-            m["s_source"] = e["source"]
-        if e["kind"] == "fix":
-            m["kind"] = "fix"
-    for e in f["wires"]:
-        region(d["wires"][e["wire"]]["a"], e["a"][2])["realises"].append({"wire": e["wire"]})
-
-    def contact(m: dict, c: Cell, other: Cell, edge: str) -> None:
-        pid = cell_patch.get(c)
-        side = [other[0] - c[0], other[1] - c[1]]
-        if pid is None or other[2] != c[2] or side == [0, 0]:
-            return
-        if any(x["patch"] == pid and x["side"] == side for x in m["contacts"]):
-            return
-        m["contacts"].append({"patch": pid, "effect": "touch", "edge": edge, "side": side})
-
-    for m in list(regions.values()):
-        for tl in m["region"]:
-            x, y = tl % width, tl // width
-            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                c = (x + dx, y + dy, m["step"])
-                if owner.get(c) == m["owner"]:
-                    contact(m, c, (x, y, m["step"]), "plain")
-    for e in f["wires"]:
-        m = region(d["wires"][e["wire"]]["a"], e["a"][2])
-        h = "plain" if e.get("hadamard") is False else "hadamard"
-        contact(m, tuple(e["a"]), tuple(e["b"]), h)
-        contact(m, tuple(e["b"]), tuple(e["a"]), h)
-    merges = sorted((m for m in regions.values() if m["region"] or m["contacts"] or m["t_port"] is not None
-                     or m["s_source"] is not None), key=lambda m: (m["step"], m["owner"]))
-    out_spiders = {o["spider"] for o in d["outputs"]}
-    opens, closes = [], []
-    for v, sp in enumerate(f["spiders"]):
-        ts = [c[2] for c in sp["cells"]]
-        opens.append({"spider": v, "step": min(ts)})
-        if v not in out_spiders:
-            closes.append({"spider": v, "step": sp.get("end", max(ts))})
-    return {"patches": patches, "merges": merges, "opens": opens, "closes": closes}
-
-
 def schedule_file(f: dict[str, Any]) -> dict[str, Any]:
-    """A volume as a ``lattice-schedule`` (version 2) file: the board and
-    diagram, the layer view the viewer draws, every block, and the
-    instruction list that ``weave-replay`` checks."""
+    """A volume as a ``lattice-schedule`` (version 3) file: everything the
+    volume file holds (board, diagram, every spider's cells, block types and
+    pipes, wires, injections) plus the instruction list that ``weave-replay``
+    checks. The schedule is the only file a user sees: the viewers draw it,
+    the volume checker reads it, and the replay runs its instructions."""
     lines = write_schedule(f)
-    blocks = [{"cell": c, "spider": sp["id"], "kind": k}
-              for sp in f["spiders"] for c, k in zip(sp["cells"], sp["kinds"])]
     ops = sum(1 for ln in lines if ln and not ln.startswith(("#", "Step", "Input", "Output")))
-    return {"format": "lattice-schedule", "version": 2, "placement": True, "complete": True,
-            "steps": f["steps"], "volume": f["volume"], "fixes": f.get("fixes", "reserved"),
-            "patches_orientation": f.get("patches", "XZ"), "operations": ops,
-            "board": f["board"], "diagram": f["diagram"], **layer_view(f), "blocks": blocks,
-            "instructions": lines}
+    out = {k: v for k, v in f.items() if k not in ("format", "version")}
+    return {"format": "lattice-schedule", "version": 3, **out, "operations": ops, "instructions": lines}
 
 
 def main(argv: list[str] | None = None) -> int:

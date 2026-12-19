@@ -111,13 +111,13 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 
   <span style="flex:1"></span>
   <span id="sel-info" class="muted"></span>
   <button id="clear-sel" title="Clear selection (Esc)">Clear selection</button>
-  <label><button id="open-btn">Open schedule or placement…</button><input type="file" id="file" accept=".json,application/json" multiple hidden></label>
+  <label><button id="open-btn">Open schedule…</button><input type="file" id="file" accept=".json,application/json" multiple hidden></label>
   <button id="theme" title="Switch light / dark">Light / dark</button>
 </header>
-<main id="main"><div class="empty">No schedule loaded. Use <b>Open schedule or placement…</b> or drop schedule or placement files here (two files show side by side).<br><br>
+<main id="main"><div class="empty">No schedule loaded. Use <b>Open schedule…</b> or drop schedule files here (two files show side by side).<br><br>
 <span class="muted">Keys: <kbd>←</kbd> <kbd>→</kbd> step, <kbd>Home</kbd> <kbd>End</kbd>, <kbd>space</kbd> play, <kbd>Esc</kbd> clear selection.</span></div></main>
 <div id="tooltip"></div>
-<div id="drop">Drop schedule or placement files to open them</div>
+<div id="drop">Drop schedule files to open them</div>
 </div>
 <script id="lattice-data" type="application/json">null</script>
 <script>
@@ -209,10 +209,11 @@ function volumeAsSchedule(f) {
 }
 
 function buildRun(name, sch, findings) {
-  if (sch.format === "lattice-volume") sch = volumeAsSchedule(sch);
-  else if (Array.isArray(sch.blocks)) {
-    // A schedule file (`weave-schedule`): blocks come as a list.
-    sch = { ...sch, blocks: new Map(sch.blocks.map((x) => [x.cell.join(","), { v: x.spider, kind: x.kind }])) };
+  // A schedule file (`weave-schedule`) holds the whole volume and its
+  // instructions; the board, layers and blocks are all read from it.
+  if (sch.format === "lattice-volume" || (sch.format === "lattice-schedule" && Array.isArray(sch.spiders))) {
+    const { instructions, operations } = sch;
+    sch = { ...volumeAsSchedule(sch), instructions, operations };
   }
   // The schedule's instructions, by step (schedule files only).
   const instr = new Map();
@@ -1088,7 +1089,7 @@ function drawStepTable(r, view) {
 function drawInstructions(r, view) {
   if (!Array.isArray(r.sch.instructions)) {
     view.instrhead.textContent = "";
-    view.instr.innerHTML = `<p class="muted">This is a placement (volume) file. Its schedule is written by <code>weave-schedule</code> (in the GUI: every placement has one; download it with ↓).</p>`;
+    view.instr.innerHTML = `<p class="muted">This file has no instructions (an older volume file). <code>weave-schedule</code> writes its schedule.</p>`;
     return;
   }
   const lines = r.instr.get(S.step) || [];
@@ -1272,8 +1273,8 @@ function loadFiles(files) {
         const j = JSON.parse(t);
         if (j.format === "lattice-viz") runs.push(...j.runs);
         else if (j.format === "lattice-volume") runs.push({ name, volume: j });
-        else if (j.format === "lattice-schedule" && Array.isArray(j.blocks)) runs.push({ name, schedule: j });
-        else throw new Error("not a schedule (lattice-schedule) or placement (lattice-volume) file");
+        else if (j.format === "lattice-schedule" && Array.isArray(j.spiders)) runs.push({ name, schedule: j });
+        else throw new Error("not a schedule (lattice-schedule version 3) file");
       } catch (e) { alert(`${name}: ${e.message}`); }
     }
     if (runs.length) setRuns(runs.slice(0, 2));

@@ -40,14 +40,15 @@ uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
 
 ### Local GUI
 
-A browser page served on this machine (127.0.0.1 only): pick an example,
-paste QASM or generate a random circuit, choose a board (the board search
-by default), place the spiders, and get each placement's schedule. Check
-runs the volume checker and replays the schedule against the circuit
-(badges: volume ✓, schedule = circuit ✓). View it as a 3D block volume or
-layer by layer with each step's instructions (two side by side). Download
-the schedule (JSON or text) or the placement file; open a schedule or
-placement file to view and check it again.
+A browser page served on this machine (127.0.0.1 only). Set the circuit (an
+example, QASM, a random circuit or a diagram file), the board (the board
+search by default) and the packing order, then press **Compile**: it
+compiles the circuit, picks the board, packs the spiders and writes the
+schedule, then checks it (the volume checker, and the schedule replayed
+against the circuit: badges volume ✓ and = circuit ✓). The schedule is the
+only file: view it as a 3D block volume or layer by layer with each step's
+instructions (two side by side), download it (JSON, or its instructions as
+text) and open it again later.
 
 ```bash
 cargo run --release --bin weave -- serve --open
@@ -84,8 +85,9 @@ cargo run --release --bin weave -- viz --layers schedule.json -o layers.html
 ```
 
 The schedule (`lattice-schedule`, see [`docs/formats.md`](docs/formats.md))
-is the output: the board, each step's layout, every block and the
-instruction list. `--lli` writes the instructions alone as text.
+is the output: the whole volume (board, blocks, pipes, injections) and the
+instruction list, so the viewers and both checks read it alone. `--lli`
+writes the instructions alone as text.
 
 ```bash
 cargo run --release --bin weave -- viz --layers volume.json [other.json] -o layers.html

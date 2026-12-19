@@ -106,8 +106,7 @@ iframe { flex: 1; border: 0; width: 100%; background: var(--paper); }
       <button data-pane="c-file">Diagram file</button>
     </div>
     <div class="pane on" id="c-example">
-      <select id="fixture"></select>
-      <button id="load-fixture">Load</button>
+      <select id="fixture" aria-label="Example"></select>
     </div>
     <div class="pane" id="c-qasm">
       <input type="text" id="qasm-name" placeholder="name" value="circuit">
@@ -134,14 +133,9 @@ h q[2];
       <input type="file" id="diagram-file" accept=".json">
     </div>
     <div id="compile-opts">
-      <div class="row">
-        <div><label>Simplification</label><select id="level"><option value="fusion">fusion</option><option value="clifford">clifford</option></select></div>
-        <div style="flex:0 0 auto"><button id="compile" class="primary">Compile</button></div>
-      </div>
+      <label>Simplification</label><select id="level"><option value="fusion">fusion</option><option value="clifford">clifford</option></select>
     </div>
-    <label>Diagram</label>
-    <select id="diagram"></select>
-    <div class="info" id="diagram-info">No diagram yet.</div>
+    <div class="info" id="diagram-info"></div>
   </section>
 
   <section>
@@ -177,7 +171,7 @@ h q[2];
       <div class="row">
         <div><label>T ports</label><input type="number" id="b-t" value="2" min="0"></div>
         <div><label>S sources</label><input type="number" id="b-s" value="1" min="0"></div>
-        <div><label>Placement</label><select id="b-place"><option>spread</option><option>top-bottom</option><option>near-inputs</option></select></div>
+        <div><label>Port layout</label><select id="b-place"><option>spread</option><option>top-bottom</option><option>near-inputs</option></select></div>
       </div>
     </div>
     <div class="pane" id="b-random"><label>Seed</label><input type="number" id="b-seed" value="1" min="0"></div>
@@ -186,14 +180,13 @@ h q[2];
       <div><label>Storage</label><input type="number" id="b-storage" value="1" min="1"></div>
     </div>
     <label class="check"><input type="checkbox" id="external"> External fixes (for comparison only)</label>
-    <button id="preview">Preview board</button>
     <div class="info" id="board-info"></div>
     <pre class="board" id="board-text" hidden></pre>
     <div id="search-table"></div>
   </section>
 
   <section>
-    <h2><span class="n">3</span>Place</h2>
+    <h2><span class="n">3</span>Packing</h2>
     <div class="row">
       <div><label>Order</label><select id="order">
         <option value="all">Every order, keep the best</option>
@@ -204,24 +197,24 @@ h q[2];
       </select></div>
       <div id="seed-row" style="flex:0 0 76px" hidden><label>Seed</label><input type="number" id="seed" value="1" min="1"></div>
     </div>
-    <button id="run" class="primary">Place spiders</button>
-    <label class="check" style="margin-top:10px"><input type="checkbox" id="auto-check" checked> Check each placement (volume checker and schedule replay)</label>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="auto-check" checked> Check each schedule (volume checker and replay against the circuit)</label>
+    <button id="compile" class="primary" style="margin-top:10px;width:100%">Compile</button>
   </section>
 
   <section>
-    <h2><span class="n">4</span>Placements</h2>
+    <h2>Schedules</h2>
     <ul class="runs" id="runs"></ul>
-    <label style="margin-top:10px">Open a schedule or placement file</label>
-    <input type="file" id="volume-file" accept=".json">
+    <label style="margin-top:10px">Open a schedule file</label>
+    <input type="file" id="schedule-file" accept=".json">
   </section>
 </aside>
 <main>
   <div class="bar">
     <div class="seg" id="vmode" role="tablist" aria-label="View">
       <button data-mode="3d" class="on" title="The block volume: cells, block types, pipes">3D volume</button>
-      <button data-mode="layers" title="Layer by layer: the schedule, board per layer, diagram, circuit; two placements side by side">Layers</button>
+      <button data-mode="layers" title="Layer by layer: the schedule, board per layer, diagram, circuit; two schedules side by side">Layers</button>
     </div>
-    <span id="viewing">No placement selected</span>
+    <span id="viewing">No schedule selected</span>
     <a id="open-tab" href="/view" target="_blank">Open in new tab ↗</a>
   </div>
   <iframe id="viewer" src="/view" title="Viewer"></iframe>
@@ -273,48 +266,41 @@ async function refresh() {
     f.innerHTML = S.fixtures.map((n) => `<option>${esc(n)}</option>`).join("");
     const pref = S.fixtures.find((n) => n === "fusion-q4-s1"); if (pref) f.value = pref;
   }
-  const d = $("diagram"), keep = d.value;
-  d.innerHTML = S.diagrams.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("");
-  if (keep !== "" && S.diagrams.some((x) => String(x.id) === keep)) d.value = keep; else if (S.diagrams.length) d.value = S.diagrams.at(-1).id;
-  showDiagram(false); drawRuns();
+  drawRuns();
 }
-function diagram() { return S.diagrams.find((x) => String(x.id) === $("diagram").value); }
-let shownDiagram = null;
-function showDiagram(reset = true) {
-  const x = diagram();
-  if (!x) { $("diagram-info").textContent = "No diagram yet."; return; }
+function showDiagram(x) {
   const st = x.stats || {};
-  $("diagram-info").innerHTML = `<b>${x.spiders}</b> spiders, <b>${st.wires ?? "?"}</b> wires, <b>${st.t_spiders ?? 0}</b> T, <b>${st.s_spiders ?? 0}</b> S · ` +
+  $("diagram-info").innerHTML = `Diagram: <b>${x.spiders}</b> spiders, <b>${st.wires ?? "?"}</b> wires, <b>${st.t_spiders ?? 0}</b> T, <b>${st.s_spiders ?? 0}</b> S · ` +
     `${x.inputs} in / ${x.outputs} out · ${esc(x.level ?? "")}` + (x.source?.gates ? ` · circuit: ${x.source.qubits} qubits, ${x.source.gates} gates` : "");
-  if (!$("b-columns").dataset.touched) $("b-columns").value = x.spiders + 8;
-  if (reset || shownDiagram !== x.id) clearBoard();
-  shownDiagram = x.id;
 }
 function clearBoard() { $("board-info").textContent = ""; $("board-text").hidden = true; $("search-table").innerHTML = ""; }
-$("diagram").addEventListener("change", () => showDiagram());
 $("b-columns").addEventListener("input", () => ($("b-columns").dataset.touched = "1"));
 
 // ---------------------------------------------------------------- circuit
-$("load-fixture").onclick = () => busy($("load-fixture"), "Loading…", async () => {
-  const d = await api("fixture", { name: $("fixture").value }); await refresh(); $("diagram").value = d.id; showDiagram();
-});
-$("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
-  const random = $("c-random").classList.contains("on");
-  const args = { level: $("level").value };
-  if (random) args.random = [+$("r-q").value, +$("r-d").value, +$("r-s").value];
-  else { args.qasm = $("qasm").value; args.name = $("qasm-name").value; }
-  const d = await api("compile", args); await refresh(); $("diagram").value = d.id; showDiagram();
-  if (d.message) status(d.message);
-});
+let diagramFile = null;  // {name, text} from the Diagram file tab
 $("qasm-file").onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
   $("qasm").value = await f.text(); $("qasm-name").value = f.name.replace(/\.[^.]+$/, "");
 };
 $("diagram-file").onchange = async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  try { const d = await api("diagram", { text: await f.text(), name: f.name.replace(/\.json$/, "") }); await refresh(); $("diagram").value = d.id; showDiagram(); }
-  catch (err) { status(err.message, true); }
+  const f = e.target.files[0];
+  diagramFile = f ? { name: f.name.replace(/\.json$/, ""), text: await f.text() } : null;
 };
+/// The circuit's diagram, from the settings of step 1 (compiled if it is QASM or random).
+async function circuitDiagram() {
+  const pane = document.querySelector('[data-tabs="circ"] button.on').dataset.pane;
+  if (pane === "c-example") return api("fixture", { name: $("fixture").value });
+  if (pane === "c-file") {
+    if (!diagramFile) throw new Error("Choose a diagram file first.");
+    return api("diagram", diagramFile);
+  }
+  const args = { level: $("level").value };
+  if (pane === "c-random") args.random = [+$("r-q").value, +$("r-d").value, +$("r-s").value];
+  else { args.qasm = $("qasm").value; args.name = $("qasm-name").value; }
+  const d = await api("compile", args);
+  if (d.message) status(d.message);
+  return d;
+}
 
 // ---------------------------------------------------------------- board
 function boardArgs() {
@@ -339,7 +325,6 @@ function showKind() {
   clearBoard();
 }
 $("b-kind").onchange = showKind; showKind();
-function needDiagram() { const d = diagram(); if (!d) throw new Error("Load or compile a circuit first."); return d; }
 function showBoard(r) {
   let msg = (r.label ? `Board search: <b>${esc(r.label)}</b>` : `<b>${r.width}×${r.height}</b>`) + ` · ${r.slots} slots`;
   if (r.problems.length) msg += ` · <span class="err">invalid: ${esc(r.problems[0])}</span>`;
@@ -354,22 +339,22 @@ function showBoard(r) {
       `<td class="n">${c.screen_volume}</td><td class="n">${c.finalist ? c.volume : ""}</td><td>${c.finalist ? esc(c.order) : ""}</td></tr>`).join("") +
     `</table><div class="info">${sm.candidates.length} boards packed; the 8 smallest by volume. Finalists got every order; the chosen board is highlighted.</div>`;
 }
-$("preview").onclick = () => busy($("preview"), "Building…", async () => {
-  const d = needDiagram();
-  if ($("b-kind").value === "search") status("Searching boards…", false, true);
-  showBoard(await api("board", { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked }));
-});
 
-// ---------------------------------------------------------------- place
+// ---------------------------------------------------------------- compile
 $("order").onchange = () => ($("seed-row").hidden = $("order").value !== "shuffled");
-$("run").onclick = () => busy($("run"), "Placing…", async () => {
-  const d = needDiagram();
-  status($("b-kind").value === "search" ? "Searching boards and placing…" : "Placing…", false, true);
+$("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
+  clearBoard();
+  status("Compiling the circuit…", false, true);
+  const d = await circuitDiagram();
+  showDiagram(d);
+  if ($("b-kind").value === "column" && !$("b-columns").dataset.touched) $("b-columns").value = d.spiders + 8;
+  status($("b-kind").value === "search" ? "Searching boards and packing…" : "Packing…", false, true);
   const order = $("order").value === "shuffled" ? String(Math.max(1, +$("seed").value)) : $("order").value;
-  const r = await api("run", { diagram: d.id, board: boardArgs(), order, external_fixes: $("external").checked });
+  const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked };
+  const r = await api("run", { ...args, order });
   S.selected = [r.id];
   await refresh(); view();
-  if ($("b-kind").value === "search") api("board", { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked }).then(showBoard).catch(() => {});
+  api("board", args).then(showBoard).catch(() => {});
   if ($("auto-check").checked) await check(r.id);
 });
 async function check(id) {
@@ -377,42 +362,39 @@ async function check(id) {
   try { await api("check", { run: id }); status(""); } catch (e) { status(e.message, true); }
   await refresh();
 }
-$("volume-file").onchange = async (e) => {
+$("schedule-file").onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
-  try { const r = await api("volume", { text: await f.text(), name: f.name.replace(/(\.vol|\.schedule)?\.json$/, "") }); S.selected = [r.id]; if (!r.has_volume) setMode("layers"); await refresh(); view(); }
+  try { const r = await api("open", { text: await f.text(), name: f.name.replace(/(\.schedule)?\.json$/, "") }); S.selected = [r.id]; await refresh(); view(); }
   catch (err) { status(err.message, true); }
 };
 
-// ---------------------------------------------------------------- placements
+// ---------------------------------------------------------------- schedules
 function checkBadge(r) {
+  if (!r.check && !r.replay) return `<span class="badge" style="color:var(--ink-3)">not checked</span>`;
   const out = [];
-  if (r.has_volume) {
-    if (!r.check) out.push(`<span class="badge" style="color:var(--ink-3)" title="Volume checker: block rules, order, meaning">not checked</span>`);
-    else if (!r.check.findings) out.push(`<span class="badge ok" title="Volume checker: block rules, order, meaning">volume ✓</span>`);
+  if (r.check) {
+    if (!r.check.findings) out.push(`<span class="badge ok" title="Volume checker: block rules, order, meaning">volume ✓</span>`);
     else out.push(`<span class="badge err" title="${esc(r.check.first?.message || "")}">${r.check.findings} finding${r.check.findings > 1 ? "s" : ""}</span>`);
   }
-  if (r.schedule_error) out.push(`<span class="badge err" title="${esc(r.schedule_error)}">no schedule</span>`);
-  else if (r.replay) {
+  if (r.replay) {
     const st = r.replay.status, t = esc(r.replay.message || "");
-    if (st === "equal") out.push(`<span class="badge ok" title="Schedule replay: ${t}">schedule = circuit ✓</span>`);
-    else if (st === "too large") out.push(`<span class="badge" style="color:var(--ink-3)" title="Schedule replay: ${t}">too large to replay</span>`);
-    else out.push(`<span class="badge err" title="Schedule replay: ${t}">schedule ✗</span>`);
-  } else if (!r.has_volume) out.push(`<span class="badge" style="color:var(--ink-3)">not checked</span>`);
+    if (st === "equal") out.push(`<span class="badge ok" title="Replay: ${t}">= circuit ✓</span>`);
+    else if (st === "too large") out.push(`<span class="badge" style="color:var(--ink-3)" title="Replay: ${t}">too large to replay</span>`);
+    else out.push(`<span class="badge err" title="Replay: ${t}">≠ circuit</span>`);
+  }
   return out.join(" ");
 }
 function drawRuns() {
   const ul = $("runs");
-  if (!S.runs.length) { ul.innerHTML = `<li class="empty-runs" style="display:block">No placements yet. Select one to view it; in Layers, two are shown side by side.</li>`; return; }
+  if (!S.runs.length) { ul.innerHTML = `<li class="empty-runs" style="display:block">No schedules yet. Set steps 1 to 3 and press Compile. Select a schedule to view it; in Layers, two are shown side by side.</li>`; return; }
   ul.innerHTML = S.runs.slice().reverse().map((r) => {
     const sel = S.selected.includes(r.id);
-    const used = r.volume ? Math.round((100 * r.cells_used) / r.volume) : 0;
-    const how = (r.mode === "uploaded schedule" ? "uploaded schedule" : r.mode === "uploaded" ? "uploaded" : `${esc(r.order)} order · ${used}% of cells used · ${r.splits} splits` + (r.board ? ` · ${esc(r.board)}` : ""))
-      + (r.operations != null ? ` · schedule: ${r.operations} operations` : "");
-    const dl = (r.schedule_error ? "" : `<a href="/download/${r.id}.json" title="Download the schedule (lattice-schedule JSON)">schedule</a> · <a href="/download/${r.id}.lli" title="Download the schedule's instructions as text">text</a>`)
-      + (r.has_volume ? `${r.schedule_error ? "" : " · "}<a href="/download/${r.id}.vol.json" title="Download the placement (volume) file">volume</a>` : "");
+    const used = r.volume && r.cells_used != null ? Math.round((100 * r.cells_used) / r.volume) : null;
+    const how = (r.mode === "opened" ? "opened" : `${esc(r.order)} order` + (used != null ? ` · ${used}% of cells used` : "") + (r.splits != null ? ` · ${r.splits} splits` : "") + (r.board ? ` · ${esc(r.board)}` : ""))
+      + (r.operations != null ? ` · ${r.operations} operations` : "");
     return `<li class="${sel ? "sel" : ""}"><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""} aria-label="Select">
       <div class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.width}×${r.height}×${r.steps}) · ${how}${r.fixes === "external" ? " · external fixes" : ""}</small></div>
-      <div class="acts">${checkBadge(r)}<div><button data-check="${r.id}" title="Run the volume checker and replay the schedule against the circuit">Check</button><a href="/download/${r.id}.json" title="Download the schedule"><button tabindex="-1">↓</button></a><button data-del="${r.id}" title="Remove">×</button></div><small class="dl">↓ ${dl}</small></div></li>`;
+      <div class="acts">${checkBadge(r)}<div><button data-check="${r.id}" title="Run the volume checker and replay the schedule against the circuit">Check</button><a href="/download/${r.id}.json" title="Download the schedule"><button tabindex="-1">↓</button></a><button data-del="${r.id}" title="Remove">×</button></div><small class="dl"><a href="/download/${r.id}.lli" title="Download the schedule's instructions as text">↓ as text</a></small></div></li>`;
   }).join("");
 }
 $("runs").addEventListener("click", async (e) => {
@@ -438,7 +420,7 @@ function view() {
   const url = S.selected.length ? `/view?runs=${S.selected.join(",")}&mode=${S.mode}` : `/view?mode=${S.mode}`;
   $("viewer").src = url; $("open-tab").href = url;
   const names = S.selected.map((id) => S.runs.find((r) => r.id === id)?.name).filter(Boolean);
-  $("viewing").textContent = !names.length ? "No placement selected" :
+  $("viewing").textContent = !names.length ? "No schedule selected" :
     S.mode === "layers" ? names.join("  vs  ") : names.at(-1) + (names.length > 1 ? "  (the 3D view shows one; Layers shows both)" : "");
 }
 
