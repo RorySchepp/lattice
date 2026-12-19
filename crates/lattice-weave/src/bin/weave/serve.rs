@@ -48,8 +48,6 @@ struct RunEntry {
     file: Value,
     check: Option<Vec<Value>>,
     replay: Option<Value>,
-    /// `weave-tqec --check --json`: read back, logic and Stim.
-    tqec: Option<Value>,
     info: Value,
 }
 
@@ -195,15 +193,7 @@ fn api(ctx: &Ctx, what: &str, a: &Value) -> R {
             let file: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
             let name = a["name"].as_str().unwrap_or("opened").to_string();
             let file = match file["format"].as_str() {
-                Some("lattice-schedule")
-                    if file["spiders"].is_array() && file["tqec"].is_object() =>
-                {
-                    file
-                }
-                // An older schedule (no TQEC block graph): written again.
-                Some("lattice-schedule") if file["spiders"].is_array() => {
-                    make_schedule(ctx, &file)?
-                }
+                Some("lattice-schedule") if file["spiders"].is_array() => file,
                 // An older placement file: made into its schedule.
                 Some("lattice-volume") => make_schedule(ctx, &file)?,
                 _ => return Err("not a schedule (lattice-schedule version 3) file".into()),
@@ -273,7 +263,6 @@ fn run_info(r: &RunEntry) -> Value {
         Some(f) => json!({ "findings": f.len(), "first": f.first() }),
     };
     v["replay"] = r.replay.clone().unwrap_or(Value::Null);
-    v["tqec"] = r.tqec.clone().unwrap_or(Value::Null);
     v
 }
 
@@ -633,7 +622,6 @@ fn add_run(ctx: &Ctx, name: String, file: Value, info: Value) -> Value {
         file,
         check: None,
         replay: None,
-        tqec: None,
         info,
     });
     run_info(st.runs.last().unwrap())
@@ -662,9 +650,8 @@ fn make_schedule(ctx: &Ctx, file: &Value) -> Result<Value, String> {
 }
 
 /// The checks on a schedule: the volume checker (block rules, order,
-/// meaning) on the volume it holds, the replay (its instructions run on a
-/// state vector against the source circuit), and the TQEC checks on its
-/// block graph (with `"stim": true`, the Stim check too).
+/// meaning) on the volume it holds, and the replay (its instructions run on
+/// a state vector against the source circuit).
 fn check(ctx: &Ctx, a: &Value) -> R {
     let id = u(a, "run")?;
     let file = {
@@ -677,7 +664,6 @@ fn check(ctx: &Ctx, a: &Value) -> R {
     let fs_ = f.to_string_lossy().into_owned();
     let checked = python(ctx, &["-m", "lattice_weave.volume_check", &fs_, "--json"]);
     let replayed = python(ctx, &["-m", "lattice_weave.schedule_replay", &fs_]);
-    let tq = tqec_check(ctx, &fs_, a["stim"].as_bool().unwrap_or(false));
     let _ = fs::remove_file(&f);
     let (out, err, _) = checked?;
     let v: Value = serde_json::from_str(out.trim()).map_err(|_| {
@@ -715,30 +701,7 @@ fn check(ctx: &Ctx, a: &Value) -> R {
         .ok_or("no such run")?;
     r.check = Some(findings);
     r.replay = Some(json!({ "status": status, "message": message }));
-    r.tqec = Some(tq);
     Ok(run_info(r))
-}
-
-/// The TQEC checks of a schedule file: the block graph read back (by TQEC
-/// when installed) and TQEC's logic; the Stim check only when asked (it
-/// compiles the surface-code circuit, which takes a while).
-fn tqec_check(ctx: &Ctx, file: &str, stim: bool) -> Value {
-    let mode = if stim { "always" } else { "never" };
-    let args = [
-        "-m",
-        "lattice_weave.tqec_export",
-        file,
-        "--check",
-        "--json",
-        "--stim",
-        mode,
-    ];
-    match python(ctx, &args) {
-        Ok((out, err, _)) => serde_json::from_str(out.trim()).unwrap_or_else(
-            |_| json!({ "error": err.trim().lines().last().unwrap_or("no output") }),
-        ),
-        Err(e) => json!({ "error": e }),
-    }
 }
 
 /// The viewer: mode `3d` (the default) shows the last selected schedule in
@@ -768,23 +731,8 @@ fn view(ctx: &Ctx, q: &HashMap<String, String>) -> Result<String, String> {
     })
 }
 
-/// Downloads: `ID.json` the schedule, `ID.lli` its instructions as text,
-/// `ID.tqec.json` its blocks as a TQEC block graph (the schedule's `tqec`).
+/// Downloads: `ID.json` the schedule, `ID.lli` its instructions as text.
 fn download(ctx: &Ctx, what: &str) -> Result<(String, String, &'static str), String> {
-    if let Some(x) = what.strip_suffix(".tqec.json") {
-        let id: usize = x.parse().map_err(|_| "bad id".to_string())?;
-        let st = ctx.state.lock().unwrap();
-        let r = st.runs.iter().find(|r| r.id == id).ok_or("no such run")?;
-        let g = &r.file["tqec"];
-        if g.is_null() {
-            return Err("this schedule has no TQEC block graph".into());
-        }
-        return Ok((
-            format!("schedule-{id}.tqec.json"),
-            serde_json::to_string_pretty(g).map_err(|e| e.to_string())? + "\n",
-            "application/json",
-        ));
-    }
     let (id, text) = if let Some(x) = what.strip_suffix(".lli") {
         (x, true)
     } else if let Some(x) = what.strip_suffix(".json") {

@@ -36,8 +36,7 @@ jobs:
         with:
           python-version: "3.12"
       - uses: dtolnay/rust-toolchain@stable
-      # TQEC's GitHub code (pinned) for the TQEC checks.
-      - run: pip install -e '.[dev,tqec]'
+      - run: pip install -e '.[dev]'
       # The volume checker tests check placements made by the Rust tool.
       - run: cargo build --release --bin weave
       - run: python -m pytest -q

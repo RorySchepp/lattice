@@ -199,7 +199,7 @@ h q[2];
     </div>
     <label class="check" style="margin-top:10px"><input type="checkbox" id="recolour" checked> Recolour spiders (Z or X, so most Hadamard wires become plain)</label>
     <label class="check"><input type="checkbox" id="boxes" checked> Hadamard boxes (every Hadamard pipe on blocks TQEC can build)</label>
-    <label class="check"><input type="checkbox" id="auto-check" checked> Check each schedule (volume checker, replay against the circuit, TQEC's reading)</label>
+    <label class="check"><input type="checkbox" id="auto-check" checked> Check each schedule (volume checker and replay against the circuit)</label>
     <button id="compile" class="primary" style="margin-top:10px;width:100%">Compile</button>
   </section>
 
@@ -360,10 +360,9 @@ $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   api("board", args).then(showBoard).catch(() => {});
   if ($("auto-check").checked) await check(r.id);
 });
-async function check(id, stim = false) {
-  status(stim ? "Checking, and compiling the block graph with TQEC and running the circuit in Stim (this can take minutes)…"
-              : "Checking: block rules, order, meaning, replaying the schedule against the circuit, and TQEC's reading…", false, true);
-  try { await api("check", { run: id, stim }); status(""); } catch (e) { status(e.message, true); }
+async function check(id) {
+  status("Checking: block rules, order, meaning, and replaying the schedule against the circuit…", false, true);
+  try { await api("check", { run: id }); status(""); } catch (e) { status(e.message, true); }
   await refresh();
 }
 $("schedule-file").onchange = async (e) => {
@@ -386,19 +385,6 @@ function checkBadge(r) {
     else if (st === "too large") out.push(`<span class="badge" style="color:var(--ink-3)" title="Replay: ${t}">too large to replay</span>`);
     else out.push(`<span class="badge err" title="Replay: ${t}">≠ circuit</span>`);
   }
-  const q = r.tqec;
-  if (q && q.error) out.push(`<span class="badge err" title="${esc(q.error)}">TQEC check failed</span>`);
-  else if (q) {
-    const who = q.tqec ? `TQEC ${esc(q.tqec)}` : "Lattice Weave (TQEC is not installed)";
-    const first = (xs) => esc((xs || [])[0] || "");
-    if (!q.read_back.length) out.push(`<span class="badge ok" title="${who} read the block graph back: exactly the schedule's blocks, pipes and ports">TQEC = schedule ✓</span>`);
-    else out.push(`<span class="badge err" title="${first(q.read_back)}">TQEC ≠ schedule</span>`);
-    if (q.logic && !q.logic.length) out.push(`<span class="badge ok" title="TQEC's ZX reading of the block graph has the diagram's stabiliser flows on every port">TQEC logic ✓</span>`);
-    else if (q.logic) out.push(`<span class="badge err" title="${first(q.logic)}">TQEC logic ✗</span>`);
-    if (q.stim && !q.stim.length) out.push(`<span class="badge ok" title="TQEC compiled the surface-code circuit; every detector and observable is deterministic in Stim">Stim ✓</span>`);
-    else if (q.stim) out.push(`<span class="badge err" title="${first(q.stim)}">Stim ✗</span>`);
-    else if (q.stim_skipped && q.tqec) out.push(`<span class="badge" style="color:var(--ink-3)" title="${esc(q.stim_skipped)}">Stim not run</span>`);
-  }
   return out.join(" ");
 }
 function drawRuns() {
@@ -411,7 +397,7 @@ function drawRuns() {
       + (r.operations != null ? ` · ${r.operations} operations` : "");
     return `<li class="${sel ? "sel" : ""}"><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""} aria-label="Select">
       <div class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.width}×${r.height}×${r.steps}) · ${how}${r.fixes === "external" ? " · external fixes" : ""}</small></div>
-      <div class="acts">${checkBadge(r)}<div><button data-check="${r.id}" title="Run the volume checker, replay the schedule against the circuit, and read its block graph with TQEC">Check</button><button data-stim="${r.id}" title="Also compile the block graph with TQEC to a surface-code circuit and check it in Stim (can take minutes)">Stim</button><a href="/download/${r.id}.json" title="Download the schedule"><button tabindex="-1">↓</button></a><button data-del="${r.id}" title="Remove">×</button></div><small class="dl"><a href="/download/${r.id}.lli" title="Download the schedule's instructions as text">↓ as text</a> · <a href="/download/${r.id}.tqec.json" title="Download the schedule's blocks as a TQEC block graph (BlockGraph.from_json)">↓ TQEC</a></small></div></li>`;
+      <div class="acts">${checkBadge(r)}<div><button data-check="${r.id}" title="Run the volume checker and replay the schedule against the circuit">Check</button><a href="/download/${r.id}.json" title="Download the schedule"><button tabindex="-1">↓</button></a><button data-del="${r.id}" title="Remove">×</button></div><small class="dl"><a href="/download/${r.id}.lli" title="Download the schedule's instructions as text">↓ as text</a></small></div></li>`;
   }).join("");
 }
 $("runs").addEventListener("click", async (e) => {
@@ -422,7 +408,6 @@ $("runs").addEventListener("click", async (e) => {
     drawRuns(); view();
   } else if (t.closest("[data-view]")) { S.selected = [+t.closest("[data-view]").dataset.view]; drawRuns(); view(); }
   else if (t.dataset.check != null) { t.disabled = true; await check(+t.dataset.check); }
-  else if (t.dataset.stim != null) { t.disabled = true; await check(+t.dataset.stim, true); }
   else if (t.dataset.del != null) { S.selected = S.selected.filter((x) => x !== +t.dataset.del); await api("delete", { run: +t.dataset.del }); await refresh(); view(); }
 });
 function setMode(mode) {
