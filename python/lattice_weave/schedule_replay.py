@@ -23,6 +23,7 @@ up to a global scalar.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 
@@ -93,9 +94,24 @@ class _State:
         self.psi /= n
 
 
+def peak_patches(lines: list[str]) -> int:
+    """The most patches alive at once (reference qubits included), counted
+    without running the schedule."""
+    live = peak = 0
+    for raw in lines:
+        w = raw.split("#")[0].split()
+        if not w:
+            continue
+        live += {"Input": 2, "Init": 1, "RequestMagicState": 1, "RequestYState": 1, "MeasureSinglePatch": -1}.get(w[0], 0)
+        peak = max(peak, live)
+    return peak
+
+
 def replay(lines: list[str], max_patches: int = 22) -> tuple[np.ndarray, int]:
     """The map a schedule applies (rows: outputs, columns: inputs, qubit 0
     most significant), up to a scalar, and the most patches alive at once."""
+    if peak_patches(lines) > max_patches:
+        raise MemoryError(f"{peak_patches(lines)} patches at once, more than {max_patches}")
     st = _State(max_patches)
     outs: dict[int, str] = {}
     ins: set[int] = set()
@@ -172,6 +188,20 @@ def qasm_unitary(src: str) -> np.ndarray:
     return u.reshape(2**n, 2**n)
 
 
+def read_schedule(path: str) -> tuple[list[str], str | None]:
+    """The instruction lines of a schedule file and the circuit it carries
+    (a ``lattice-schedule`` JSON file carries both; a text file only lines).
+    Only these two fields are read."""
+    with open(path) as fh:
+        text = fh.read()
+    if text.lstrip().startswith("{"):
+        j = json.loads(text)
+        if j.get("format") != "lattice-schedule":
+            raise SystemExit(f"{path}: not a lattice-schedule file")
+        return list(j["instructions"]), ((j.get("diagram") or {}).get("source") or {}).get("qasm")
+    return text.splitlines(), None
+
+
 def overlap(a: np.ndarray, b: np.ndarray) -> float:
     """|<a, b>| / (|a| |b|): 1 exactly when a and b agree up to a scalar."""
     return float(abs(np.vdot(a, b)) / (np.linalg.norm(a) * np.linalg.norm(b)))
@@ -179,15 +209,18 @@ def overlap(a: np.ndarray, b: np.ndarray) -> float:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="weave-replay", description=__doc__.split("\n\n")[0])
-    ap.add_argument("schedule")
-    ap.add_argument("qasm", help="the source circuit (a volume's diagram carries it as source.qasm)")
+    ap.add_argument("schedule", help="a lattice-schedule JSON file, or an instruction list as text")
+    ap.add_argument("qasm", nargs="?", help="the source circuit (default: the one a lattice-schedule file carries)")
     ap.add_argument("--max-patches", type=int, default=22,
                     help="give up above this many live patches (memory grows as 2^n)")
     a = ap.parse_args(argv)
-    with open(a.schedule) as fh:
-        lines = fh.read().splitlines()
-    with open(a.qasm) as fh:
-        u = qasm_unitary(fh.read())
+    lines, qasm = read_schedule(a.schedule)
+    if a.qasm:
+        with open(a.qasm) as fh:
+            qasm = fh.read()
+    if qasm is None:
+        print(f"{a.schedule}: no circuit to compare with (give the QASM file)")
+        return 2
     try:
         m, peak = replay(lines, a.max_patches)
     except MemoryError as e:
@@ -196,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as e:
         print(f"{a.schedule}: FAILS ({e})")
         return 1
+    u = qasm_unitary(qasm)  # after the replay: its size bounds the circuit's
     ov = overlap(u, m)
     ok = ov > 1 - 1e-9
     print(f"{a.schedule}: {'equals the circuit' if ok else 'DIFFERS from the circuit'} "

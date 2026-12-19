@@ -135,3 +135,35 @@ def test_replay_by_hand():
         replay(["Input 0 1", "Init 2 0", "Output 0 1"])  # patch 2 left over
     with pytest.raises(ValueError):
         replay(["Input 0 1", "Init 2 0", "MeasureSinglePatch 2 X", "MeasureSinglePatch 2 X", "Output 0 1"])
+
+
+@needs_tool
+def test_schedule_file_is_self_contained(volumes, tmp_path):
+    """The JSON schedule carries the layout the viewer draws and the
+    instructions; the replay reads it alone (its own circuit included)."""
+    from lattice_weave.schedule import schedule_file
+    from lattice_weave.schedule_replay import main as replay_main
+    f = volumes["clifford-q3-s1"]
+    sch = schedule_file(f)
+    assert sch["format"] == "lattice-schedule" and sch["version"] == 2
+    for k in ("board", "diagram", "patches", "merges", "opens", "closes", "blocks", "instructions"):
+        assert k in sch, k
+    assert len(sch["blocks"]) == sum(len(sp["cells"]) for sp in f["spiders"])
+    assert sch["operations"] > 0 and sch["instructions"][0] == "Step 1"
+    assert any(ln.startswith("# block ") for ln in sch["instructions"])
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps(sch))
+    assert replay_main([str(p)]) == 0
+    # A wrong instruction in the file is caught.
+    i = next(i for i, ln in enumerate(sch["instructions"]) if ln.startswith("RequestMagicState"))
+    sch["instructions"][i] = "Init " + sch["instructions"][i].split()[1] + " +"
+    p.write_text(json.dumps(sch))
+    assert replay_main([str(p)]) == 1
+
+
+def test_too_large_is_refused_before_running():
+    from lattice_weave.schedule_replay import peak_patches
+    lines = ["Input 0 1"] + [f"Init {i} +" for i in range(2, 40)]
+    assert peak_patches(lines) == 40
+    with pytest.raises(MemoryError):
+        replay(lines, 22)

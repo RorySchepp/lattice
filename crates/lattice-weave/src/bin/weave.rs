@@ -7,7 +7,7 @@
 //! weave board column --columns 6 --inputs 3 --outputs 3 [-o FILE]
 //! weave board random --seed 7 --inputs 3 --outputs 3 [-o FILE]
 //! weave place DIAGRAM [--board FILE] [--order all|greedy|frontier|index|SEED] [-o VOLUME] [--viz page.html]
-//! weave viz VOLUME [VOLUME] [--layers] -o view.html
+//! weave viz VOLUME|SCHEDULE [VOLUME|SCHEDULE] [--layers] -o view.html
 //! weave serve [--port 8765] [--open]
 //! ```
 
@@ -78,7 +78,7 @@ enum Cmd {
     },
     /// Write a self-contained viewer page (open it in a browser, no server)
     /// for a placement: the 3D view, or with --layers layer by layer (one
-    /// placement, or two side by side).
+    /// schedule or placement, or two side by side).
     Viz {
         files: Vec<String>,
         #[arg(long)]
@@ -351,10 +351,22 @@ fn run(cmd: Cmd) -> Result<bool, String> {
                 let text = fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
                 let v: serde_json::Value =
                     serde_json::from_str(&text).map_err(|e| format!("{f}: {e}"))?;
-                if v["format"] != "lattice-volume" {
-                    return Err(format!("{f}: not a placement (lattice-volume) file"));
-                }
-                vols.push(serde_json::json!({ "name": f, "volume": v }));
+                let key = match v["format"].as_str() {
+                    Some("lattice-volume") => "volume",
+                    Some("lattice-schedule") if layers => "schedule",
+                    Some("lattice-schedule") => {
+                        return Err(format!(
+                            "{f}: the 3D view needs the placement (lattice-volume) file; \
+                             a schedule opens with --layers"
+                        ))
+                    }
+                    _ => {
+                        return Err(format!(
+                        "{f}: not a schedule (lattice-schedule) or placement (lattice-volume) file"
+                    ))
+                    }
+                };
+                vols.push(serde_json::json!({ "name": f, key: v }));
             }
             let page = if layers {
                 viz_page_values(vols)?

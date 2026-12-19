@@ -111,13 +111,13 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 
   <span style="flex:1"></span>
   <span id="sel-info" class="muted"></span>
   <button id="clear-sel" title="Clear selection (Esc)">Clear selection</button>
-  <label><button id="open-btn">Open placement…</button><input type="file" id="file" accept=".json,application/json" multiple hidden></label>
+  <label><button id="open-btn">Open schedule or placement…</button><input type="file" id="file" accept=".json,application/json" multiple hidden></label>
   <button id="theme" title="Switch light / dark">Light / dark</button>
 </header>
-<main id="main"><div class="empty">No placement loaded. Use <b>Open placement…</b> or drop placement files here (two files show side by side).<br><br>
+<main id="main"><div class="empty">No schedule loaded. Use <b>Open schedule or placement…</b> or drop schedule or placement files here (two files show side by side).<br><br>
 <span class="muted">Keys: <kbd>←</kbd> <kbd>→</kbd> step, <kbd>Home</kbd> <kbd>End</kbd>, <kbd>space</kbd> play, <kbd>Esc</kbd> clear selection.</span></div></main>
 <div id="tooltip"></div>
-<div id="drop">Drop placement files to open them</div>
+<div id="drop">Drop schedule or placement files to open them</div>
 </div>
 <script id="lattice-data" type="application/json">null</script>
 <script>
@@ -210,6 +210,21 @@ function volumeAsSchedule(f) {
 
 function buildRun(name, sch, findings) {
   if (sch.format === "lattice-volume") sch = volumeAsSchedule(sch);
+  else if (Array.isArray(sch.blocks)) {
+    // A schedule file (`weave-schedule`): blocks come as a list.
+    sch = { ...sch, blocks: new Map(sch.blocks.map((x) => [x.cell.join(","), { v: x.spider, kind: x.kind }])) };
+  }
+  // The schedule's instructions, by step (schedule files only).
+  const instr = new Map();
+  if (Array.isArray(sch.instructions)) {
+    let step = 0;
+    for (const ln of sch.instructions) {
+      const m = /^Step (\d+)/.exec(ln);
+      if (m) { step = +m[1]; continue; }
+      if (!instr.has(step)) instr.set(step, []);
+      instr.get(step).push(ln);
+    }
+  }
   const b = sch.board, d = sch.diagram;
   const W = b.width, H = b.height, N = sch.steps;
   const tiles = [];
@@ -304,7 +319,7 @@ function buildRun(name, sch, findings) {
   tiles.forEach((t, i) => { if (t === 0) { nSlots++; if (usedTiles.has(i)) slotTiles.push(i); } });
   const slotRow = new Map(slotTiles.map((t, r) => [t, r]));
   const run = {
-    name, sch, findings: findings || null, W, H, N, tiles, outTile, inTile, tPort, sSrc, n, k, wires, patches, mergesByStep,
+    name, sch, instr, findings: findings || null, W, H, N, tiles, outTile, inTile, tPort, sSrc, n, k, wires, patches, mergesByStep,
     realisedStep, inStep, outStep, ownerMerges, tPieces, fixes, openStep, closeStep, closePatch, firstStep, factories, slotsUsed, slotTiles, slotRow,
     measures: {
       V: sch.volume, W, H, N, merges: sch.merges.length, ...kinds, peak: Math.max(0, ...slotsUsed.slice(1)), slots: nSlots, slotsEverUsed: slotTiles.length,
@@ -1069,6 +1084,26 @@ function drawStepTable(r, view) {
     ms.map((m) => `<tr data-spider="${m.owner}"><td><span class="sw" style="background:${series[m.slot]}"></span></td><td>${m.index}</td><td>${m.kind}</td><td><a href="#" data-spider="${m.owner}">${m.owner}</a></td><td class="num">${m.region.length}</td><td>${m.contacts.map((c) => `<a href="#" data-patch="${c.patch}">cells ${c.patch}</a> <span style="color:${c.edge === "hadamard" ? "var(--hadamard)" : "var(--plain)"}">${c.edge === "hadamard" ? "H" : "plain"}</span>`).join(", ")}</td><td>${[m.t_port != null ? "T" + m.t_port : "", m.s_source != null ? "S" + m.s_source : ""].filter(Boolean).join(" ")}</td><td>${m.realises.map((x) => Object.entries(x).map(([a, b]) => a + " " + b)[0]).join(", ")}</td></tr>`).join("") + "</tbody></table>";
 }
 
+// The schedule's lattice-surgery instructions for the current step.
+function drawInstructions(r, view) {
+  if (!Array.isArray(r.sch.instructions)) {
+    view.instrhead.textContent = "";
+    view.instr.innerHTML = `<p class="muted">This is a placement (volume) file. Its schedule is written by <code>weave-schedule</code> (in the GUI: every placement has one; download it with ↓).</p>`;
+    return;
+  }
+  const lines = r.instr.get(S.step) || [];
+  const ops = lines.filter((ln) => ln && !ln.startsWith("#") && !/^(Input|Output) /.test(ln));
+  view.instrhead.textContent = `step ${S.step}: ${ops.length} operation${ops.length === 1 ? "" : "s"} · ${r.sch.operations ?? ""} in all`;
+  if (S.step === 0) { view.instr.innerHTML = `<p class="muted">Step 0 is the start; the schedule begins in step 1.</p>`; return; }
+  const sel = S.spider;
+  const html = lines.map((ln) => {
+    const m = /^# block (\d+),(\d+),(\d+) of spider (\d+)/.exec(ln);
+    if (m) return `<span class="muted">${escapeHtml(ln)}</span>` + (sel != null && +m[4] === sel ? " ◀" : "");
+    return ln.startsWith("#") ? `<span class="muted">${escapeHtml(ln)}</span>` : escapeHtml(ln);
+  }).join("\n");
+  view.instr.innerHTML = lines.length ? `<pre class="scroll" style="margin:0;font-size:12px;max-height:320px">${html}</pre>` : `<p class="muted">No instructions in step ${S.step}.</p>`;
+}
+
 function drawSelection(r, view) {
   const el = view.selection;
   const lines = [];
@@ -1131,6 +1166,7 @@ function buildViews() {
       <div class="card wide"><h2>Board <span class="muted">step <span data-k="bstep"></span></span></h2><div style="overflow:auto"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
         <div class="legend"><span><i class="sw" style="background:var(--patch)"></i>spider cell on a slot (number: spider)</span><span>▶ input</span><span>o output</span><span><i class="sw line" style="background:var(--plain)"></i>plain pipe</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--hadamard) 0 4px,transparent 4px 6px)"></i>Hadamard pipe</span><span>shaded: spider cells on lanes, dashed: S fix</span><span>T port stock·countdown</span></div>
         <div data-k="steptable" style="margin-top:8px"></div></div>
+      <div class="card wide"><h2>Schedule <span class="muted" data-k="instrhead"></span></h2><div data-k="instr"></div></div>
       <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
       <div class="card"><h2>Diagram <span class="muted">running · done · not started</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
         <div class="legend"><span><i class="sw" style="background:var(--text-primary);border-radius:50%;width:8px;height:8px"></i>input / output</span><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>not started</span><span><i class="sw" style="background:var(--open);border-radius:50%"></i>open</span><span><i class="sw" style="background:var(--closed);border-radius:50%"></i>closed</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire realised</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard</span><span>ring: has lane cells this step</span></div></div>
@@ -1153,7 +1189,7 @@ function buildViews() {
       <div class="card"><h2>Measures</h2><div data-k="measures"></div><div style="margin-top:6px"><span class="muted">Slots in use per step</span><canvas data-k="slots" aria-label="Slots in use per step"></canvas></div></div>`;
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
-    const view = { circuit: q("circuit"), circhead: q("circhead"), circlegend: q("circlegend"), sthead: q("sthead"), v3: q("v3"), v3head: q("v3head"), v3legend: q("v3legend"), v3colour: q("v3colour"), v3ghost: q("v3ghost"), v3cut: q("v3cut"), v3reset: q("v3reset"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 }, ri, col, board: q("board"), diagram: q("diagram"), st: q("st"), tl: q("tl"), slots: q("slots"), measures: q("measures"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep") };
+    const view = { circuit: q("circuit"), circhead: q("circhead"), circlegend: q("circlegend"), sthead: q("sthead"), v3: q("v3"), v3head: q("v3head"), v3legend: q("v3legend"), v3colour: q("v3colour"), v3ghost: q("v3ghost"), v3cut: q("v3cut"), v3reset: q("v3reset"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 }, ri, col, board: q("board"), diagram: q("diagram"), st: q("st"), tl: q("tl"), slots: q("slots"), measures: q("measures"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep"), instr: q("instr"), instrhead: q("instrhead") };
     views.push(view);
     wireView(r, view);
   });
@@ -1215,7 +1251,7 @@ function renderNow() {
     const v = views[i];
     if (!v) return;
     v.bstep.textContent = S.step === 0 ? "0: start (empty board, inputs initialised)" : S.step > r.N && r.N > 0 ? `${S.step} (after the end of this run)` : S.step;
-    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawSelection(r, v); drawDiagram(r, v); drawCircuit(r, v); drawSpacetime(r, v); draw3d(r, v); drawTimeline(r, v); drawMeasures(r, v);
+    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawInstructions(r, v); drawSelection(r, v); drawDiagram(r, v); drawCircuit(r, v); drawSpacetime(r, v); draw3d(r, v); drawTimeline(r, v); drawMeasures(r, v);
   });
 }
 
@@ -1236,7 +1272,8 @@ function loadFiles(files) {
         const j = JSON.parse(t);
         if (j.format === "lattice-viz") runs.push(...j.runs);
         else if (j.format === "lattice-volume") runs.push({ name, volume: j });
-        else throw new Error("not a placement (lattice-volume) file");
+        else if (j.format === "lattice-schedule" && Array.isArray(j.blocks)) runs.push({ name, schedule: j });
+        else throw new Error("not a schedule (lattice-schedule) or placement (lattice-volume) file");
       } catch (e) { alert(`${name}: ${e.message}`); }
     }
     if (runs.length) setRuns(runs.slice(0, 2));

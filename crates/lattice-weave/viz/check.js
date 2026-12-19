@@ -42,6 +42,22 @@ const path = require("path");
       return { has: !!r.circuit, gates: r.circuit ? r.circuit.gates.length : 0, shown: cv && cv.style.display !== "none" && cv.width > 0 };
     }));
     for (const c of circ) if (c.has && (!c.shown || !c.gates)) problems.push("circuit not drawn");
+    // Schedule files: each step's instructions are listed.
+    const instr = await page.evaluate(() => {
+      const { S, render } = window.__lattice;
+      const out = [];
+      S.runs.forEach((r, ri) => {
+        if (!Array.isArray(r.sch.instructions)) return;
+        S.step = 1; render();
+        out.push({ ri, ops: r.instr.get(1)?.length || 0 });
+      });
+      return out;
+    });
+    await page.waitForTimeout(50);
+    for (const x of instr) {
+      const shown = await page.evaluate((ri) => document.querySelectorAll('[data-k="instr"]')[ri].textContent.length, x.ri);
+      if (!x.ops || shown < 20) problems.push(`schedule run ${x.ri}: step 1's instructions not shown`);
+    }
     // Replay every step, every view.
     const t0 = Date.now();
     await page.evaluate(() => {

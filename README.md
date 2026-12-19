@@ -42,8 +42,12 @@ uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
 
 A browser page served on this machine (127.0.0.1 only): pick an example,
 paste QASM or generate a random circuit, choose a board (the board search
-by default), place the spiders, check each placement and view it as a 3D
-block volume or layer by layer (two side by side).
+by default), place the spiders, and get each placement's schedule. Check
+runs the volume checker and replays the schedule against the circuit
+(badges: volume ✓, schedule = circuit ✓). View it as a 3D block volume or
+layer by layer with each step's instructions (two side by side). Download
+the schedule (JSON or text) or the placement file; open a schedule or
+placement file to view and check it again.
 
 ```bash
 cargo run --release --bin weave -- serve --open
@@ -74,10 +78,14 @@ style of latticesurgery.com), replayed on a state vector and compared with
 the source circuit by a checker that shares no code with the writer:
 
 ```bash
-weave-schedule volume.json -o schedule.lli
-python -c "import json; print(json.load(open('volume.json'))['diagram']['source']['qasm'])" > circuit.qasm
-weave-replay schedule.lli circuit.qasm
+weave-schedule volume.json -o schedule.json
+weave-replay schedule.json
+cargo run --release --bin weave -- viz --layers schedule.json -o layers.html
 ```
+
+The schedule (`lattice-schedule`, see [`docs/formats.md`](docs/formats.md))
+is the output: the board, each step's layout, every block and the
+instruction list. `--lli` writes the instructions alone as text.
 
 ```bash
 cargo run --release --bin weave -- viz --layers volume.json [other.json] -o layers.html

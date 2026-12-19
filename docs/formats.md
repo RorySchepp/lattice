@@ -114,14 +114,43 @@ embedded, so a volume file can be checked alone.
 meaning (the volume read as a ZX diagram equals the input diagram). With
 `--json` it prints `{"file": ..., "findings": [{"rule", "message", "at"}]}`.
 
-## Schedule (LS instructions)
+## Schedule (`lattice-schedule`, version 2)
 
-Written by `weave-schedule volume.json -o schedule.lli`
-(`python/lattice_weave/schedule.py`), replayed by `weave-replay schedule.lli
-circuit.qasm` (`python/lattice_weave/schedule_replay.py`, which shares no code
-with the writer). Plain text in the LS-instruction style of liblsqecc, the
-compiler behind latticesurgery.com: one instruction per line, `#` starts a
-comment.
+The output: what the GUI makes for every placement, shows in its layer view
+and downloads with ↓. Written by `weave-schedule volume.json -o
+schedule.json` (`python/lattice_weave/schedule.py`), replayed by
+`weave-replay schedule.json` (`python/lattice_weave/schedule_replay.py`, which
+shares no code with the writer and reads only `instructions` and the
+circuit in `diagram.source.qasm`). Open it with `weave viz --layers
+schedule.json` or the layer viewer's Open button.
+
+```json
+{
+  "format": "lattice-schedule", "version": 2, "placement": true, "complete": true,
+  "steps": 7, "volume": 210, "fixes": "reserved", "operations": 542,
+  "board": { "format": "lattice-board", ... },
+  "diagram": { "format": "lattice-diagram", ... },
+  "patches": [{"id": 0, "kind": "input", "spider": 1, "tile": [0, 0], "created": 0, "removed": 2, "qubit": 0}],
+  "merges": [{"step": 1, "owner": 4, "kind": "piece", "region": [5, 6], "contacts": [...], "realises": [{"wire": 3}], "t_port": null, "s_source": null}],
+  "opens": [{"spider": 0, "step": 1}], "closes": [{"spider": 2, "step": 3}],
+  "blocks": [{"cell": [0, 0, 1], "spider": 0, "kind": "ZXZ"}],
+  "instructions": ["Step 1", "# block 0,0,1 of spider 0", "Input 0 1", ...]
+}
+```
+
+* `patches`, `merges`, `opens`, `closes`: the layout, step by step, as the
+  layer viewer draws it: a patch is a spider's run of steps on one slot
+  tile; a merge is a spider's lane cells in one step, with its pipes to
+  patches (`contacts`), the wires it realises and its T port or S source.
+* `blocks`: every cell with its spider and block type (x, y, t letters).
+* `instructions`: the lattice-surgery operations, below. `weave-schedule
+  --lli` writes them alone as text.
+
+### Instructions (LS-instruction style)
+
+The style of liblsqecc, the compiler behind latticesurgery.com: one
+instruction per line, `#` starts a comment (`# block x,y,t of spider v`
+before each block's operations gives where they happen).
 
 ```text
 Step 1

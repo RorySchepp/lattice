@@ -1,9 +1,11 @@
 //! `weave serve`: a local GUI. A small web server on this machine that
 //! keeps diagrams and placements in memory and serves a control page
 //! (`viz/app.html`) around the viewers (`viz/volume.html`, the 3D block
-//! volume; `viz/viz.html`, layer by layer). Compiling circuits and the
-//! volume checker are the Python package's; they are run as
-//! `python -m lattice_weave.…`.
+//! volume; `viz/viz.html`, layer by layer). Compiling circuits, the
+//! schedule writer, the volume checker and the schedule replay are the
+//! Python package's; they are run as `python -m lattice_weave.…`. Every
+//! placement gets its schedule (`lattice-schedule`), which is what the
+//! layer view shows and what ↓ downloads.
 
 use std::collections::HashMap;
 use std::fs;
@@ -38,12 +40,16 @@ struct DiagramEntry {
     d: Diagram,
 }
 
-/// A placement: a `lattice-volume` file and what the GUI shows about it.
+/// A placement: its `lattice-volume` file (null for an uploaded schedule),
+/// its schedule (`lattice-schedule`), and what the GUI shows about it.
 struct RunEntry {
     id: usize,
     name: String,
     file: Value,
+    schedule: Option<Value>,
+    schedule_error: Option<String>,
     check: Option<Vec<Value>>,
+    replay: Option<Value>,
     info: Value,
 }
 
@@ -135,8 +141,8 @@ fn handle(ctx: &Ctx, mut req: Request) {
             Err(e) => html(format!("<p>{}</p>", e.replace('<', "&lt;"))),
         },
         (Method::Get, p) if p.starts_with("/download/") => match download(ctx, &p[10..]) {
-            Ok((name, text)) => Response::from_string(text)
-                .with_header(header("Content-Type", "application/json"))
+            Ok((name, text, mime)) => Response::from_string(text)
+                .with_header(header("Content-Type", mime))
                 .with_header(header(
                     "Content-Disposition",
                     &format!("attachment; filename=\"{name}\""),
@@ -187,11 +193,18 @@ fn api(ctx: &Ctx, what: &str, a: &Value) -> R {
         "volume" => {
             let text = s(a, "text")?;
             let file: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-            if file["format"] != "lattice-volume" {
-                return Err("not a placement (lattice-volume) file".into());
-            }
             let name = a["name"].as_str().unwrap_or("uploaded").to_string();
-            Ok(add_run(ctx, name, file, json!({ "mode": "uploaded" })))
+            match file["format"].as_str() {
+                Some("lattice-volume") => {
+                    Ok(add_run(ctx, name, file, json!({ "mode": "uploaded" })))
+                }
+                Some("lattice-schedule") if file["instructions"].is_array() => {
+                    Ok(add_schedule_run(ctx, name, file))
+                }
+                _ => Err(
+                    "not a schedule (lattice-schedule) or placement (lattice-volume) file".into(),
+                ),
+            }
         }
         "check" => check(ctx, a),
         "delete" => {
@@ -234,7 +247,11 @@ fn diagram_info(e: &DiagramEntry) -> Value {
 }
 
 fn run_info(r: &RunEntry) -> Value {
-    let f = &r.file;
+    let f = if r.file.is_null() {
+        r.schedule.as_ref().unwrap_or(&Value::Null)
+    } else {
+        &r.file
+    };
     let mut v = r.info.clone();
     v["id"] = json!(r.id);
     v["name"] = json!(r.name);
@@ -243,10 +260,17 @@ fn run_info(r: &RunEntry) -> Value {
     }
     v["width"] = f["board"]["width"].clone();
     v["height"] = f["board"]["height"].clone();
+    v["has_volume"] = json!(!r.file.is_null());
+    v["operations"] = r
+        .schedule
+        .as_ref()
+        .map_or(Value::Null, |s| s["operations"].clone());
+    v["schedule_error"] = json!(r.schedule_error);
     v["check"] = match &r.check {
         None => Value::Null,
         Some(f) => json!({ "findings": f.len(), "first": f.first() }),
     };
+    v["replay"] = r.replay.clone().unwrap_or(Value::Null);
     v
 }
 
@@ -575,45 +599,127 @@ fn run(ctx: &Ctx, a: &Value) -> R {
 }
 
 fn add_run(ctx: &Ctx, name: String, file: Value, info: Value) -> Value {
+    let (schedule, schedule_error) = match make_schedule(ctx, &file) {
+        Ok(s) => (Some(s), None),
+        Err(e) => (None, Some(e)),
+    };
+    push_run(ctx, name, file, schedule, schedule_error, info)
+}
+
+fn add_schedule_run(ctx: &Ctx, name: String, schedule: Value) -> Value {
+    let info = json!({ "mode": "uploaded schedule" });
+    push_run(ctx, name, Value::Null, Some(schedule), None, info)
+}
+
+fn push_run(
+    ctx: &Ctx,
+    name: String,
+    file: Value,
+    schedule: Option<Value>,
+    schedule_error: Option<String>,
+    info: Value,
+) -> Value {
     let mut st = ctx.state.lock().unwrap();
     let id = st.runs.iter().map(|r| r.id + 1).max().unwrap_or(0);
     st.runs.push(RunEntry {
         id,
         name,
         file,
+        schedule,
+        schedule_error,
         check: None,
+        replay: None,
         info,
     });
     run_info(st.runs.last().unwrap())
 }
 
-/// The volume checker on a placement.
+/// The schedule of a placement, from the Python schedule writer.
+fn make_schedule(ctx: &Ctx, file: &Value) -> Result<Value, String> {
+    let f = tmp("vol.json");
+    let o = tmp("schedule.json");
+    fs::write(&f, file.to_string()).map_err(|e| e.to_string())?;
+    let (fs_, os_) = (
+        f.to_string_lossy().into_owned(),
+        o.to_string_lossy().into_owned(),
+    );
+    let (_, err, ok) = python(ctx, &["-m", "lattice_weave.schedule", &fs_, "-o", &os_])?;
+    let _ = fs::remove_file(&f);
+    let text = fs::read_to_string(&o);
+    let _ = fs::remove_file(&o);
+    if !ok {
+        return Err(format!(
+            "schedule writer failed: {}",
+            err.trim().lines().last().unwrap_or("no output")
+        ));
+    }
+    serde_json::from_str(&text.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// The checks on a placement: the volume checker (block rules, order,
+/// meaning) and the schedule replay (the schedule run on a state vector
+/// against the source circuit).
 fn check(ctx: &Ctx, a: &Value) -> R {
     let id = u(a, "run")?;
-    let text = {
+    let (file, schedule) = {
         let st = ctx.state.lock().unwrap();
         let r = st.runs.iter().find(|r| r.id == id).ok_or("no such run")?;
-        r.file.to_string()
+        (r.file.clone(), r.schedule.clone())
     };
-    let f = tmp("run.json");
-    fs::write(&f, text).map_err(|e| e.to_string())?;
-    let fs_ = f.to_string_lossy().into_owned();
-    let (out, err, _) = python(ctx, &["-m", "lattice_weave.volume_check", &fs_, "--json"])?;
-    let _ = fs::remove_file(&f);
-    let v: Value = serde_json::from_str(out.trim()).map_err(|_| {
-        format!(
-            "checker failed: {}",
-            err.trim().lines().last().unwrap_or("no output")
-        )
-    })?;
-    let findings = v["findings"].as_array().cloned().unwrap_or_default();
+    let findings = if file.is_null() {
+        None
+    } else {
+        let f = tmp("run.json");
+        fs::write(&f, file.to_string()).map_err(|e| e.to_string())?;
+        let fs_ = f.to_string_lossy().into_owned();
+        let (out, err, _) = python(ctx, &["-m", "lattice_weave.volume_check", &fs_, "--json"])?;
+        let _ = fs::remove_file(&f);
+        let v: Value = serde_json::from_str(out.trim()).map_err(|_| {
+            format!(
+                "checker failed: {}",
+                err.trim().lines().last().unwrap_or("no output")
+            )
+        })?;
+        Some(v["findings"].as_array().cloned().unwrap_or_default())
+    };
+    let replay = match &schedule {
+        None => json!({ "status": "error", "message": "no schedule" }),
+        Some(s) => {
+            let f = tmp("schedule.json");
+            fs::write(&f, s.to_string()).map_err(|e| e.to_string())?;
+            let fs_ = f.to_string_lossy().into_owned();
+            let (out, err, ok) = python(ctx, &["-m", "lattice_weave.schedule_replay", &fs_])?;
+            let _ = fs::remove_file(&f);
+            let line = out.trim().lines().last().unwrap_or("").to_string();
+            let message = line
+                .split_once(": ")
+                .map_or(line.as_str(), |x| x.1)
+                .to_string();
+            let status = if ok {
+                "equal"
+            } else if message.starts_with("too large") {
+                "too large"
+            } else if message.is_empty() {
+                "error"
+            } else {
+                "differs"
+            };
+            let message = if message.is_empty() {
+                err.trim().lines().last().unwrap_or("no output").to_string()
+            } else {
+                message
+            };
+            json!({ "status": status, "message": message })
+        }
+    };
     let mut st = ctx.state.lock().unwrap();
     let r = st
         .runs
         .iter_mut()
         .find(|r| r.id == id)
         .ok_or("no such run")?;
-    r.check = Some(findings);
+    r.check = findings;
+    r.replay = Some(replay);
     Ok(run_info(r))
 }
 
@@ -629,7 +735,11 @@ fn view(ctx: &Ctx, q: &HashMap<String, String>) -> Result<String, String> {
     let mut runs = vec![];
     for id in ids.iter().take(2) {
         let r = st.runs.iter().find(|r| r.id == *id).ok_or("no such run")?;
-        runs.push(json!({ "name": r.name, "volume": r.file }));
+        // The layer view shows the schedule; the 3D view needs the volume.
+        runs.push(match (&r.schedule, layers) {
+            (Some(s), true) => json!({ "name": r.name, "schedule": s }),
+            _ => json!({ "name": r.name, "volume": r.file }),
+        });
     }
     if layers {
         if runs.is_empty() {
@@ -638,20 +748,59 @@ fn view(ctx: &Ctx, q: &HashMap<String, String>) -> Result<String, String> {
         return super::viz_page_values(runs);
     }
     Ok(match runs.last() {
+        Some(r) if r["volume"].is_null() => {
+            return Err("this run is an uploaded schedule: open it in Layers (the 3D view needs the placement file)".into())
+        }
         Some(r) => super::volume_page(&r["volume"]),
         None => super::volume_page(&Value::Null),
     })
 }
 
-fn download(ctx: &Ctx, id: &str) -> Result<(String, String), String> {
-    let id: usize = id
-        .trim_end_matches(".json")
-        .parse()
-        .map_err(|_| "bad id".to_string())?;
+/// Downloads: `ID.json` the schedule, `ID.lli` its instructions as text,
+/// `ID.vol.json` the placement (volume) file.
+fn download(ctx: &Ctx, what: &str) -> Result<(String, String, &'static str), String> {
+    let (id, kind) = if let Some(x) = what.strip_suffix(".vol.json") {
+        (x, "volume")
+    } else if let Some(x) = what.strip_suffix(".lli") {
+        (x, "text")
+    } else if let Some(x) = what.strip_suffix(".json") {
+        (x, "schedule")
+    } else {
+        return Err("bad download".into());
+    };
+    let id: usize = id.parse().map_err(|_| "bad id".to_string())?;
     let st = ctx.state.lock().unwrap();
     let r = st.runs.iter().find(|r| r.id == id).ok_or("no such run")?;
-    Ok((
-        format!("placement-{id}.vol.json"),
-        r.file.to_string() + "\n",
-    ))
+    let missing = || {
+        r.schedule_error
+            .clone()
+            .unwrap_or_else(|| "this run has no schedule".into())
+    };
+    Ok(match kind {
+        "volume" if r.file.is_null() => {
+            return Err("this run is an uploaded schedule: no placement file".into())
+        }
+        "volume" => (
+            format!("placement-{id}.vol.json"),
+            r.file.to_string() + "\n",
+            "application/json",
+        ),
+        "text" => {
+            let s = r.schedule.as_ref().ok_or_else(missing)?;
+            let lines: Vec<&str> = s["instructions"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+                .unwrap_or_default();
+            (
+                format!("schedule-{id}.lli"),
+                lines.join("\n") + "\n",
+                "text/plain; charset=utf-8",
+            )
+        }
+        _ => (
+            format!("schedule-{id}.json"),
+            r.schedule.as_ref().ok_or_else(missing)?.to_string() + "\n",
+            "application/json",
+        ),
+    })
 }

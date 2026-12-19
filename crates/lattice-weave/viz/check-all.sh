@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Viewer acceptance: placements of every example diagram (on the board the
 # board search picks, on a random board, on a large board, two side by
-# side) open in the layer viewer and replay every layer in every view
+# side) and schedules of a few open in the layer viewer and replay every layer in every view
 # without errors; the 3D viewer opens a few. Needs node with playwright.
 #
 #   crates/lattice-weave/viz/check-all.sh [OUT_DIR]
@@ -45,6 +45,14 @@ $L board family --cols single --rows single -c 8 -r 8 --inputs 4 --outputs 4 --t
 $L place "$F/fusion-q4-s0.json" --board "$out/square-board.json" --order greedy -o "$out/cmp-b.vol.json" >/dev/null 2>&1
 $L viz --layers "$out/fusion-q4-s0.vol.json" "$out/cmp-b.vol.json" -o "$out/compare.html" >/dev/null 2>&1
 pages+=("$out/compare.html")
+# Schedules (weave-schedule) of a few placements, alone and beside a placement.
+for name in clifford-q3-s1 fusion-q5-s2 fusion-q4-s0; do
+  python3 -m lattice_weave.schedule "$out/$name.vol.json" -o "$out/$name.schedule.json" >/dev/null
+  $L viz --layers "$out/$name.schedule.json" -o "$out/$name-schedule.html" >/dev/null 2>&1
+  pages+=("$out/$name-schedule.html")
+done
+$L viz --layers "$out/fusion-q4-s0.schedule.json" "$out/cmp-b.vol.json" -o "$out/compare-schedule.html" >/dev/null 2>&1
+pages+=("$out/compare-schedule.html")
 node "$root/crates/lattice-weave/viz/check.js" "${pages[@]}"
 # The 3D viewer.
 vols=()
