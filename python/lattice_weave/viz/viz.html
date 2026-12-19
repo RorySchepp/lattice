@@ -330,6 +330,16 @@ function drawBoard(r, view) {
   g.setLineDash([3, 2]); g.strokeStyle = col.text;
   for (const t of r.outTile.keys()) g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3);
   g.setLineDash([]);
+  // The end state: only the output qubits, each on its tile.
+  if (atEnd()) {
+    const pad = Math.max(1, Math.round(ts * 0.1));
+    g.textAlign = "center"; g.textBaseline = "middle";
+    for (const [t, q] of r.outTile) {
+      g.fillStyle = col.ink; roundRect(g, X(t) + pad, Y(t) + pad, ts - 2 * pad, ts - 2 * pad, Math.max(2, ts * 0.15)); g.fill();
+      g.fillStyle = "#ffffff"; g.font = `600 ${Math.max(7, Math.floor(ts * 0.38))}px system-ui`; g.fillText(`q${q}`, X(t) + ts / 2, Y(t) + ts / 2);
+    }
+    return;
+  }
   // Cells: a spider's colour, solid on slots, lighter on lanes.
   const L = r.layers[step] || new Map(), pad = Math.max(1, Math.round(ts * 0.1));
   g.textAlign = "center"; g.textBaseline = "middle";
@@ -562,7 +572,14 @@ function spacetimeHit(r, view, e) {
   return { step, t, spider: c ? c.v : null };
 }
 
+// The last slide is the end state, one past every run's last step.
+const atEnd = () => S.step === S.maxStep;
 function drawStepTable(r, view) {
+  if (atEnd()) {
+    view.stepTable.innerHTML = `<p class="muted">End state: the computation is done and only the output qubits remain, after ${r.N} steps.</p><table><thead><tr><th>output</th><th>tile</th></tr></thead><tbody>` +
+      [...r.outTile].sort((a, b) => a[1] - b[1]).map(([t, q]) => `<tr><td>q${q}</td><td>(${t % r.W}, ${Math.floor(t / r.W)})</td></tr>`).join("") + "</tbody></table>";
+    return;
+  }
   if (S.step === 0) { view.stepTable.innerHTML = `<p class="muted">Step 0 is the start: only the input qubits are on the board. Spider cells begin in step 1.</p>`; return; }
   const L = r.layers[S.step] || new Map(), by = new Map();
   for (const [t, c] of L) {
@@ -588,6 +605,7 @@ function drawInstructions(r, view) {
   const ops = lines.filter((ln) => ln && !ln.startsWith("#") && !/^(Input|Output) /.test(ln));
   view.instrhead.textContent = `step ${S.step}: ${ops.length} operation${ops.length === 1 ? "" : "s"} · ${r.sch.operations ?? ""} in all`;
   if (S.step === 0) { view.instr.innerHTML = `<p class="muted">Step 0 is the start; the schedule begins in step 1.</p>`; return; }
+  if (atEnd()) { view.instr.innerHTML = `<p class="muted">End state: no operations.</p>`; return; }
   const sel = S.spider;
   const html = lines.map((ln) => {
     const m = /^# block (\d+),(\d+),(\d+) of spider (\d+)/.exec(ln);
@@ -705,14 +723,14 @@ function renderNow() {
   S.runs.forEach((r, i) => {
     const v = views[i];
     if (!v) return;
-    v.bstep.textContent = S.step === 0 ? "0: start (empty board, inputs initialised)" : S.step > r.N && r.N > 0 ? `${S.step} (after the end of this run)` : S.step;
+    v.bstep.textContent = S.step === 0 ? "0: start (empty board, inputs initialised)" : atEnd() ? `${S.step}: end state (outputs only)` : S.step > r.N && r.N > 0 ? `${S.step} (after the end of this run)` : S.step;
     drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawInstructions(r, v); drawSelection(r, v); drawDiagram(r, v); drawCircuit(r, v); drawSpacetime(r, v);
   });
 }
 
 function setRuns(list) {
   S.runs = list.map((x) => buildRun(x.name, x.schedule, x.findings ?? null));
-  S.maxStep = Math.max(1, ...S.runs.map((r) => r.N));
+  S.maxStep = Math.max(1, ...S.runs.map((r) => r.N)) + 1;
   S.step = 0; S.spider = null; S.tile = null; S.fault = null;
   buildViews();
   const ri = S.runs.findIndex((r) => r.findings && r.findings.length);

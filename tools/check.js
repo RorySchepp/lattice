@@ -40,6 +40,9 @@ async function checkLayers(page, problems) {
   const t0 = Date.now();
   await page.evaluate(() => { const { S, render } = window.__lattice; for (let s = 0; s <= S.maxStep; s++) { S.step = s; render(); } });
   const msPerStep = (Date.now() - t0) / Math.max(1, info.max);
+  // The last slide is the end state: outputs only.
+  const end = await page.evaluate(() => { const { S, render } = window.__lattice; S.step = S.maxStep; render(); return document.body.innerText.includes("End state"); });
+  if (!end) problems.push("the last slide is not the end state");
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowRight");
   const step1 = await page.evaluate(() => window.__lattice.S.step);
