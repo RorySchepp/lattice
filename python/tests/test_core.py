@@ -76,3 +76,17 @@ def test_cli_place_and_viz(tmp_path):
     assert main(["place", str(FIXTURES / "fusion-q3-s1.json"), "--board", str(b), "--order", "greedy", "-o", str(s)]) == 0
     assert main(["viz", str(s), "-o", str(v)]) == 0 and "lattice-data" in v.read_text()
     assert main(["viz", str(s), str(s), "-o", str(lay)]) == 0
+
+
+@pytest.mark.parametrize("name", ["fusion-q4-s1", "clifford-q4-s2"])
+def test_weighted_routing_passes_both_checks(name):
+    from lattice_weave import core
+    from lattice_weave.schedule_replay import check as replay
+    from lattice_weave.volume_check import check_volume
+    d = diagram(name)
+    for w in (0.0, 1.0):
+        sch = core.search(d, height_weight=w)["schedule"]
+        assert check_volume(sch) == [], (name, w)
+        assert replay(sch)[0] != "differs", (name, w)
+    with pytest.raises(ValueError, match="height_weight"):
+        core.search(d, instructions=False, height_weight=-1.0)

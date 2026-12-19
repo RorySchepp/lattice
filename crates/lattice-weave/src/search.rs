@@ -46,6 +46,9 @@ pub struct SearchOptions {
     /// board within the limits are skipped; if none is left, the built-in
     /// seeds are used.
     pub seeds: Vec<Key>,
+    /// The router's height weight for every pack (see
+    /// [`PlaceOptions::height_weight`]; `None`: breadth-first).
+    pub height_weight: Option<f64>,
 }
 
 impl Default for SearchOptions {
@@ -59,6 +62,7 @@ impl Default for SearchOptions {
             finalists: 3,
             threads: 0,
             seeds: Vec::new(),
+            height_weight: None,
         }
     }
 }
@@ -257,6 +261,7 @@ fn screen(
                             external_fixes: o.external_fixes,
                             max_steps: 0,
                             beat: Some(beat.clone()),
+                            height_weight: o.height_weight,
                         };
                         let r = place::place(d, b, &po).ok();
                         if let Some(p) = &r {
@@ -390,6 +395,7 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
                             external_fixes: o.external_fixes,
                             max_steps: 0,
                             beat: Some(beat.clone()),
+                            height_weight: o.height_weight,
                         };
                         let r = place::place(d, b, &po);
                         if let Ok(p) = &r {

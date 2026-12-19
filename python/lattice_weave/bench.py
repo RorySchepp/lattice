@@ -27,10 +27,11 @@ def diagrams(which: str, only: str | None = None) -> list[Path]:
     return [p for p in out if not only or only in p.stem]
 
 
-def run_one(path: Path, check: bool = True) -> dict:
+def run_one(path: Path, check: bool = True, height_weight: float | None = None) -> dict:
     text = path.read_text()
     t0 = time.time()
-    r = core.search(text, instructions=check)
+    opts = {} if height_weight is None else {"height_weight": height_weight}
+    r = core.search(text, instructions=check, **opts)
     secs = time.time() - t0
     sch, sm = r["schedule"], r["summary"]
     best = sm["candidates"][sm["best"]]
@@ -50,7 +51,7 @@ def main(a) -> int:
     rows, bad = [], 0
     print(f"{'diagram':28} {'spiders':>7} {'board':>7} {'T':>2} {'steps':>5} {'volume':>9} {'order':>11} {'s':>7}  check")
     for p in diagrams(a.set, a.only):
-        x = run_one(p, not a.no_check)
+        x = run_one(p, not a.no_check, getattr(a, "height_weight", None))
         rows.append(x)
         ok = "" if a.no_check else ("ok" if x["findings"] == 0 and x["replay"] != "differs" else "FAIL")
         if ok == "FAIL":

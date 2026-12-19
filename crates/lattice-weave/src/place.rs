@@ -142,6 +142,14 @@ pub struct PlaceOptions {
     /// packs running at the same time may lower (a board search's best so
     /// far). A pack whose volume would tie or beat it is never stopped.
     pub beat: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    /// The router's cell costs (`None`: plain breadth-first search, every
+    /// cell alike). `Some(w)`: a weighted search (Dijkstra) where a cell
+    /// costs `1 + w·h`, `h` its height above the oldest layer the search
+    /// sees, so work sinks into the old layers below the frontier; and
+    /// where a spider's retry after the top rises first searches the
+    /// whole window, cells in the new layers priced above any path that
+    /// avoids them (see [`Vol::cell_cost`]).
+    pub height_weight: Option<f64>,
 }
 
 impl Default for PlaceOptions {
@@ -151,6 +159,7 @@ impl Default for PlaceOptions {
             external_fixes: false,
             max_steps: 0,
             beat: None,
+            height_weight: None,
         }
     }
 }
@@ -296,6 +305,11 @@ struct Vol<'a> {
     cstamp: Vec<u32>,
     spar: Vec<u32>,
     ssrc: Vec<u32>,
+    /// Weighted search: cost so far per state (valid while stamped).
+    sdist: Vec<f64>,
+    /// Layers from this one up are new (raised for the spider being
+    /// placed) and priced as a last resort; `NONE`: none are.
+    fresh_from: u32,
     gen: u32,
 }
 
@@ -426,6 +440,8 @@ impl<'a> Vol<'a> {
             cstamp: Vec::new(),
             spar: Vec::new(),
             ssrc: Vec::new(),
+            sdist: Vec::new(),
+            fresh_from: NONE,
             gen: 0,
         };
         for (q, &(_, h)) in d.inputs.iter().enumerate() {
@@ -483,6 +499,7 @@ impl<'a> Vol<'a> {
         self.cstamp.extend(std::iter::repeat_n(0, self.a));
         self.spar.extend(std::iter::repeat_n(NONE, 9 * self.a));
         self.ssrc.extend(std::iter::repeat_n(NONE, 9 * self.a));
+        self.sdist.extend(std::iter::repeat_n(0.0, 9 * self.a));
         if self.top == 1 {
             return;
         }
@@ -1040,6 +1057,9 @@ impl<'a> Vol<'a> {
         if !self.reachable(v, seeds, tmin, &mut stop) {
             return None;
         }
+        if let Some(w) = self.o.height_weight {
+            return self.search_weighted(v, seeds, tmin, w, stop);
+        }
         self.gen += 1;
         let gen = self.gen;
         let mut q = VecDeque::new();
@@ -1111,6 +1131,131 @@ impl<'a> Vol<'a> {
                     NONE,
                     &mut q,
                 );
+            }
+        }
+        None
+    }
+
+    /// The router's price for claiming cell `c` in a search over layers
+    /// `tmin..=top` with height weight `w`.
+    ///
+    /// A cell of the built volume costs `1 + w·(t − tmin)`. A cell in a new
+    /// layer (`t ≥ fresh_from`) costs `fresh`: one more than the most any
+    /// path through built cells alone can cost (every built cell of the
+    /// window at the highest built price), so the search takes a path with
+    /// fewer new cells over any path with more, whatever its length, and
+    /// uses new layers only where the built volume has no way through.
+    fn cell_cost(&self, c: u32, tmin: u32, w: f64, fresh: f64) -> f64 {
+        let t = self.t_of(c);
+        if t >= self.fresh_from {
+            fresh
+        } else {
+            1.0 + w * f64::from(t - tmin)
+        }
+    }
+
+    /// The price of one new-layer cell (see [`Self::cell_cost`]).
+    fn fresh_cost(&self, tmin: u32, w: f64) -> f64 {
+        if self.fresh_from == NONE {
+            return 0.0;
+        }
+        let built_top = (self.fresh_from - 1).min(self.top);
+        if built_top < tmin {
+            return 1.0;
+        }
+        let cells = f64::from(built_top - tmin + 1) * self.a as f64;
+        let max_cost = 1.0 + w * f64::from(built_top - tmin);
+        cells * max_cost + 1.0
+    }
+
+    /// [`Self::search`] with cell costs ([`Self::cell_cost`]): Dijkstra
+    /// over the same states, the cheapest accepted state first (ties: the
+    /// state reached first, so the result is deterministic).
+    fn search_weighted(
+        &mut self,
+        v: u32,
+        seeds: &[(u32, u8, u8)],
+        tmin: u32,
+        w: f64,
+        mut stop: impl FnMut(&Self, u32, u8, u8) -> bool,
+    ) -> Option<u32> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        self.gen += 1;
+        let gen = self.gen;
+        let fresh = self.fresh_cost(tmin, w);
+        // Costs are finite and non-negative, so their bits order like them.
+        let mut q: BinaryHeap<(Reverse<u64>, Reverse<u64>, u32)> = BinaryHeap::new();
+        let mut seq = 0u64;
+        let mut relax =
+            |s: &mut Self,
+             st: u32,
+             par: u32,
+             src: u32,
+             dist: f64,
+             q: &mut BinaryHeap<(Reverse<u64>, Reverse<u64>, u32)>| {
+                let i = st as usize;
+                if s.sstamp[i] != gen || dist < s.sdist[i] {
+                    s.sstamp[i] = gen;
+                    s.sdist[i] = dist;
+                    s.spar[i] = par;
+                    s.ssrc[i] = src;
+                    seq += 1;
+                    q.push((Reverse(dist.to_bits()), Reverse(seq), st));
+                }
+            };
+        if seeds.is_empty() {
+            let own: Vec<u32> = self.sp[v as usize].cells.clone();
+            for c in own {
+                if self.t_of(c) < tmin {
+                    continue;
+                }
+                for f in 0..6u8 {
+                    if !self.out_top_ok(v, c, self.legmask(c) & 15, f) {
+                        continue;
+                    }
+                    let Some(n) = self.nb(c, f) else { continue };
+                    if self.t_of(n) < tmin || !self.free(v, n) {
+                        continue;
+                    }
+                    if let Some(s) = self.add_leg(c, f) {
+                        let d = self.cell_cost(n, tmin, w, fresh);
+                        let st = n * 9 + u32::from(f / 2) * 3 + u32::from(s);
+                        relax(self, st, NONE, c, d, &mut q);
+                    }
+                }
+            }
+        } else {
+            for &(c, f, s) in seeds {
+                let d = self.cell_cost(c, tmin, w, fresh);
+                let st = c * 9 + u32::from(f / 2) * 3 + u32::from(s);
+                relax(self, st, NONE, SEED + u32::from(f), d, &mut q);
+            }
+        }
+        while let Some((Reverse(bits), _, st)) = q.pop() {
+            let dist = f64::from_bits(bits);
+            if dist > self.sdist[st as usize] {
+                continue; // a stale entry: the state was reached cheaper
+            }
+            let c = st / 9;
+            let s = (st % 3) as u8;
+            let inf = self.in_face(st);
+            if stop(self, c, inf, s) && self.simple(st) {
+                return Some(st);
+            }
+            let a_in = (st / 3 % 3) as u8;
+            for f in 0..6u8 {
+                if f == inf || (inf < 4 && !self.out_top_ok(v, c, 1 << inf, 6)) {
+                    continue;
+                }
+                let Some(n) = self.nb(c, f) else { continue };
+                if self.t_of(n) < tmin || !self.free(v, n) {
+                    continue;
+                }
+                let s2 = flip(s, tc(a_in, f / 2));
+                let d = dist + self.cell_cost(n, tmin, w, fresh);
+                let st2 = n * 9 + u32::from(f / 2) * 3 + u32::from(s2);
+                relax(self, st2, st, NONE, d, &mut q);
             }
         }
         None
@@ -1889,9 +2034,28 @@ impl<'a> Vol<'a> {
             _ => Err(Fail::NoColumn),
         };
         let mut tries = 0;
+        let frontier = self.top;
         while res.is_err() && tries < 3 {
             tries += 1;
             self.raise();
+            // Weighted router: the whole window, the new layers priced as a
+            // last resort, so only what the built volume cannot hold goes
+            // up; failing that, the plain retry below.
+            if self.o.height_weight.is_some() {
+                self.fresh_from = frontier + 1;
+                let r = self.grow_in(v, self.tmin(), tries > 1);
+                self.fresh_from = NONE;
+                match r {
+                    Ok(k) if k > 0 || !force => {
+                        res = Ok(k);
+                        break;
+                    }
+                    Err(Fail::NoRoom) => return Err(Fail::NoRoom),
+                    // Failed (undone by grow_in), or a forced job that did
+                    // nothing: the plain retry, as before.
+                    _ => {}
+                }
+            }
             // One fresh layer cannot change a frame (turns inside a layer
             // keep it); from the second try on, route in two or three.
             let tmin = (self.top + 1).saturating_sub(tries).max(1);

@@ -47,12 +47,17 @@ def portfolio() -> list[str]:
 
 
 def place(diagram: Json | str, board: Json | str, order: str = "all", given: list[int] | None = None,
-          external_fixes: bool = False, max_steps: int = 0, instructions: bool = True) -> Json:
+          external_fixes: bool = False, max_steps: int = 0, instructions: bool = True,
+          height_weight: float | None = None) -> Json:
     """Pack a diagram on a board. ``order``: all (the portfolio, the best
     wins), greedy, frontier, index or shuffled-SEED; ``given`` (spider ids,
-    first tried first) overrides it. Raises ValueError when no order fits;
+    first tried first) overrides it. ``height_weight`` (None: breadth-first
+    routing) prices each cell ``1 + w·height`` above the oldest layer the
+    router sees, and new layers above any route through built ones.
+    Raises ValueError when no order fits;
     the result's ``orders`` lists each order's volume or error."""
-    r = json.loads(_core.place(_text(diagram), _text(board), order, given, external_fixes, max_steps))
+    r = json.loads(_core.place(_text(diagram), _text(board), order, given, external_fixes, max_steps,
+                               height_weight))
     if r["volume"] is None:
         why = "; ".join(f"{o['order']}: {o['error']}" for o in r["log"] if o["error"])
         raise ValueError(f"no order found room on this board ({why})")
@@ -63,7 +68,8 @@ def place(diagram: Json | str, board: Json | str, order: str = "all", given: lis
 
 def search(diagram: Json | str, instructions: bool = True, **options: Any) -> Json:
     """The board search. Options: t_factories, period,
-    external_fixes, max_width, max_height, finalists, threads, seeds (boards
+    external_fixes, max_width, max_height, finalists, threads, height_weight
+    (as for ``place``), seeds (boards
     to start the walk from, ``[{"cols", "rows", "c", "r"}, ...]``, in place
     of the built-in ones; see ``board_model.picker``).
     Returns {"board", "schedule", "summary"}."""

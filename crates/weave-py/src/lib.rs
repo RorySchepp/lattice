@@ -106,10 +106,13 @@ fn portfolio() -> Vec<String> {
 
 /// Pack a diagram on a board. `order` is "all" (the portfolio; the best
 /// volume wins), greedy, frontier, index or shuffled-SEED; `given`, a
-/// priority list of spider ids, overrides it. Returns JSON:
+/// priority list of spider ids, overrides it. `height_weight` switches the
+/// router to a weighted search (see `PlaceOptions::height_weight`). Returns JSON:
 /// `{"volume": <lattice-schedule without instructions> or null, "log": [...]}`.
 #[pyfunction]
-#[pyo3(signature = (diagram, board, order="all", given=None, external_fixes=false, max_steps=0))]
+#[pyo3(signature = (diagram, board, order="all", given=None, external_fixes=false, max_steps=0, height_weight=None))]
+// The Python keyword arguments, one each.
+#[allow(clippy::too_many_arguments)]
 fn place(
     py: Python<'_>,
     diagram: &str,
@@ -118,6 +121,7 @@ fn place(
     given: Option<Vec<u32>>,
     external_fixes: bool,
     max_steps: u32,
+    height_weight: Option<f64>,
 ) -> PyResult<String> {
     let d = Diagram::from_json(diagram).map_err(err)?;
     let b = Board::from_json(board).map_err(err)?;
@@ -128,6 +132,7 @@ fn place(
     let base = PlaceOptions {
         external_fixes,
         max_steps,
+        height_weight: check_weight(height_weight)?,
         ..PlaceOptions::default()
     };
     let (best, log) = py.detach(|| match order {
@@ -151,6 +156,16 @@ fn place(
         None => Value::Null,
     };
     Ok(json!({"volume": volume, "log": log_json(&log)}).to_string())
+}
+
+/// The router's height weight: finite and not negative, or none.
+fn check_weight(w: Option<f64>) -> PyResult<Option<f64>> {
+    match w {
+        Some(x) if !(x.is_finite() && x >= 0.0) => Err(err(format!(
+            "height_weight must be a finite number >= 0, not {x}"
+        ))),
+        w => Ok(w),
+    }
 }
 
 /// Start boards for the search: `seeds`, a list of `{cols, rows, c, r}`.
@@ -181,7 +196,8 @@ fn seeds(v: &Value) -> PyResult<Vec<Key>> {
 
 /// The board search: picks the board (size and slot patterns) by packing.
 /// `options` is JSON: t_factories, period, external_fixes, max_width,
-/// max_height, finalists, threads, seeds (start boards, `{cols, rows, c,
+/// max_height, finalists, threads, height_weight (the router's cell
+/// costs; see `PlaceOptions::height_weight`), seeds (start boards, `{cols, rows, c,
 /// r}` each, in place of the built-in ones).
 /// Returns JSON: `{"board", "volume", "summary", "log"}`.
 #[pyfunction]
@@ -199,6 +215,7 @@ fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
         finalists: uo(&v, "finalists", dflt.finalists as u64).max(1) as usize,
         threads: uo(&v, "threads", 0) as usize,
         seeds: seeds(&v)?,
+        height_weight: check_weight(v["height_weight"].as_f64())?,
     };
     let r = py.detach(|| board_search::search(&d, &o)).map_err(err)?;
     let bj = r.board().to_json();

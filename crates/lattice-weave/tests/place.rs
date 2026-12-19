@@ -228,3 +228,43 @@ fn search_starts_from_given_seeds() {
     let fell = search::search(&d, &o).unwrap();
     assert_eq!(fell.placed.volume, dflt.placed.volume);
 }
+
+#[test]
+fn weighted_routing_places_soundly_and_deterministically() {
+    for name in ["clifford-q4-s2", "fusion-q4-s1", "fusion-q6-s1"] {
+        let text = fs::read_to_string(format!("tests/fixtures/diagrams/{name}.json")).unwrap();
+        let d = Diagram::from_json(&text).unwrap();
+        let b = search::search(&d, &SearchOptions::default())
+            .unwrap()
+            .board()
+            .clone();
+        for w in [0.0, 0.5, 2.0] {
+            let o = PlaceOptions {
+                height_weight: Some(w),
+                ..PlaceOptions::default()
+            };
+            let (a, c) = (place::place(&d, &b, &o), place::place(&d, &b, &o));
+            let (Ok(a), Ok(c)) = (a, c) else {
+                continue; // this order does not fit: the portfolio covers it
+            };
+            assert_eq!(
+                (a.steps, a.cells_used),
+                (c.steps, c.cells_used),
+                "{name} {w}"
+            );
+            let f = a.to_json(&b.to_json(), &text, false).unwrap();
+            let mut wires: Vec<u64> = f["wires"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w["wire"].as_u64().unwrap())
+                .collect();
+            wires.sort_unstable();
+            assert_eq!(
+                wires,
+                (0..d.wires.len() as u64).collect::<Vec<_>>(),
+                "{name} {w}"
+            );
+        }
+    }
+}
