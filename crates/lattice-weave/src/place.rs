@@ -239,6 +239,13 @@ struct Vol<'a> {
     o: PlaceOptions,
     /// Layers below the top the router searches.
     window: u32,
+    /// `c / a` as a multiply and shift (`fdiv`), and per tile the faces
+    /// (0..4) with a neighbour tile: the router's hottest arithmetic.
+    am: u64,
+    edges: Vec<u8>,
+    /// Per tile, whether a neighbour tile is a T port (bit 0) or an S
+    /// source (bit 1): phase goals skip every other cell at once.
+    near: Vec<u8>,
     w: usize,
     a: usize,
     top: u32,
@@ -355,11 +362,40 @@ impl<'a> Vol<'a> {
         }
         // The router searches this many layers below the top.
         let window = (3 * (w + h)).max(16) as u32;
+        let near: Vec<u8> = (0..a)
+            .map(|xy| {
+                let (x, y) = (xy % w, xy / w);
+                let mut m = 0u8;
+                for (dx, dy) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
+                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                    if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
+                        continue;
+                    }
+                    match cls[ny as usize * w + nx as usize] {
+                        Class::Port(_) => m |= 1,
+                        Class::Source(_) => m |= 2,
+                        _ => {}
+                    }
+                }
+                m
+            })
+            .collect();
         let mut v = Vol {
             d,
             b,
             o: o.clone(),
             window,
+            am: fdiv_magic(a as u32),
+            near,
+            edges: (0..a)
+                .map(|xy| {
+                    let (x, y) = (xy % w, xy / w);
+                    u8::from(x + 1 < w)
+                        | u8::from(x > 0) << 1
+                        | u8::from(y + 1 < h) << 2
+                        | u8::from(y > 0) << 3
+                })
+                .collect(),
             w,
             a,
             top: 0,
@@ -428,10 +464,10 @@ impl<'a> Vol<'a> {
         (t - 1) * self.a as u32 + xy
     }
     fn t_of(&self, c: u32) -> u32 {
-        c / self.a as u32 + 1
+        fdiv(c, self.am) + 1
     }
     fn xy_of(&self, c: u32) -> u32 {
-        c % self.a as u32
+        c - fdiv(c, self.am) * self.a as u32
     }
 
     /// Add a layer; every live column grows into it.
@@ -583,29 +619,25 @@ impl<'a> Vol<'a> {
 
     /// Would one more T taken from port `p` at step `t` keep the stock legal?
     fn port_ok(&self, p: u32, t: u32) -> bool {
-        let tp = &self.b.t_ports[p as usize];
-        let uses = &self.port_uses[p as usize];
-        let last = uses.keys().next_back().copied().unwrap_or(0).max(t);
         // The factory holds at most one state; it starts empty and is full
-        // `period` steps after it was last emptied.
-        let (mut full, mut timer) = (false, tp.period);
-        for step in 1..=last {
-            let k = uses.get(&step).copied().unwrap_or(0) + u32::from(step == t);
-            if k > u32::from(full) {
-                return false;
-            }
-            if k == 1 {
-                full = false;
-                timer = tp.period;
-            }
-            if !full {
-                timer -= 1;
-                if timer == 0 {
-                    full = true;
-                }
-            }
+        // `period` steps after it was last emptied. So its uses are valid
+        // exactly when the first comes after step `period` and each next
+        // one `period` steps or more after the one before; the existing
+        // uses are valid, so only `t`'s neighbours need checking.
+        let period = self.b.t_ports[p as usize].period;
+        let uses = &self.port_uses[p as usize];
+        if uses.contains_key(&t) {
+            return false;
         }
-        true
+        let before = uses
+            .range(..t)
+            .next_back()
+            .map_or(t > period, |(&u, _)| t - u >= period);
+        before
+            && uses
+                .range(t + 1..)
+                .next()
+                .is_none_or(|(&u, _)| u - t >= period)
     }
 
     fn src_ok(&self, s: u32, t: u32) -> bool {
@@ -636,6 +668,12 @@ impl<'a> Vol<'a> {
         if !matches!(g, Goal::Wire(_)) && t < lb {
             return (out, 0);
         }
+        let near = self.near[self.xy_of(c) as usize];
+        match g {
+            Goal::T if near & 1 == 0 => return (out, 0),
+            Goal::S | Goal::Fix if near & 2 == 0 => return (out, 0),
+            _ => {}
+        }
         for f in 0..4u8 {
             let Some(n) = self.nb(c, f) else { continue };
             let hit = match g {
@@ -665,32 +703,31 @@ impl<'a> Vol<'a> {
     /// The neighbour cell across face `f`, inside the built volume.
     fn nb(&self, c: u32, f: u8) -> Option<u32> {
         let a = self.a as u32;
-        let xy = (c % a) as usize;
-        let t = c / a + 1;
-        let (x, y) = (xy % self.w, xy / self.w);
+        let q = fdiv(c, self.am);
+        let xy = (c - q * a) as usize;
+        let w = self.w as u32;
         match f {
-            0 => (x + 1 < self.w).then(|| c + 1),
-            1 => (x > 0).then(|| c - 1),
-            2 => (y + 1 < self.b.height).then(|| c + self.w as u32),
-            3 => (y > 0).then(|| c - self.w as u32),
-            4 => (t < self.top).then(|| c + a),
-            _ => (t > 1).then(|| c - a),
+            0 => (self.edges[xy] & 1 != 0).then(|| c + 1),
+            1 => (self.edges[xy] & 2 != 0).then(|| c - 1),
+            2 => (self.edges[xy] & 4 != 0).then(|| c + w),
+            3 => (self.edges[xy] & 8 != 0).then(|| c - w),
+            4 => (q + 1 < self.top).then(|| c + a),
+            _ => (q > 0).then(|| c - a),
         }
     }
 
     /// The face of `c` towards the adjacent cell `n`.
     fn face_to(&self, c: u32, n: u32) -> u8 {
-        let a = self.a as u32;
-        let (tc_, tn) = (c / a, n / a);
+        // Adjacent cells: one layer apart, or one tile apart in a layer
+        // (boards are at least 2 wide, so +-1 is along x).
+        let (tc_, tn) = (fdiv(c, self.am), fdiv(n, self.am));
         if tn != tc_ {
             return if tn > tc_ { UP } else { DOWN };
         }
-        let (xc, yc) = ((c % a) as usize % self.w, (c % a) as usize / self.w);
-        let (xn, yn) = ((n % a) as usize % self.w, (n % a) as usize / self.w);
-        if xn != xc {
-            u8::from(xn < xc)
+        if n == c + 1 || n + 1 == c {
+            u8::from(n < c)
         } else {
-            2 + u8::from(yn < yc)
+            2 + u8::from(n < c)
         }
     }
 
@@ -2395,5 +2432,39 @@ impl Placed {
             "injections": inj,
             "jobs": self.jobs.iter().map(|j| json!({"spider": j.spider, "job": j.what, "top": j.top})).collect::<Vec<_>>(),
         }))
+    }
+}
+
+/// The multiplier for [`fdiv`] by `d` (Lemire, Kaser and Kurz, "Faster
+/// remainder by direct computation", 2019): exact for every `u32` dividend.
+fn fdiv_magic(d: u32) -> u64 {
+    assert!(d >= 2, "fdiv needs a divisor of 2 or more");
+    u64::MAX / u64::from(d) + 1
+}
+
+/// `n / d` for the `d` whose [`fdiv_magic`] is `m`.
+#[inline]
+fn fdiv(n: u32, m: u64) -> u32 {
+    ((u128::from(m) * u128::from(n)) >> 64) as u32
+}
+
+#[cfg(test)]
+mod fdiv_tests {
+    use super::{fdiv, fdiv_magic};
+    use crate::rng::Rng;
+
+    #[test]
+    fn fdiv_is_exact() {
+        let mut r = Rng::new(3);
+        for d in (2..2000u32).chain([65_535, 1 << 20, u32::MAX]) {
+            let m = fdiv_magic(d);
+            for n in [0, 1, d - 1, d, d + 1, u32::MAX, u32::MAX - 1] {
+                assert_eq!(fdiv(n, m), n / d, "{n} / {d}");
+            }
+            for _ in 0..200 {
+                let n = r.next_u64() as u32;
+                assert_eq!(fdiv(n, m), n / d, "{n} / {d}");
+            }
+        }
     }
 }

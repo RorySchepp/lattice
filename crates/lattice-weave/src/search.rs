@@ -17,7 +17,7 @@
 //!    volume wins; ties go to fewer steps, then the earlier board tried.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use crate::board::Board;
 use crate::diagram::Diagram;
@@ -354,30 +354,92 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
         return Err("no board could be packed".into());
     }
 
-    // Final: every order on the best boards.
+    // Final: every order on the best boards, all packs in parallel. A pack
+    // stops once it must exceed the best volume found so far, which cannot
+    // change the winner (a pack that ties or wins is never stopped).
     let mut order: Vec<usize> = (0..candidates.len()).collect();
     order.sort_by_key(|&i| (candidates[i].screen_volume, candidates[i].screen_steps, i));
-    let po = PlaceOptions {
-        external_fixes: o.external_fixes,
-        ..PlaceOptions::default()
-    };
-    let mut won: Option<(u64, u32, usize, Placed, place::OrderLog)> = None;
-    for &i in order.iter().take(o.finalists.max(1)) {
-        let c = &mut candidates[i];
-        c.finalist = true;
-        let (p, log) = place::place_best(d, &c.board, &po);
-        let Some(p) = p else { continue };
-        c.steps = p.steps;
-        c.volume = p.volume;
-        c.order.clone_from(&p.order);
-        if won
-            .as_ref()
-            .is_none_or(|b| (p.volume, p.steps, i) < (b.0, b.1, b.2))
-        {
-            won = Some((p.volume, p.steps, i, p, log));
+    order.truncate(o.finalists.max(1));
+    let orders = place::portfolio();
+    let jobs: Vec<(usize, usize)> = order
+        .iter()
+        .flat_map(|&i| (0..orders.len()).map(move |j| (i, j)))
+        .collect();
+    let beat = AtomicU64::new(best.map_or(u64::MAX, |b| b.0));
+    let next = AtomicUsize::new(0);
+    let mut done: Vec<(usize, usize, Result<Placed, String>)> = Vec::new();
+    std::thread::scope(|sc| {
+        let handles: Vec<_> = (0..threads.clamp(1, jobs.len()))
+            .map(|_| {
+                sc.spawn(|| {
+                    let mut got = Vec::new();
+                    while let Some(&(i, j)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let b = &candidates[i].board;
+                        let area = (b.width * b.height) as u64;
+                        let lim = beat.load(Ordering::Relaxed);
+                        let po = PlaceOptions {
+                            order: orders[j].clone(),
+                            external_fixes: o.external_fixes,
+                            max_steps: if lim == u64::MAX {
+                                0
+                            } else {
+                                u32::try_from(lim / area).unwrap_or(0).max(1)
+                            },
+                        };
+                        let r = place::place(d, b, &po);
+                        if let Ok(p) = &r {
+                            beat.fetch_min(p.volume, Ordering::Relaxed);
+                        }
+                        got.push((i, j, r));
+                    }
+                    got
+                })
+            })
+            .collect();
+        for h in handles {
+            done.extend(h.join().expect("finalist thread"));
+        }
+    });
+    done.sort_by_key(|x| (x.0, x.1));
+    let mut won: Option<(u64, u32, usize, usize, usize)> = None;
+    for &i in &order {
+        candidates[i].finalist = true;
+    }
+    for (i, j, r) in &done {
+        let Ok(p) = r else { continue };
+        let key = (p.volume, p.steps, *i, p.cells_used, *j);
+        if won.is_none_or(|w| key < (w.0, w.1, w.2, w.3, w.4)) {
+            won = Some(key);
         }
     }
-    let (_, _, best, placed, log) = won.ok_or("no finalist board could be packed")?;
+    // Each finalist's best order.
+    for &i in &order {
+        let mine = done
+            .iter()
+            .filter_map(|(k, _, r)| (*k == i).then_some(r.as_ref().ok()).flatten());
+        if let Some(p) = mine.min_by_key(|p| (p.volume, p.cells_used)) {
+            let c = &mut candidates[i];
+            c.steps = p.steps;
+            c.volume = p.volume;
+            c.order.clone_from(&p.order);
+        }
+    }
+    let (_, _, wi, _, wj) = won.ok_or("no finalist board could be packed")?;
+    let mut placed = None;
+    let mut log = Vec::new();
+    for (i, j, r) in done {
+        if i != wi {
+            continue;
+        }
+        log.push((
+            orders[j].label(),
+            r.as_ref().map(|p| p.volume).map_err(|e| e.clone()),
+        ));
+        if j == wj {
+            placed = r.ok();
+        }
+    }
+    let (best, placed) = (wi, placed.expect("the winning pack"));
     Ok(SearchResult {
         candidates,
         best,
