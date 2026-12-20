@@ -249,36 +249,31 @@ class App:
         order = a.get("order", "all")
         route = self.route(a)
         t0 = time.time()
-        label = None
-        learned = None
-        if order == "model":
-            b = self.searched_board(a)[0]["board"] if self.is_search(a) else self.fixed_board(a)
+        label = learned = None
+        if self.is_search(a):
+            r, _ = self.searched_board(a)
+            b, label = r["board"], r["summary"]["label"]
+        else:
+            b = self.fixed_board(a)
+        if self.is_search(a) and order == "all":
+            sch = r["schedule"]
+        else:
             problems = core.board_check(b)
             if problems:
                 raise ApiError(f"the board is invalid: {problems[0]}")
-            if self.is_search(a):
-                label = self.searched_board(a)[0]["summary"]["label"]
-            from .order_model.order import place_with
-            ba = a.get("board") or {}
-            policy = self.orderer(str(a.get("order_model") or self.order_model or ""),
-                                  max(0, int(a.get("samples", 0))))
-            t = len(b["t_ports"])
+            policy = None
+            if order == "model":
+                policy = self.orderer(str(a.get("order_model") or self.order_model or ""),
+                                      max(0, int(a.get("samples", 0))))
+            period = int((a.get("board") or {}).get("period", 10))
             try:
-                sch = place_with(e["json"], b, policy, t, int(ba.get("period", 10)), **route)
+                sch = core.compile(e["json"], b, order, policy=policy, period=period, **route)["schedule"]
             except ValueError as err:
                 raise ApiError(str(err)) from None
-            p = sch["policy"]
-            learned = (f"learned (its order {p['chosen'] + 1} of {p['tried']} won"
-                       + (f", {p['failed']} did not fit" if p["failed"] else "") + ")")
-        elif self.is_search(a) and order == "all":
-            r, _ = self.searched_board(a)
-            sch, label = r["schedule"], r["summary"]["label"]
-        else:
-            b = self.searched_board(a)[0]["board"] if self.is_search(a) else self.fixed_board(a)
-            problems = core.board_check(b)
-            if problems:
-                raise ApiError(f"the board is invalid: {problems[0]}")
-            sch = core.place(e["text"], b, order, **route)
+            if policy is not None:
+                p = sch["policy"]
+                learned = (f"learned (its order {p['chosen'] + 1} of {p['tried']} won"
+                           + (f", {p['failed']} did not fit" if p["failed"] else "") + ")")
         info = {"mode": "placement", "diagram": e["name"], "board": label, "seconds": time.time() - t0,
                 "orders": sch.get("orders", []), "learned": learned, "routing": "learned" if route else None}
         tag = "learned order" if order == "model" else order

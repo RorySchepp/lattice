@@ -33,7 +33,7 @@ def run_one(path: Path, check: bool = True, route_costs: list[float] | None = No
     opts = {}
     if route_costs is not None:
         opts["route_costs"] = route_costs
-    r = core.search(text, instructions=check, **opts)
+    r = core.compile(text, instructions=check, **opts)
     secs = time.time() - t0
     sch, sm = r["schedule"], r["summary"]
     best = sm["candidates"][sm["best"]]

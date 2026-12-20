@@ -93,6 +93,42 @@ def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[
     return {"board": r["best"] // max(1, len(orders)), "job": r["best"], "schedule": sch, "jobs": r["jobs"]}
 
 
+def compile(diagram: Json | str, board: Json | None = None, order: str | list[int] = "all", *,
+            picker: Any = None, policy: Any = None, t_choices: list[int] | None = None,
+            instructions: bool = True, **options: Any) -> Json:
+    """One compile, as the CLI, the GUI and the benchmark run it: the board
+    (``board``, or the board search, started from a learned ``picker``'s
+    boards if one is given), then the packing order: "all" (the
+    portfolio), an order name, a spider priority list, or a learned
+    ``policy`` (``order_model``), which overrides ``order``. Options as
+    for ``search`` (t_factories, period, max_width, max_height, finalists,
+    threads, route_costs); with a given board only route_costs and period
+    count. Returns ``{"board", "schedule"}``, plus the search's
+    ``summary`` and the picker's report (``picker``) when they ran."""
+    out: Json = {}
+    if board is None:
+        whole = order == "all" and policy is None
+        if picker is not None:
+            from .board_model.picker import search_with
+            r = search_with(diagram, picker, instructions=instructions and whole, t_choices=t_choices, **options)
+        else:
+            r = search(diagram, instructions=instructions and whole, **options)
+        board = r["board"]
+        out = {"summary": r["summary"], **({"picker": r["picker"]} if "picker" in r else {})}
+        if whole:
+            return {"board": board, "schedule": r["schedule"], **out}
+    route = {"route_costs": options["route_costs"]} if options.get("route_costs") is not None else {}
+    if policy is not None:
+        from .order_model.order import place_with
+        sch = place_with(diagram, board, policy, len(board["t_ports"]), options.get("period", 10),
+                         instructions, **route)
+    elif isinstance(order, list):
+        sch = place(diagram, board, given=order, instructions=instructions, **route)
+    else:
+        sch = place(diagram, board, order, instructions=instructions, **route)
+    return {"board": board, "schedule": sch, **out}
+
+
 def route_features() -> list[str]:
     """The cell features ``route_costs`` weighs, in order (each 0..1)."""
     return _core.route_features()

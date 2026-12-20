@@ -1,6 +1,7 @@
 """``weave``, the Lattice Weave command line.
 
     weave place DIAGRAM [--board FILE] [--order all|greedy|frontier|index|shuffled-N]
+                [--model BOARD.pt] [--order-model ORDER.pt]
                 [--given 3,0,1,...] [-o SCHEDULE] [--lli FILE] [--viz PAGE] [--check]
     weave viz SCHEDULE [SCHEDULE] -o PAGE
     weave board check FILE...
@@ -57,19 +58,19 @@ def _search_options(a: argparse.Namespace) -> dict:
 
 def cmd_place(a: argparse.Namespace) -> int:
     diagram = _read(a.diagram)
-    given = [int(x) for x in a.given.split(",")] if a.given else None
+    order = [int(x) for x in a.given.split(",")] if a.given else a.order
+    picker = policy = None
+    if a.model:
+        from .board_model.picker import ModelPicker
+        picker = ModelPicker(a.model)
+    if a.order_model:
+        from .order_model.order import ModelOrder
+        policy = ModelOrder(a.order_model, samples=a.samples)
     t0 = time.time()
-    summary = None
-    if a.board:
-        board = json.loads(_read(a.board))
-        sch = core.place(diagram, board, a.order, given, **_route_options(a))
-    elif a.order != "all" or given:
-        r = core.search(diagram, instructions=False, **_search_options(a))
-        board, summary = r["board"], r["summary"]
-        sch = core.place(diagram, board, a.order, given, **_route_options(a))
-    else:
-        r = core.search(diagram, **_search_options(a))
-        board, sch, summary = r["board"], r["schedule"], r["summary"]
+    board = json.loads(_read(a.board)) if a.board else None
+    opts = _search_options(a) if board is None else {**_route_options(a), "period": a.period}
+    r = core.compile(diagram, board, order, picker=picker, policy=policy, **opts)
+    board, sch, summary = r["board"], r["schedule"], r.get("summary")
     secs = time.time() - t0
     if a.output:
         _write(a.output, json.dumps(sch) + "\n")
@@ -164,6 +165,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--board", help="place on this board instead of searching")
     p.add_argument("--order", default="all", help="all (the portfolio), greedy, frontier, index or shuffled-N")
     p.add_argument("--given", help="a spider priority list, comma-separated (overrides --order)")
+    p.add_argument("--model", help="a trained board model: the search starts from its boards "
+                                   "(and, with --t-factories auto, it picks the count)")
+    p.add_argument("--order-model", help="a trained order model: pack with its orders (overrides --order)")
+    p.add_argument("--samples", type=int, default=8, help="orders drawn from --order-model besides its best")
     p.add_argument("--period", type=int, default=10, help="steps a T factory takes per state (default 10)")
     p.add_argument("--t-factories", type=_t_count, default="auto", metavar="N|auto",
                    help="T factories, their ports on the board's edge (default auto: the search "
