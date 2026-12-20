@@ -43,7 +43,8 @@ def items(data: list[str], sets: list[str], t_factories: int, period: int,
           limit: int = 0) -> list[Json]:
     """Circuits with their boards: ``{"name", "diagram", "board"}``. From
     ``weave-order-data`` files (their recorded boards) and from the
-    repository's diagram sets (the board search picks each board)."""
+    repository's diagram sets (the board search picks each board). ``cap_steps`` is four times the
+    steps of a known pack: an order still going there is stuck."""
     from .. import core
     from ..board_model.data import SETS
     from ..order_model import data as order_data
@@ -51,12 +52,14 @@ def items(data: list[str], sets: list[str], t_factories: int, period: int,
     out: list[Json] = []
     for path in data:
         for r in order_data.load(path):
-            out.append({"name": r["name"], "diagram": r["diagram"], "board": r["board"]})
+            out.append({"name": r["name"], "diagram": r["diagram"], "board": r["board"],
+                        "cap_steps": r["cap_steps"]})
     for which in sets:
         for p in sorted(SETS[which].glob("*.json")):
             d = json.loads(p.read_text())
             r = core.search(d, instructions=False, t_factories=t_factories, period=period, threads=1)
-            out.append({"name": f"{which}/{p.stem}", "diagram": d, "board": r["board"]})
+            out.append({"name": f"{which}/{p.stem}", "diagram": d, "board": r["board"],
+                        "cap_steps": 4 * r["summary"]["steps"] + 16})
     if limit:
         out = out[:limit]
     return out

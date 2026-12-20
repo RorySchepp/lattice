@@ -96,10 +96,11 @@ def test_auto_t_factories_keeps_the_smallest_volume():
     from lattice_weave import core
     from lattice_weave.volume_check import check_volume
     d = diagram("fusion-q4-s1")
-    r = core.search(d, t_factories="auto")
+    # One thread: with several, their timing can change which boards are finalists.
+    r = core.search(d, t_factories="auto", threads=1)
     auto = r["summary"]["auto_t"]
     for t, v in auto["volumes"].items():
-        assert core.search(d, instructions=False, t_factories=int(t))["summary"]["volume"] == v
+        assert core.search(d, instructions=False, t_factories=int(t), threads=1)["summary"]["volume"] == v
     assert r["summary"]["volume"] == min(auto["volumes"].values())
     assert len(r["board"]["t_ports"]) == auto["t_factories"]
     assert check_volume(r["schedule"]) == []

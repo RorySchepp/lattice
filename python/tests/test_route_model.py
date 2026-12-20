@@ -84,3 +84,53 @@ def test_tune_and_eval_run(tmp_path, capsys):
     assert evaluate.main([str(out), "--set", "fixtures", "--workers", "2"]) == 0
     text = capsys.readouterr().out
     assert "tuned" in text and "breadth-first" in text
+
+
+@pytest.mark.parametrize("kind", ["search", "family"])
+def test_gui_learned_routing(tmp_path, kind):
+    from lattice_weave import core, serve
+    from lattice_weave.route_model import costs
+    from lattice_weave.volume_check import check_volume
+    theta = [2.0, 3.0, 0.5, 1.0, 1.0, -2.0, 6.0]
+    costs.save(tmp_path / "r.json", theta)
+    app = serve.App(serve.REPO_FIXTURES, route_costs=str(tmp_path / "r.json"))
+    d = app.fixture({"name": "fusion-q4-s1"})
+    board = {"kind": kind, "t_factories": 3, "period": 10}
+    if kind == "family":
+        board.update(cols="paired", rows="single", c=6, r=4)
+    args = {"diagram": d["id"], "board": board, "routing": "learned"}
+    r = app.run(args)
+    text = app.diagrams[0]["text"]
+    want = (core.search(text, t_factories=3, period=10, route_costs=theta)["schedule"] if kind == "search"
+            else core.place(text, app.fixed_board(args), route_costs=theta))
+    assert r["volume"] == want["volume"] and r["routing"] == "learned"
+    assert check_volume(app.get_run(r["id"])["file"]) == []
+    assert app.run({**args, "routing": "shortest"})["routing"] is None
+    with pytest.raises(serve.ApiError, match="no router weights"):
+        app.run({**args, "route_costs": str(tmp_path / "none.json")})
+
+
+def test_tuning_keeps_the_best_weights_and_stops_in_time(tmp_path):
+    from lattice_weave.route_model import costs, tune
+
+    out = tmp_path / "route.json"
+    args = ["-o", str(out), "--set", "fixtures", "--limit", "12", "--batch", "3", "--popsize", "4",
+            "--eval-every", "1", "--val", "0.5", "--max-eval", "2", "--workers", "2"]
+    assert tune.main([*args, "--generations", "3"]) == 0
+    m = costs.meta(out)
+    best = min(m["reports"], key=lambda r: r["tuned_ratio"])
+    assert next(r for r in m["reports"] if r["generation"] == m["generation"])["tuned_ratio"] == best["tuned_ratio"]
+    assert len(m["chosen_on"]) == 2 and set(m["chosen_on"]) < set(m["held_out"])
+    assert tune.main([*args, "--generations", "50", "--hours", "0.0001"]) == 0
+    assert len(costs.meta(out)["history"]) == 1
+
+
+def test_cutting_orders_short_keeps_the_best_volume():
+    from lattice_weave.route_model import costs, tune
+
+    items = costs.items([], ["scale"], 8, 10, 4)
+    tune._init(items)
+    for i, it in enumerate(items):
+        full = [core.place(it["diagram"], it["board"], order=o, instructions=False)["volume"]
+                for o in core.portfolio()]
+        assert tune.pack((i, None, core.portfolio(), it["cap_steps"]))[0] == min(full)

@@ -39,8 +39,15 @@ def run(job: Json, opts: Json) -> Json:
     try:
         d = make_diagram(job)
         t = opts["t_factories"] if needs_t(d) else 0
-        r = core.search(d, instructions=False, t_factories=opts["t_factories"],
-                        period=opts["period"], threads=1)
+        if opts.get("board_model"):
+            from ..board_model.data import _picker
+            from ..board_model.picker import search_with
+            r = search_with(d, _picker(opts["board_model"]), instructions=False, t_factories="auto",
+                            period=opts["period"], threads=1)
+            t = len(r["board"]["t_ports"])
+        else:
+            r = core.search(d, instructions=False, t_factories=opts["t_factories"],
+                            period=opts["period"], threads=1)
     except Exception as e:  # noqa: BLE001 - a bad diagram is recorded, not fatal
         return {"name": job["name"], "error": f"{type(e).__name__}: {e}"}
     board = r["board"]
@@ -116,6 +123,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--shuffles", type=int, default=16,
                     help="shuffled greedy orders on top of the portfolio (default 16)")
     ap.add_argument("--t-factories", type=int, default=2)
+    ap.add_argument("--board-model", metavar="FILE",
+                    help="a trained board model picks the board and the T factory count (not --t-factories)")
     ap.add_argument("--period", type=int, default=10)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
@@ -128,7 +137,8 @@ def main(argv: list[str] | None = None) -> int:
         with open(out) as f:
             done = {json.loads(line)["name"] for line in f if line.strip()}
     jobs = [j for j in plan(a) if j["name"] not in done]
-    opts = {"t_factories": a.t_factories, "period": a.period, "shuffles": a.shuffles}
+    opts = {"t_factories": a.t_factories, "period": a.period, "shuffles": a.shuffles,
+            "board_model": a.board_model}
     print(f"{len(jobs)} diagrams to do ({len(done)} already in {out})", file=sys.stderr)
     ok = bad = 0
     with open(out, "a") as f, ProcessPoolExecutor(max_workers=a.workers, mp_context=multiprocessing.get_context("spawn")) as ex:

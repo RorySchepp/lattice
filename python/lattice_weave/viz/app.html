@@ -196,6 +196,14 @@ h q[2];
       </select></div>
       <div id="seed-row" style="flex:0 0 76px" hidden><label>Seed</label><input type="number" id="seed" value="1" min="1"></div>
     </div>
+    <div><label>Routing</label><select id="routing">
+      <option value="shortest">Shortest paths</option>
+      <option value="learned">Learned weights (tuned router)</option>
+    </select></div>
+    <div id="route-model" hidden>
+      <div class="info">Seven tuned weights (<code>weave-route-tune</code>) price the cells a path crosses, such as high layers and crowded spots, and the router takes the cheapest path. Used for the board search and the packing.</div>
+      <div><label>Weights file</label><input type="text" id="rt-path" placeholder="models/route.json" title="A weights file on the machine running weave serve."></div>
+    </div>
     <div id="order-model" hidden>
       <div class="info">A trained order model (<code>weave-order-train</code>) ranks the spiders; the board is packed with its most likely order and as many more drawn from it as asked, and the smallest volume is kept. Needs PyTorch on this machine.</div>
       <div class="row">
@@ -265,6 +273,7 @@ async function refresh() {
   S = { ...S, ...(await api("state")) };
   if (S.model && !$("m-path").value) $("m-path").value = S.model;
   if (S.order_model && !$("o-path").value) $("o-path").value = S.order_model;
+  if (S.route_costs && !$("rt-path").value) $("rt-path").value = S.route_costs;
   const f = $("fixture");
   if (!f.options.length) {
     f.innerHTML = S.fixtures.map((n) => `<option>${esc(n)}</option>`).join("");
@@ -364,6 +373,8 @@ $("order").onchange = () => {
   $("seed-row").hidden = $("order").value !== "shuffled";
   $("order-model").hidden = $("order").value !== "model";
 };
+const showRouting = () => { $("route-model").hidden = $("routing").value !== "learned"; };
+$("routing").onchange = showRouting; showRouting();
 $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   clearBoard();
   status("Compiling the circuit…", false, true);
@@ -372,7 +383,8 @@ $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   status(($("order").value === "model" ? "Packing with the learned order… " : "") +
     ({ search: "Searching boards and packing…", model: "Proposing boards with the model, then searching and packing…" }[$("b-kind").value] || "Packing…"), false, true);
   const order = $("order").value === "shuffled" ? `shuffled-${Math.max(1, +$("seed").value)}` : $("order").value;
-  const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked };
+  const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked, routing: $("routing").value };
+  if (args.routing === "learned") args.route_costs = $("rt-path").value.trim();
   const extra = order === "model" ? { order_model: $("o-path").value.trim(), samples: Math.max(0, +$("o-samples").value || 0) } : {};
   const r = await api("run", { ...args, order, ...extra });
   S.selected = [r.id];

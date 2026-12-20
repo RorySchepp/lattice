@@ -1,7 +1,8 @@
 """``weave-route-eval``: tuned router costs against breadth-first routing
 and uniform costs (every cell 1; the same as ``height_weight=0``).
 
-For each circuit, on its board: the volume with breadth-first routing, with
+The held-out circuits that chose the weights to save are left out. For each
+circuit, on its board: the volume with breadth-first routing, with
 uniform costs, with the tuned weights, and with each ``--height-weight``.
 Prints the geometric-mean volume of each against breadth-first, how many
 did not fit, and the time.
@@ -19,6 +20,7 @@ import multiprocessing
 import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 from typing import Any
 
 from .tune import _init, pack, parse_orders
@@ -32,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("weights", help="weights file from weave-route-tune")
     ap.add_argument("--data", action="append", default=[],
                     help="weave-order-data file: its circuits the tuning held out; repeatable")
+    ap.add_argument("--compare", metavar="FILE", action="append", default=[],
+                    help="also measure this weights file; repeatable")
     ap.add_argument("--set", action="append", default=[], choices=["fixtures", "scale"],
                     help="the repository's diagrams (all of them); repeatable")
     ap.add_argument("--orders", default="greedy", help="comma-separated, or 'portfolio' (default greedy)")
@@ -46,13 +50,15 @@ def main(argv: list[str] | None = None) -> int:
     from . import costs
 
     theta = costs.load(a.weights)
-    held = set(costs.meta(a.weights).get("held_out", []))
+    meta = costs.meta(a.weights)
+    held = set(meta.get("held_out", [])) - set(meta.get("chosen_on", []))
     items = [it for it in costs.items(a.data, [], a.t_factories, a.period) if it["name"] in held]
     items += costs.items([], a.set, a.t_factories, a.period)
     if not items:
         ap.error("no circuits: give --data (with the tuning's held-out circuits) or --set")
     orders = parse_orders(a.orders)
     modes: list[tuple[str, Any]] = [("breadth-first", None), ("uniform", "uniform"), ("tuned", theta)]
+    modes += [(Path(p).stem, costs.load(p)) for p in a.compare]
     modes += [(f"height {w:g}", ("height", w)) for w in a.height_weight]
 
     rows: dict[str, list] = {}
@@ -60,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     with ProcessPoolExecutor(max_workers=a.workers, mp_context=ctx, initializer=_init,
                              initargs=(items,)) as ex:
         for label, m in modes:
-            jobs = [(i, m, orders, 0) for i in range(len(items))]
+            jobs = [(i, m, orders, it["cap_steps"]) for i, it in enumerate(items)]
             rows[label] = list(ex.map(pack, jobs, chunksize=2))
     base = rows["breadth-first"]
     if a.json:

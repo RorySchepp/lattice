@@ -260,6 +260,26 @@ candidates. `--orders portfolio` tunes for the best of every order (slower
 than the default, greedy). The router still checks every rule, so the
 weights can cost volume but never give a wrong layout.
 
+In the GUI, pick **Learned weights** under Routing. It uses
+`models/route.json` unless you give another file (there, or with
+`weave serve --route-costs FILE`).
+
+`models/route-big.json` is the newer set of weights, tuned on bigger
+circuits (`--orders portfolio --init models/route.json --popsize 12
+--batch 64 --hours 5.9 --eval-every 4 --max-eval 120 --sigma 0.8`) on
+`data/orders-medium.jsonl`, `-long` and `-dense`, and on 1,500 circuits that
+are not in the repository but can be made again:
+
+```bash
+weave-order-data -o data/orders-auto-big.jsonl --circuits 1200 --qubits 12-40 --depth 200-1200 \
+  --shuffles 0 --board-model models/board-cost.pt --seed 71
+weave-order-data -o data/orders-auto-small.jsonl --circuits 300 --qubits 4-16 --depth 20-200 \
+  --shuffles 0 --board-model models/board-cost.pt --seed 72
+```
+
+On 188 circuits kept out of the tuning it gives 2.1% smaller
+volumes than breadth-first routing, against 0.7% for `route.json`.
+
 ### Benchmark
 
 ```bash

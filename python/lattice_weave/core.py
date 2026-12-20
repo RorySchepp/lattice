@@ -164,7 +164,8 @@ def needs_t(diagram: Json | str) -> bool:
     return f(json.loads(diagram) if isinstance(diagram, str) else diagram)
 
 
-def board_auto(diagram: Json | str, external_fixes: bool = False, **spec: Any) -> Json:
+def board_auto(diagram: Json | str, external_fixes: bool = False,
+               route_costs: list[float] | None = None, **spec: Any) -> Json:
     """``board_family`` with the T factory count chosen for a diagram: the
     count (``_walk_counts``) whose board packs smallest with the greedy
     order. If it packs with none, the board with the fewest factories."""
@@ -179,7 +180,8 @@ def board_auto(diagram: Json | str, external_fixes: bool = False, **spec: Any) -
             if board_check(b):
                 return None
             boards[t] = b
-            return place(text, b, order="greedy", external_fixes=external_fixes, instructions=False)["volume"]
+            return place(text, b, order="greedy", external_fixes=external_fixes,
+                         route_costs=route_costs, instructions=False)["volume"]
         except ValueError:
             return None
 

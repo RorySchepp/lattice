@@ -144,7 +144,7 @@ def cmd_board(a: argparse.Namespace) -> int:
 
 def cmd_serve(a: argparse.Namespace) -> int:
     from .serve import serve
-    serve(a.port, a.examples, a.open, a.model, a.order_model)
+    serve(a.port, a.examples, a.open, a.model, a.order_model, a.route_costs)
     return 0
 
 
@@ -207,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--open", action="store_true", help="open the page in the default browser")
     p.add_argument("--model", help="a trained board model (weave-board-train) for the learned board picker")
     p.add_argument("--order-model", help="a trained order model (weave-order-train) for the learned order")
+    p.add_argument("--route-costs", metavar="FILE",
+                   help="learned router weights (weave-route-tune; default: the repository's models/route.json)")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("bench", help="place the benchmark diagrams, check them and report")

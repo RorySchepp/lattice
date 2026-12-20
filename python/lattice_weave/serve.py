@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 from . import core
 from .pages import layers_page, page
 
+REPO_ROUTE_COSTS = Path(__file__).resolve().parents[2] / "models/route.json"
 REPO_FIXTURES = Path(__file__).resolve().parents[2] / "crates/lattice-weave/tests/fixtures/diagrams"
 
 
@@ -25,10 +26,12 @@ class ApiError(Exception):
 
 class App:
     def __init__(self, fixtures: Path | None, model: str | None = None,
-                 order_model: str | None = None):
+                 order_model: str | None = None, route_costs: str | None = None):
         self.fixtures = fixtures
         self.model = model               # the board model's default path, if given
         self.order_model = order_model   # the order model's default path, if given
+        # The learned router weights' default path: as given, or the repository's.
+        self.route_costs = route_costs or (str(REPO_ROUTE_COSTS) if REPO_ROUTE_COSTS.is_file() else None)
         self.pickers: dict[tuple, Any] = {}
         self.lock = threading.Lock()
         self.diagrams: list[dict] = []   # {id, name, text, json}
@@ -65,7 +68,7 @@ class App:
         with self.lock:
             return {"fixtures": names, "diagrams": [self.diagram_info(e) for e in self.diagrams],
                     "runs": [self.run_info(r) for r in self.runs], "model": self.model,
-                    "order_model": self.order_model}
+                    "order_model": self.order_model, "route_costs": self.route_costs}
 
     def add_diagram(self, name: str, text: str) -> dict:
         j = json.loads(text)
@@ -167,10 +170,25 @@ class App:
             return ModelOrder(p, samples=k)
         return self._model("order model", path, make, samples)
 
+    def route(self, a: dict) -> dict:
+        """The router options of a request: learned cell costs
+        (``routing: "learned"``), or none (breadth-first)."""
+        if a.get("routing", "shortest") != "learned":
+            return {}
+        from .route_model.costs import load
+        p = Path(str(a.get("route_costs") or self.route_costs or "")).expanduser()
+        if not p.is_file():
+            raise ApiError(f"no router weights at {p}")
+        try:
+            return {"route_costs": load(p)}
+        except (ValueError, KeyError, TypeError) as e:
+            raise ApiError(f"cannot load the router weights {p}: {e}") from None
+
     def searched_board(self, a: dict) -> tuple[dict, float]:
         e = self.get_diagram(a)
         b = a.get("board") or {}
-        key = json.dumps([e["id"], b, bool(a.get("external_fixes"))], sort_keys=True)
+        route = self.route(a)
+        key = json.dumps([e["id"], b, bool(a.get("external_fixes")), route], sort_keys=True)
         t_choices = [int(t) for t in b.get("t_choices") or [] if int(t) > 0] or None
         with self.lock:
             if key in self.searched:
@@ -181,11 +199,11 @@ class App:
             from .board_model.picker import search_with
             picker = self.picker(str(b.get("model") or self.model or ""), max(1, int(b.get("top_k", 3))))
             r = search_with(e["json"], picker, external_fixes=bool(a.get("external_fixes")),
-                            t_choices=t_choices, **opts)
+                            t_choices=t_choices, **route, **opts)
             with self.lock:
                 self.searched[key] = r
             return r, time.time() - t0
-        r = core.search(e["text"], external_fixes=bool(a.get("external_fixes")), **opts)
+        r = core.search(e["text"], external_fixes=bool(a.get("external_fixes")), **route, **opts)
         with self.lock:
             self.searched[key] = r
         return r, time.time() - t0
@@ -196,12 +214,13 @@ class App:
         spec = {k: b[k] for k in ("cols", "rows", "c", "r", "t_factories", "period") if k in b}
         if spec.get("t_factories") == "auto":
             ext = bool(a.get("external_fixes"))
-            key = json.dumps(["fixed", e["id"], spec, ext], sort_keys=True)
+            route = self.route(a)
+            key = json.dumps(["fixed", e["id"], spec, ext, route], sort_keys=True)
             with self.lock:
                 if key in self.searched:
                     return self.searched[key]
             board = core.board_auto(e["text"], external_fixes=ext, inputs=len(e["json"]["inputs"]),
-                                    outputs=len(e["json"]["outputs"]), **spec)
+                                    outputs=len(e["json"]["outputs"]), **route, **spec)
             with self.lock:
                 self.searched[key] = board
             return board
@@ -231,6 +250,7 @@ class App:
         e = self.get_diagram(a)
         order = a.get("order", "all")
         ext = bool(a.get("external_fixes"))
+        route = self.route(a)
         t0 = time.time()
         label = None
         learned = None
@@ -247,7 +267,7 @@ class App:
                                   max(0, int(a.get("samples", 0))))
             t = len(b["t_ports"])
             try:
-                sch = place_with(e["json"], b, policy, t, int(ba.get("period", 10)), external_fixes=ext)
+                sch = place_with(e["json"], b, policy, t, int(ba.get("period", 10)), external_fixes=ext, **route)
             except ValueError as err:
                 raise ApiError(str(err)) from None
             p = sch["policy"]
@@ -261,11 +281,13 @@ class App:
             problems = core.board_check(b)
             if problems:
                 raise ApiError(f"the board is invalid: {problems[0]}")
-            sch = core.place(e["text"], b, order, None, ext)
+            sch = core.place(e["text"], b, order, None, ext, **route)
         info = {"mode": "placement", "diagram": e["name"], "board": label, "seconds": time.time() - t0,
-                "orders": sch.get("orders", []), "learned": learned}
+                "orders": sch.get("orders", []), "learned": learned, "routing": "learned" if route else None}
         tag = "learned order" if order == "model" else order
         name = a.get("name") or (e["name"] if order == "all" else f"{e['name']} · {tag}")
+        if route and not a.get("name"):
+            name += " · learned routing"
         return self.add_run(name, sch, info)
 
     def open(self, a: dict) -> dict:
@@ -375,9 +397,10 @@ def handler(app: App):
 
 
 def serve(port: int = 8765, examples: str | None = None, open_browser: bool = False,
-          model: str | None = None, order_model: str | None = None) -> None:
+          model: str | None = None, order_model: str | None = None,
+          route_costs: str | None = None) -> None:
     fixtures = Path(examples) if examples else (REPO_FIXTURES if REPO_FIXTURES.is_dir() else None)
-    app = App(fixtures, model, order_model)
+    app = App(fixtures, model, order_model, route_costs)
     srv = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
     url = f"http://127.0.0.1:{port}/"
     print(f"GUI at {url}  (Ctrl-C to stop)")
@@ -387,6 +410,8 @@ def serve(port: int = 8765, examples: str | None = None, open_browser: bool = Fa
         print(f"  board model: {model}")
     if order_model:
         print(f"  order model: {order_model}")
+    if app.route_costs:
+        print(f"  router weights: {app.route_costs}")
     if open_browser:
         webbrowser.open(url)
     try:
