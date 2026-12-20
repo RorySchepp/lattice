@@ -190,6 +190,10 @@ def pack_top(diagram: Json | str, picker: "ModelPicker", k: int, instructions: b
     ``search_with``; the summary holds ``volume``, ``steps``, ``order`` and
     per board (``candidates``) its key and best volume."""
     d = json.loads(diagram) if isinstance(diagram, str) else diagram
+    if options.get("t_factories") == "auto":
+        # As for search_with: the model chooses the count among those it knows.
+        options = {x: v for x, v in options.items() if x != "t_factories"}
+        t_choices = t_choices or _auto_choices(picker) or [core.T_START]
     t = options.get("t_factories", 2) if features.needs_t(d) else 0
     period = options.get("period", 10)
     if t_choices:
@@ -216,13 +220,25 @@ def pack_top(diagram: Json | str, picker: "ModelPicker", k: int, instructions: b
     best = r["jobs"][r["job"]]
     sch = r["schedule"]
     sch["orders"] = [{**j, "board": valid[j["board"]]} for j in r["jobs"]]
+    # Per board, as the board search lists its candidates: every board was
+    # a finalist (packed with every order); its best order's volume.
     per_board = []
     for i, key in enumerate(proposed):
-        vs = [j["volume"] for j in sch["orders"] if j["board"] == i and j["volume"] is not None]
-        per_board.append({**key, "volume": min(vs) if vs else None})
+        mine = [j for j in sch["orders"] if j["board"] == i and j["volume"] is not None]
+        top = min(mine, key=lambda j: (j["volume"], j["steps"]), default=None)
+        b = boards[i]
+        per_board.append({**key, "index": i, "width": b["width"] if b else None, "height": b["height"] if b else None,
+                          "volume": top and top["volume"], "steps": top and top["steps"],
+                          "order": top and top["order"], "screen_volume": top and top["volume"],
+                          "screen_steps": top and top["steps"], "finalist": b is not None})
+    kb, bb = proposed[bi], boards[bi]
+    n_t = kb["t_factories"]
+    label = (f"{kb['cols']}/{kb['rows']} {kb['c']}x{kb['r']} slots, {n_t} T factor{'y' if n_t == 1 else 'ies'} "
+             f"({bb['width']}x{bb['height']} tiles), the model's board {bi + 1} of {len(proposed)}")
     return {"board": boards[bi], "schedule": sch,
             "summary": {"volume": best["volume"], "steps": best["steps"], "order": best["order"],
-                        "board_index": bi, "t_factories": keys[bi]["t_factories"], "candidates": per_board},
+                        "board_index": bi, "best": bi, "label": label, "t_factories": n_t,
+                        "candidates": per_board},
             "picker": {"proposed": proposed, "fell_back": False, "packed": len(valid) * len(orders)}}
 
 

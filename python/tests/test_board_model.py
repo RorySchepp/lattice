@@ -226,3 +226,26 @@ def test_gui_model_needs_torch_message(tmp_path):
     app = serve.App(FIXTURES)
     with pytest.raises(serve.ApiError, match="PyTorch"):
         app.picker(str(tmp_path / "m.pt"), 3)
+
+
+def test_gui_picker_without_the_walk(tmp_path):
+    pytest.importorskip("torch")
+    import torch
+
+    from lattice_weave import serve
+    from lattice_weave.board_model import features, model
+    from lattice_weave.volume_check import check_volume
+    n = len(features.DIAGRAM_FEATURES) + len(features.BOARD_FEATURES)
+    m = model.BoardScorer(n, hidden=8, layers=1)
+    m.set_scaling(torch.randn(16, n))
+    model.save(m, tmp_path / "m.pt", meta={"held_out": [], "t_factories_seen": [2, 4], "factory_tiles": 15})
+    app = serve.App(FIXTURES, model=str(tmp_path / "m.pt"))
+    d = app.fixture({"name": "fusion-q4-s1"})
+    for t in (2, "auto"):
+        board = {"kind": "model", "top_k": 2, "t_factories": t, "period": 10, "no_walk": True, "threads": 2}
+        info = app.board({"diagram": d["id"], "board": board})
+        assert info["problems"] == [] and info["search"]["candidates"]
+        if not info["picker"]["fell_back"]:
+            assert "the model's board" in info["label"]
+        r = app.run({"diagram": d["id"], "board": board})
+        assert check_volume(app.get_run(r["id"])["file"]) == []

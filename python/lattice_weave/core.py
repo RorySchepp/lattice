@@ -110,11 +110,12 @@ def compile(diagram: Json | str, board: Json | None = None, order: str | list[in
     """One compile, as the CLI, the GUI and the benchmark run it: the board
     (``board``, or the board search, started from a learned ``picker``'s
     boards if one is given), then the packing order: "all" (the
-    portfolio), an order name, a spider priority list, or a learned
-    ``policy`` (``order_model``), which overrides ``order``. Options as
+    portfolio), an order name ("learned" with ``step_weights``, the
+    step-by-step order), a spider priority list, or a learned ``policy``
+    (``order_model``), which overrides ``order``. Options as
     for ``search`` (t_factories, period, max_width, max_height, finalists,
-    threads, route_costs); with a given board only route_costs and period
-    count. Returns ``{"board", "schedule"}``, plus the search's
+    threads, route_costs); with a given board only route_costs,
+    step_weights and period count. Returns ``{"board", "schedule"}``, plus the search's
     ``summary`` and the picker's report (``picker``) when they ran."""
     out: Json = {}
     if board is None:
@@ -128,7 +129,7 @@ def compile(diagram: Json | str, board: Json | None = None, order: str | list[in
         out = {"summary": r["summary"], **({"picker": r["picker"]} if "picker" in r else {})}
         if whole:
             return {"board": board, "schedule": r["schedule"], **out}
-    route = {"route_costs": options["route_costs"]} if options.get("route_costs") is not None else {}
+    route = {k: options[k] for k in ("route_costs", "step_weights") if options.get(k) is not None}
     if policy is not None:
         from .order_model.order import place_with
         sch = place_with(diagram, board, policy, len(board["t_ports"]), options.get("period", 10),

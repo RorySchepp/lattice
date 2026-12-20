@@ -134,6 +134,7 @@ h q[2];
     </div>
     <div id="compile-opts">
       <label>Simplification</label><select id="level"><option value="fusion">fusion</option><option value="clifford">clifford</option></select>
+      <label class="check"><input type="checkbox" id="check-matrix"> Check the diagram against the circuit's matrix (8 qubits or fewer)</label>
     </div>
     <div class="info" id="diagram-info"></div>
   </section>
@@ -146,7 +147,7 @@ h q[2];
       <option value="family">Fixed board</option>
     </select>
     <div class="pane" id="b-search">
-      <div class="info">Walks board sizes and patterns from small boards, packing each greedily, then gives the best three every order and keeps the smallest volume.</div>
+      <div class="info">Walks board sizes and patterns from small boards, packing each greedily, then gives the best few every order and keeps the smallest volume. Qubits that only pass through are tried both on one fixed tile and with separate input and output tiles.</div>
       <div class="row">
         <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
         <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
@@ -158,8 +159,14 @@ h q[2];
       <div class="row">
         <div><label>Boards proposed</label><input type="number" id="m-k" value="3" min="1" max="20"></div>
         <div><label>Max width</label><input type="number" id="m-w" min="3" placeholder="none"></div>
+        <div><label>Max height</label><input type="number" id="m-h" min="3" placeholder="none"></div>
       </div>
       <div><label>Auto T factories: choose from</label><input type="text" id="m-t" placeholder="1,2,4,8,16" title="With T factories on Auto, the model picks the count of its best board among these."></div>
+      <label class="check"><input type="checkbox" id="m-nowalk"> Pack only the proposed boards (skip the walk; each gets every order)</label>
+    </div>
+    <div class="row" id="b-search-opts">
+      <div><label>Finalists</label><input type="number" id="s-fin" value="3" min="1" title="Boards packed with every order at the end of the walk."></div>
+      <div><label>Threads</label><input type="number" id="s-thr" value="0" min="0" title="0: one per core. One thread makes the search exactly repeatable."></div>
     </div>
     <div class="pane" id="b-family">
       <div class="row">
@@ -191,9 +198,16 @@ h q[2];
         <option value="frontier">Frontier</option>
         <option value="index">Index</option>
         <option value="shuffled">Shuffled</option>
+        <option value="given">Priority list (spider ids)</option>
         <option value="model">Learned order (trained model)</option>
+        <option value="learned">Learned step-by-step order (tuned weights)</option>
       </select></div>
       <div id="seed-row" style="flex:0 0 76px" hidden><label>Seed</label><input type="number" id="seed" value="1" min="1"></div>
+    </div>
+    <div id="given-row" hidden><label>Spider ids, first placed first</label><input type="text" id="given" placeholder="4,0,2,1,3" title="Spiders not listed come after, by id."></div>
+    <div id="step-model" hidden>
+      <div class="info">Before each placement, every waiting spider is scored from the packer's current state with tuned weights (<code>weave-route-tune --what step</code>), and the lowest goes first. Needs no PyTorch.</div>
+      <div><label>Weights file</label><input type="text" id="st-path" placeholder="models/step.json" title="A weights file on the machine running weave serve."></div>
     </div>
     <div><label>Routing</label><select id="routing">
       <option value="shortest">Shortest paths</option>
@@ -305,7 +319,7 @@ async function circuitDiagram() {
     if (!diagramFile) throw new Error("Choose a diagram file first.");
     return api("diagram", diagramFile);
   }
-  const args = { level: $("level").value };
+  const args = { level: $("level").value, check_matrix: $("check-matrix").checked };
   if (pane === "c-random") args.random = [+$("r-q").value, +$("r-d").value, +$("r-s").value];
   else { args.qasm = $("qasm").value; args.name = $("qasm-name").value; }
   const d = await api("compile", args);
@@ -323,10 +337,16 @@ function boardArgs() {
     if ($("s-w").value !== "") b.max_width = +$("s-w").value;
     if ($("s-h").value !== "") b.max_height = +$("s-h").value;
   }
+  if (kind !== "family") {
+    b.finalists = Math.max(1, +$("s-fin").value || 3);
+    b.threads = Math.max(0, +$("s-thr").value || 0);
+  }
   if (kind === "model") {
     b.model = $("m-path").value.trim();
     b.top_k = Math.max(1, +$("m-k").value || 3);
     if ($("m-w").value !== "") b.max_width = +$("m-w").value;
+    if ($("m-h").value !== "") b.max_height = +$("m-h").value;
+    if ($("m-nowalk").checked) b.no_walk = true;
     const ts = $("m-t").value.split(",").map((x) => parseInt(x, 10)).filter((x) => x > 0);
     if (ts.length && autoT()) b.t_choices = ts;
   }
@@ -335,6 +355,7 @@ function boardArgs() {
 function showKind() {
   const k = $("b-kind").value;
   ["family", "search", "model"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
+  $("b-search-opts").hidden = k === "family";
   clearBoard();
 }
 $("b-kind").onchange = showKind; showKind();
@@ -371,6 +392,8 @@ function showBoard(r) {
 $("order").onchange = () => {
   $("seed-row").hidden = $("order").value !== "shuffled";
   $("order-model").hidden = $("order").value !== "model";
+  $("given-row").hidden = $("order").value !== "given";
+  $("step-model").hidden = $("order").value !== "learned";
 };
 const showRouting = () => { $("route-model").hidden = $("routing").value !== "learned"; };
 $("routing").onchange = showRouting; showRouting();
@@ -381,10 +404,16 @@ $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   showDiagram(d);
   status(($("order").value === "model" ? "Packing with the learned order… " : "") +
     ({ search: "Searching boards and packing…", model: "Proposing boards with the model, then searching and packing…" }[$("b-kind").value] || "Packing…"), false, true);
-  const order = $("order").value === "shuffled" ? `shuffled-${Math.max(1, +$("seed").value)}` : $("order").value;
+  const ov = $("order").value;
+  let order = ov === "shuffled" ? `shuffled-${Math.max(1, +$("seed").value)}` : ov;
+  if (ov === "given") {
+    order = $("given").value.split(",").map((x) => x.trim()).filter((x) => x !== "").map(Number);
+    if (!order.length || order.some((x) => !Number.isInteger(x) || x < 0)) throw new Error("Give the priority list as spider ids, comma-separated.");
+  }
   const args = { diagram: d.id, board: boardArgs(), routing: $("routing").value };
   if (args.routing === "learned") args.route_costs = $("rt-path").value.trim();
-  const extra = order === "model" ? { order_model: $("o-path").value.trim(), samples: Math.max(0, +$("o-samples").value || 0) } : {};
+  const extra = order === "model" ? { order_model: $("o-path").value.trim(), samples: Math.max(0, +$("o-samples").value || 0) }
+    : order === "learned" ? { step_weights: $("st-path").value.trim() } : {};
   const r = await api("run", { ...args, order, ...extra });
   S.selected = [r.id];
   await refresh(); view();

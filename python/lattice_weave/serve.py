@@ -127,6 +127,9 @@ class App:
             raise ApiError(f"front end failed: {e}") from None
         st = d["stats"]
         msg = f"{name}: {st['spiders']} spiders, {st['wires']} wires, {st['t_spiders']} T, level {d['level']}"
+        fixed = sum(core.fixed_qubits(d))
+        if fixed:
+            msg += f", {fixed} fixed qubit{'s' if fixed != 1 else ''}"
         if d.get("fallback"):
             msg += f" ({d['fallback']})"
         if a.get("check_matrix") and circ.qubits <= 8 and not frontend.matches_circuit(d, circ):
@@ -193,12 +196,19 @@ class App:
         with self.lock:
             if key in self.searched:
                 return self.searched[key], 0.0
-        opts = {k: b[k] for k in ("t_factories", "period", "max_width", "max_height") if k in b}
+        opts = {k: b[k] for k in ("t_factories", "period", "max_width", "max_height", "finalists", "threads")
+                if k in b}
         t0 = time.time()
         if b.get("kind") == "model":
-            from .board_model.picker import search_with
-            picker = self.picker(str(b.get("model") or self.model or ""), max(1, int(b.get("top_k", 3))))
-            r = search_with(e["json"], picker, t_choices=t_choices, **route, **opts)
+            from .board_model.picker import pack_top, search_with
+            k = max(1, int(b.get("top_k", 3)))
+            picker = self.picker(str(b.get("model") or self.model or ""), k)
+            if b.get("no_walk"):
+                # Only the model's boards, each with every order.
+                opts.pop("finalists", None)
+                r = pack_top(e["json"], picker, k, t_choices=t_choices, **route, **opts)
+            else:
+                r = search_with(e["json"], picker, t_choices=t_choices, **route, **opts)
             with self.lock:
                 self.searched[key] = r
             return r, time.time() - t0
@@ -246,9 +256,27 @@ class App:
         return {"board": b, "text": core.board_render(text), "width": b["width"], "height": b["height"],
                 "slots": sum(row.count("S") for row in b["tiles"]), "problems": core.board_check(text), **extra}
 
+    def step_weights(self, a: dict) -> list[float]:
+        """The learned step-by-step order's weights (a ``weave-route-tune
+        --what step`` file)."""
+        from .route_model.costs import load
+        p = Path(str(a.get("step_weights") or "models/step.json")).expanduser()
+        if not p.is_file():
+            raise ApiError(f"no step-order weights at {p}")
+        try:
+            return load(p, "step")
+        except (ValueError, KeyError, TypeError) as e:
+            raise ApiError(f"cannot load the step-order weights {p}: {e}") from None
+
     def run(self, a: dict) -> dict:
         e = self.get_diagram(a)
         order = a.get("order", "all")
+        if isinstance(order, list):
+            try:
+                order = [int(x) for x in order]
+            except (TypeError, ValueError):
+                raise ApiError("a priority list is spider ids, comma-separated") from None
+        step = {"step_weights": self.step_weights(a)} if order == "learned" else {}
         route = self.route(a)
         t0 = time.time()
         label = learned = None
@@ -269,7 +297,7 @@ class App:
                                       max(0, int(a.get("samples", 0))))
             period = int((a.get("board") or {}).get("period", 10))
             try:
-                sch = core.compile(e["json"], b, order, policy=policy, period=period, **route)["schedule"]
+                sch = core.compile(e["json"], b, order, policy=policy, period=period, **route, **step)["schedule"]
             except ValueError as err:
                 raise ApiError(str(err)) from None
             if policy is not None:
@@ -278,7 +306,8 @@ class App:
                            + (f", {p['failed']} did not fit" if p["failed"] else "") + ")")
         info = {"mode": "placement", "diagram": e["name"], "board": label, "seconds": time.time() - t0,
                 "orders": sch.get("orders", []), "learned": learned, "routing": "learned" if route else None}
-        tag = "learned order" if order == "model" else order
+        tag = {"model": "learned order", "learned": "step-by-step order"}.get(order, order) \
+            if isinstance(order, str) else "given order"
         name = a.get("name") or (e["name"] if order == "all" else f"{e['name']} · {tag}")
         if route and not a.get("name"):
             name += " · learned routing"

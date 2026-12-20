@@ -151,3 +151,27 @@ def test_step_tuning_writes_step_weights(tmp_path):
     assert len(costs.load(out, "step")) == len(core.step_features())
     with pytest.raises(ValueError, match="weighs features"):
         costs.load(out)
+
+
+def test_gui_given_and_step_by_step_orders(tmp_path):
+    from lattice_weave import serve
+    from lattice_weave.route_model import costs
+    from lattice_weave.volume_check import check_volume
+    n = len(core.step_features())
+    w = [1.0, -0.2] + [0.0] * (n - 2)
+    costs.save(tmp_path / "s.json", w, what="step")
+    app = serve.App(serve.REPO_FIXTURES)
+    d = app.fixture({"name": "fusion-q4-s1"})
+    board = {"kind": "search", "t_factories": 3, "period": 10, "finalists": 1, "threads": 1}
+    text = app.diagrams[0]["text"]
+    b = core.search(text, t_factories=3, period=10, finalists=1, threads=1)["board"]
+    r = app.run({"diagram": d["id"], "board": board, "order": "learned", "step_weights": str(tmp_path / "s.json")})
+    assert r["volume"] == core.place(text, b, "learned", step_weights=w)["volume"]
+    assert check_volume(app.get_run(r["id"])["file"]) == []
+    r = app.run({"diagram": d["id"], "board": board, "order": [3, 0, 1]})
+    assert r["volume"] == core.place(text, b, given=[3, 0, 1])["volume"] and "given order" in r["name"]
+    with pytest.raises(serve.ApiError, match="no step-order weights"):
+        app.run({"diagram": d["id"], "board": board, "order": "learned", "step_weights": str(tmp_path / "x.json")})
+    c = app.compile({"qasm": 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[3];\nh q[0];\ncx q[0],q[1];\n',
+                     "check_matrix": True})
+    assert "fixed qubit" in c["message"]
