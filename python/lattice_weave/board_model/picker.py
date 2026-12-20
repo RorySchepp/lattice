@@ -119,10 +119,21 @@ def search_with(diagram: Json | str, picker: BoardPicker, instructions: bool = T
     ``t_choices`` (a ``ModelPicker`` only) lets the model choose the T
     factory count too: the count of its best board over all of them, the
     search then running with that count (``picker.t_factories`` in the
-    result) in place of ``t_factories``."""
+    result) in place of ``t_factories``. ``t_factories="auto"`` does that over
+    ``core.T_CHOICES``; a picker that cannot choose a count (no
+    ``scores_over``, or a checkpoint whose volumes left out the factories'
+    tiles) gets the count the built-in search finds best."""
     d = json.loads(diagram) if isinstance(diagram, str) else diagram
     period = options.get("period", 10)
     chosen = None
+    auto = options.get("t_factories") == "auto"
+    if auto:
+        options = {k: v for k, v in options.items() if k != "t_factories"}
+        t_choices = t_choices or _auto_choices(picker)
+        if not t_choices and features.needs_t(d):
+            r = core.search(d, instructions=False, **options, t_factories="auto")
+            chosen = r["summary"]["auto_t"]["t_factories"]
+            options["t_factories"] = chosen
     if t_choices and features.needs_t(d) and hasattr(picker, "scores_over"):
         ranked = picker.scores_over(d, t_choices, period)
         if ranked:
@@ -140,9 +151,28 @@ def search_with(diagram: Json | str, picker: BoardPicker, instructions: bool = T
             # No proposed board could be packed: the built-in seeds instead.
             if "no board could be packed" not in str(e):
                 raise
-    r = core.search(d, instructions=instructions, **options)
+    try:
+        r = core.search(d, instructions=instructions, **options)
+    except ValueError as e:
+        if not auto or not core.nothing_fits(e):
+            raise
+        # Nothing packs with the model's count: look at the others.
+        r = core.search(d, instructions=instructions, **{**options, "t_factories": "auto"})
+        extra = {"t_factories": len(r["board"]["t_ports"])}
     r["picker"] = {"proposed": seeds, "fell_back": bool(seeds), **extra}
     return r
+
+
+def _auto_choices(picker: BoardPicker) -> list[int]:
+    """The counts of ``core.T_CHOICES`` the picker can choose among: those it
+    was trained on, none if it never learned what a factory costs."""
+    from ..readers import FACTORY_TILES
+
+    meta = getattr(picker, "meta", {})
+    if not hasattr(picker, "scores_over") or meta.get("factory_tiles") != FACTORY_TILES:
+        return []
+    seen = meta.get("t_factories_seen")
+    return [t for t in core.T_CHOICES if seen is None or t in seen]
 
 
 def pack_top(diagram: Json | str, picker: "ModelPicker", k: int, instructions: bool = True,

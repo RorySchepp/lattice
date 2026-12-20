@@ -90,3 +90,51 @@ def test_weighted_routing_passes_both_checks(name):
         assert replay(sch)[0] != "differs", (name, w)
     with pytest.raises(ValueError, match="height_weight"):
         core.search(d, instructions=False, height_weight=-1.0)
+
+
+def test_auto_t_factories_keeps_the_smallest_volume():
+    from lattice_weave import core
+    from lattice_weave.volume_check import check_volume
+    d = diagram("fusion-q4-s1")
+    r = core.search(d, t_factories="auto")
+    auto = r["summary"]["auto_t"]
+    for t, v in auto["volumes"].items():
+        assert core.search(d, instructions=False, t_factories=int(t))["summary"]["volume"] == v
+    assert r["summary"]["volume"] == min(auto["volumes"].values())
+    assert len(r["board"]["t_ports"]) == auto["t_factories"]
+    assert check_volume(r["schedule"]) == []
+    b = core.board_auto(d, cols="paired", rows="single", c=6, r=4, inputs=4, outputs=4, period=10)
+    assert core.board_check(b) == [] and 1 <= len(b["t_ports"]) <= 16
+
+
+def test_auto_walk_stops_when_the_volume_stops_dropping():
+    from lattice_weave import core
+    v = {1: 9, 2: 5, 3: 2, 4: 3, 6: 7, 8: 4, 16: 6}
+    got = core._walk_counts(v.get)
+    assert got == {8: 4, 4: 3, 2: 5, 16: 6, 3: 2, 6: 7} and core._best_count(got) == 3
+    only = core._walk_counts({2: 7}.get)
+    assert set(only) == {1, 2, 3, 4, 8, 16} and core._best_count(only) == 2
+    assert core._best_count({8: None}) is None
+
+
+@pytest.mark.parametrize("kind", ["search", "family"])
+def test_gui_auto_t_factories(kind):
+    from lattice_weave import serve
+    app = serve.App(FIXTURES)
+    d = app.fixture({"name": "fusion-q3-s1"})
+    board = {"kind": kind, "t_factories": "auto", "period": 10, "cols": "paired", "rows": "single", "c": 6, "r": 4}
+    if kind == "search":
+        board = {k: board[k] for k in ("kind", "t_factories", "period")}
+    r = app.run({"diagram": d["id"], "board": board, "order": "all"})
+    shown = app.board({"diagram": d["id"], "board": board})
+    assert r["t_factories"] == len(shown["board"]["t_ports"]) > 0
+
+
+def test_auto_with_a_picker_that_cannot_choose():
+    from lattice_weave import core
+    from lattice_weave.board_model.picker import BuiltinPicker, search_with
+    d = diagram("fusion-q3-s1")
+    want = core.search(d, instructions=False, t_factories="auto")["summary"]
+    got = search_with(d, BuiltinPicker(), instructions=False, t_factories="auto")
+    assert got["summary"]["volume"] == want["volume"]
+    assert got["picker"]["t_factories"] == want["auto_t"]["t_factories"]

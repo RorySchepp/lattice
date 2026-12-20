@@ -123,7 +123,8 @@ the list, and the reward is −V (or a failure).
 
 Boards come from one family: a core of slot columns and lane rows (each
 `single` or `paired`), inputs on the left, outputs on the right, and the T ports spread around
-the board's edge (lane tiles only). The number of T factories is an input.
+the board's edge (lane tiles only). The search takes the number of T factories as an input;
+`--t-factories auto` (the default) runs it at several counts and keeps the smallest volume.
 
 The board search picks the size and slot patterns by packing. It starts from the smallest near-square boards for each
 pattern pair, packs them greedily, and walks to neighbours (one more or one

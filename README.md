@@ -126,7 +126,11 @@ print(s["steps"], s["volume"])
 
 ### T factories and the board search
 
-You set the number of T factories (`--t-factories`, default 2). Each sits
+The number of T factories is chosen for you (`--t-factories auto`, the
+default, and **Auto** in the GUI): the search runs with 8, then with fewer
+and more (1, 2, 4, 16) for as long as the volume drops, then with the
+counts halfway from the best to its neighbours, and the smallest volume wins. Give a number to set it yourself. In Python, pass
+`t_factories="auto"`; `core.search` alone uses 2. Each factory sits
 off the board, beside its port: a lane tile on the board's edge. A factory
 holds one T state, is empty at the start and is full 10 steps after it was
 last used (`--period`). The board search walks board sizes and slot
@@ -134,6 +138,12 @@ patterns from small boards, packing each greedily and keeping a step only
 while it lowers the volume; the best three get every order.
 
 ### Learned board picker
+
+The trained models are in `models/` and the data they were trained on in
+`data/` (about 280 MB), so the commands below run on a fresh clone.
+`models/board-cost.pt` is the newest board picker and `models/order.pt` the
+order model; [`docs/model-performance.md`](docs/model-performance.md)
+compares them. A checkpoint is a Python pickle: load only ones you trust.
 
 `lattice_weave.board_model` lets a PyTorch model propose the boards the
 board search starts from, read off the diagram alone. The search still
@@ -196,8 +206,9 @@ weave-board-eval models/board-cost.pt --set scale --t-choices 1,2,4,8 --oracle -
 ```
 
 In the GUI, pick **Learned board picker** under Board and give the model
-file (or start with `weave serve --model models/board.pt` to fill it in);
-**Choose T factories from** (e.g. `1,2,4,8`) lets it pick the count. The
+file (or start with `weave serve --model models/board-cost.pt` to fill it in);
+with **T factories** on **Auto** the model also picks the count, from 1, 2,
+4, 8 and 16 unless you list others. The
 board panel shows the boards the model proposed.
 
 ### Learned placement order

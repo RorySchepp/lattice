@@ -159,7 +159,7 @@ h q[2];
         <div><label>Boards proposed</label><input type="number" id="m-k" value="3" min="1" max="20"></div>
         <div><label>Max width</label><input type="number" id="m-w" min="3" placeholder="none"></div>
       </div>
-      <div><label>Choose T factories from</label><input type="text" id="m-t" placeholder="e.g. 1,2,4,8 (blank: the count above)" title="The model picks the T factory count of its best board among these."></div>
+      <div><label>Auto T factories: choose from</label><input type="text" id="m-t" placeholder="1,2,4,8,16" title="With T factories on Auto, the model picks the count of its best board among these."></div>
     </div>
     <div class="pane" id="b-family">
       <div class="row">
@@ -172,7 +172,9 @@ h q[2];
       </div>
     </div>
     <div class="row" id="b-factory">
-      <div><label>T factories</label><input type="number" id="b-t" value="2" min="0" title="Each feeds a port tile on the board's edge."></div>
+      <div><label>T factories</label><select id="b-t-mode" title="Auto picks the count with the smallest volume; each factory counts as 15 tiles.">
+        <option value="auto" selected>Auto (smallest volume)</option><option value="set">Set the number</option></select></div>
+      <div id="b-t-set" hidden><label>Number</label><input type="number" id="b-t" value="8" min="0" title="Each feeds a port tile on the board's edge."></div>
       <div><label>Steps per T state</label><input type="number" id="b-period" value="10" min="1" title="A T factory holds one state; it is full this many steps after it was last used."></div>
     </div>
     <label class="check"><input type="checkbox" id="external"> External fixes (for comparison only)</label>
@@ -304,9 +306,10 @@ async function circuitDiagram() {
 }
 
 // ---------------------------------------------------------------- board
+const autoT = () => $("b-t-mode").value === "auto";
 function boardArgs() {
   const kind = $("b-kind").value;
-  const b = { kind, t_factories: Math.max(0, +$("b-t").value), period: Math.max(1, +$("b-period").value) };
+  const b = { kind, t_factories: autoT() ? "auto" : Math.max(0, +$("b-t").value), period: Math.max(1, +$("b-period").value) };
   if (kind === "family") Object.assign(b, { cols: $("b-cols").value, rows: $("b-rows").value, c: +$("b-c").value, r: +$("b-r").value });
   if (kind === "search") {
     if ($("s-w").value !== "") b.max_width = +$("s-w").value;
@@ -317,7 +320,7 @@ function boardArgs() {
     b.top_k = Math.max(1, +$("m-k").value || 3);
     if ($("m-w").value !== "") b.max_width = +$("m-w").value;
     const ts = $("m-t").value.split(",").map((x) => parseInt(x, 10)).filter((x) => x > 0);
-    if (ts.length) b.t_choices = ts;
+    if (ts.length && autoT()) b.t_choices = ts;
   }
   return b;
 }
@@ -327,6 +330,11 @@ function showKind() {
   clearBoard();
 }
 $("b-kind").onchange = showKind; showKind();
+function showTMode() {
+  $("b-t-set").hidden = autoT(); $("m-t").disabled = !autoT();
+  clearBoard();
+}
+$("b-t-mode").onchange = showTMode; showTMode();
 function showBoard(r) {
   let msg = (r.label ? `Board search: <b>${esc(r.label)}</b>` : `<b>${r.width}×${r.height}</b>`) + ` · ${r.slots} slots`;
   if (r.picker) {
@@ -335,6 +343,9 @@ function showBoard(r) {
       (r.picker.t_factories != null ? ` with <b>${r.picker.t_factories}</b> T factories` : "") +
       (r.picker.fell_back ? ` · <span class="err">no proposal made a valid board; the search used its own start boards</span>` : "");
   }
+  if (r.search?.auto_t) msg += `<br>Auto chose <b>${r.search.auto_t.t_factories}</b> T factories (volumes: ` +
+    Object.entries(r.search.auto_t.volumes).map(([t, v]) => `${t}: ${v ?? "did not fit"}`).join(", ") + ")";
+  else if (!r.search && autoT()) msg += ` · auto chose <b>${r.board.t_ports.length}</b> T factories`;
   if (r.problems.length) msg += ` · <span class="err">invalid: ${esc(r.problems[0])}</span>`;
   if (r.search) msg += ` · best packing <b>${r.search.steps}</b> layers, volume <b>${r.search.volume}</b>` + (r.seconds ? ` (${r.seconds.toFixed(1)} s)` : "");
   $("board-info").innerHTML = msg;

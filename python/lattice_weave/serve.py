@@ -194,6 +194,17 @@ class App:
         e = self.get_diagram(a)
         b = a.get("board") or {}
         spec = {k: b[k] for k in ("cols", "rows", "c", "r", "t_factories", "period") if k in b}
+        if spec.get("t_factories") == "auto":
+            ext = bool(a.get("external_fixes"))
+            key = json.dumps(["fixed", e["id"], spec, ext], sort_keys=True)
+            with self.lock:
+                if key in self.searched:
+                    return self.searched[key]
+            board = core.board_auto(e["text"], external_fixes=ext, inputs=len(e["json"]["inputs"]),
+                                    outputs=len(e["json"]["outputs"]), **spec)
+            with self.lock:
+                self.searched[key] = board
+            return board
         return core.board_family(inputs=len(e["json"]["inputs"]), outputs=len(e["json"]["outputs"]), **spec)
 
     @staticmethod
@@ -230,12 +241,11 @@ class App:
                 raise ApiError(f"the board is invalid: {problems[0]}")
             if self.is_search(a):
                 label = self.searched_board(a)[0]["summary"]["label"]
-            from .board_model.features import needs_t
             from .order_model.order import place_with
             ba = a.get("board") or {}
             policy = self.orderer(str(a.get("order_model") or self.order_model or ""),
                                   max(0, int(a.get("samples", 0))))
-            t = int(ba.get("t_factories", 2)) if needs_t(e["json"]) else 0
+            t = len(b["t_ports"])
             try:
                 sch = place_with(e["json"], b, policy, t, int(ba.get("period", 10)), external_fixes=ext)
             except ValueError as err:

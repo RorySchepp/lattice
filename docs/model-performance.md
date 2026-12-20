@@ -43,8 +43,8 @@ either.
 
 A record is one circuit with one number of T factories. A fifth of the circuits
 are held out of training each time, with all their records. The `scale`
-circuits were never trained on. Checkpoints and data are not in the repository
-(`models/` and `data/` are ignored by git).
+circuits were never trained on. The checkpoints are in `models/` and the data in
+`data/`.
 
 ### `scale` circuits
 
@@ -142,6 +142,10 @@ found no problems in any of the four schedules:
 | `board-cost.pt` | 4 | 366 | 113,460 |
 | `board-cost.pt`, choosing | 16 | 142 | 77,248 |
 
+`weave place` and the GUI now choose the count by default (`auto`). Without a
+model, they run the built-in search at several counts and keep the smallest
+volume. The "built-in" columns above use the fixed counts they name.
+
 ## Order model
 
 The ratios below compare orders on the same board with the same factories, so
@@ -195,10 +199,9 @@ mean volumes against the best of the six built-in orders (below 1 is smaller).
 
 ## Next steps
 
-1. Raise the default number of T factories from 2 to about 8.
-2. Run the model's orders beside the built-in ones and keep the smallest.
-3. Let the searches try roomier boards when every board fails.
-4. Test on real circuits, and beyond the sizes trained on.
+1. Run the model's orders beside the built-in ones and keep the smallest.
+2. Let the searches try roomier boards when every board fails.
+3. Test on real circuits, and beyond the sizes trained on.
 
 ## Reproducing
 

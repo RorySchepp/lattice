@@ -33,6 +33,15 @@ def _write(path: str, text: str) -> None:
     Path(path).write_text(text)
 
 
+def _t_count(x: str) -> int | str:
+    if x == "auto":
+        return x
+    try:
+        return int(x)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"a number or auto, not {x!r}") from None
+
+
 def _search_options(a: argparse.Namespace) -> dict:
     o = {"t_factories": a.t_factories, "period": a.period, "external_fixes": a.external_fixes,
          "finalists": a.finalists, "threads": a.threads}
@@ -161,8 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--given", help="a spider priority list, comma-separated (overrides --order)")
     p.add_argument("--external-fixes", action="store_true", help="fixes off the board (for comparison only)")
     p.add_argument("--period", type=int, default=10, help="steps a T factory takes per state (default 10)")
-    p.add_argument("--t-factories", type=int, default=2,
-                   help="T factories, their ports on the board's edge (default 2)")
+    p.add_argument("--t-factories", type=_t_count, default="auto", metavar="N|auto",
+                   help="T factories, their ports on the board's edge (default auto: the search "
+                        "tries several counts and keeps the smallest volume)")
     p.add_argument("--max-width", type=int)
     p.add_argument("--max-height", type=int)
     p.add_argument("--finalists", type=int, default=3, help="boards packed with every order")

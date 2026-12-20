@@ -22,6 +22,10 @@ from .schedule import schedule_file
 
 Json = dict[str, Any]
 
+# The T factory counts ``t_factories="auto"`` tries first, and where it starts.
+T_CHOICES = (1, 2, 4, 8, 16)
+T_START = 8
+
 
 def _text(x: Json | str) -> str:
     return x if isinstance(x, str) else json.dumps(x)
@@ -74,13 +78,112 @@ def route_features() -> list[str]:
 
 
 def search(diagram: Json | str, instructions: bool = True, **options: Any) -> Json:
-    """The board search. Options: t_factories, period,
+    """The board search. Options: t_factories (a count, or "auto": the count
+    with the smallest volume, see ``_search_auto``), period,
     external_fixes, max_width, max_height, finalists, threads, height_weight
     and route_costs (as for ``place``), seeds (boards
     to start the walk from, ``[{"cols", "rows", "c", "r"}, ...]``, in place
     of the built-in ones; see ``board_model.picker``).
     Returns {"board", "schedule", "summary"}."""
-    r = json.loads(_core.search(_text(diagram), json.dumps(options)))
+    text = _text(diagram)
+    if options.get("t_factories") == "auto":
+        r = _search_auto(text, options)
+    else:
+        r = json.loads(_core.search(text, json.dumps(options)))
     sch = schedule_file(r["volume"]) if instructions else r["volume"]
     sch["orders"] = r["log"]
     return {"board": r["board"], "schedule": sch, "summary": r["summary"]}
+
+
+def _walk_counts(volume_at: Any) -> dict[int, int | None]:
+    """Volumes by T factory count (None: nothing packed): ``T_START``, then
+    fewer and more factories, each way for as long as the volume drops.
+    Where nothing packed there is no volume to compare, so the walk goes on.
+    Last, the counts halfway from the best one to its neighbours."""
+    got = {T_START: volume_at(T_START)}
+    i = T_CHOICES.index(T_START)
+    for way in (reversed(T_CHOICES[:i]), T_CHOICES[i + 1:]):
+        last = got[T_START]
+        for t in way:
+            got[t] = volume_at(t)
+            if last is not None and (got[t] is None or got[t] >= last):
+                break
+            last = got[t]
+    best = _best_count(got)
+    if best is not None:
+        i = T_CHOICES.index(best)
+        for t in T_CHOICES[max(0, i - 1):i + 2]:
+            mid = (t + best) // 2
+            if mid not in got:
+                got[mid] = volume_at(mid)
+    return got
+
+
+def _best_count(got: dict[int, int | None]) -> int | None:
+    """The count with the smallest volume (ties: fewer factories)."""
+    ok = [(v, t) for t, v in got.items() if v is not None]
+    return min(ok)[1] if ok else None
+
+
+def nothing_fits(e: ValueError) -> bool:
+    """Did a search fail for want of a board (not for a bad input)?"""
+    return any(x in str(e) for x in ("no board could be packed", "fits no board of the family"))
+
+
+def _search_auto(text: str, options: Json) -> Json:
+    """The board search at several T factory counts (``_walk_counts``), the
+    smallest volume kept. The summary's ``auto_t`` holds each count's volume.
+    A diagram with no T is searched once, with no factories."""
+    runs: dict[int, Json] = {}
+    errors: list[ValueError] = []
+
+    def volume_at(t: int) -> int | None:
+        try:
+            runs[t] = json.loads(_core.search(text, json.dumps({**options, "t_factories": t})))
+        except ValueError as e:
+            if not nothing_fits(e):
+                raise
+            errors.append(e)
+            return None
+        return runs[t]["summary"]["volume"]
+
+    if not needs_t(text):
+        return json.loads(_core.search(text, json.dumps({**options, "t_factories": 0})))
+    got = _walk_counts(volume_at)
+    best = _best_count(got)
+    if best is None:
+        raise errors[0]
+    r = runs[best]
+    r["summary"]["auto_t"] = {"t_factories": best, "volumes": {str(t): got[t] for t in sorted(got)}}
+    return r
+
+
+def needs_t(diagram: Json | str) -> bool:
+    """Does the diagram have a spider that takes a T state?"""
+    from .board_model.features import needs_t as f
+    return f(json.loads(diagram) if isinstance(diagram, str) else diagram)
+
+
+def board_auto(diagram: Json | str, external_fixes: bool = False, **spec: Any) -> Json:
+    """``board_family`` with the T factory count chosen for a diagram: the
+    count (``_walk_counts``) whose board packs smallest with the greedy
+    order. If it packs with none, the board with the fewest factories."""
+    if not needs_t(diagram):
+        return board_family(**{**spec, "t_factories": 0})
+    text = _text(diagram)
+    boards: dict[int, Json] = {}
+
+    def volume_at(t: int) -> int | None:
+        try:
+            b = board_family(**{**spec, "t_factories": t})
+            if board_check(b):
+                return None
+            boards[t] = b
+            return place(text, b, order="greedy", external_fixes=external_fixes, instructions=False)["volume"]
+        except ValueError:
+            return None
+
+    best = _best_count(_walk_counts(volume_at))
+    if best is None and not boards:
+        return board_family(**{**spec, "t_factories": T_CHOICES[0]})
+    return boards[min(boards) if best is None else best]
