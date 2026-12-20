@@ -47,25 +47,20 @@ class ModelOrder:
 
 def place_with(diagram: Json | str, board: Json, policy: OrderPolicy, t_factories: int = 2,
                period: int = 10, instructions: bool = True, **options: Any) -> Json:
-    """Pack ``diagram`` on ``board`` with each of the policy's orders and
-    keep the smallest volume. Raises ValueError if none fits. Options as
-    for ``core.place`` (max_steps, route_costs, ...)."""
+    """Pack ``diagram`` on ``board`` with each of the policy's orders, in
+    parallel, and keep the smallest volume (ties as for ``core.pack``).
+    Raises ValueError if none fits. Options as for ``core.pack``
+    (max_steps, route_costs, threads)."""
     d = json.loads(diagram) if isinstance(diagram, str) else diagram
-    best, errors = None, []
     orders = policy.orders(d, board, t_factories, period)
-    for i, order in enumerate(orders):
-        try:
-            s = core.place(d, board, given=order, instructions=False, **options)
-        except ValueError as e:
-            errors.append(str(e))
-            continue
-        if best is None or s["volume"] < best[1]["volume"]:
-            best = (order, s, i)
-    if best is None:
-        raise ValueError("no order of the policy fits this board: " + "; ".join(errors[:3]))
-    order, s, i = best
-    if instructions:
-        s = core.place(d, board, given=order, instructions=True, **options)
-    # Which of the policy's orders won (0: its most likely one), of how many.
-    s["policy"] = {"tried": len(orders), "failed": len(errors), "chosen": i}
+    try:
+        r = core.pack(d, [board], orders, instructions=instructions, **options)
+    except ValueError as e:
+        raise ValueError(f"no order of the policy fits this board: {e}") from None
+    s = r["schedule"]
+    # Which of the policy's orders won (0: its most likely one), of how many;
+    # an order stopped because it could no longer win did not fail.
+    failed = sum(j["error"] is not None and not j["error"].startswith("over the volume to beat")
+                 for j in r["jobs"])
+    s["policy"] = {"tried": len(orders), "failed": failed, "chosen": r["job"]}
     return s

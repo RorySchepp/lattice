@@ -259,6 +259,107 @@ fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
     .to_string())
 }
 
+/// Pack every board with every order, in parallel, and keep the smallest
+/// volume (ties: fewer steps, fewer cells, then the earlier job; jobs run
+/// board by board, each board's orders in turn). `boards` are board files;
+/// `orders` is JSON, a list of order names (as for `place`, "all" left out)
+/// or spider priority lists. With `prune`, a pack stops once it cannot beat
+/// the best volume so far (its error then starts "over the volume to
+/// beat"). Returns JSON: `{"best": job index or null, "volume": the best
+/// pack as for `place` or null, "jobs": [{"board", "order", "volume",
+/// "steps", "error"}]}`.
+#[pyfunction]
+#[pyo3(signature = (diagram, boards, orders, max_steps=0, route_costs=None, threads=0, prune=true))]
+#[allow(clippy::too_many_arguments)]
+fn pack(
+    py: Python<'_>,
+    diagram: &str,
+    boards: Vec<String>,
+    orders: &str,
+    max_steps: u32,
+    route_costs: Option<Vec<f64>>,
+    threads: usize,
+    prune: bool,
+) -> PyResult<String> {
+    let d = Diagram::from_json(diagram).map_err(err)?;
+    let bs: Vec<Board> = boards
+        .iter()
+        .map(|t| Board::from_json(t))
+        .collect::<Result<_, _>>()
+        .map_err(err)?;
+    for b in &bs {
+        if let Some(p) = b.validate().first() {
+            return Err(err(format!("a board is invalid: {p}")));
+        }
+    }
+    let os: Vec<Order> = match parse(orders)? {
+        Value::Array(xs) => xs
+            .iter()
+            .map(|x| match x {
+                Value::String(s) if s != "all" => Ok(parse_order(s, None)?.expect("not all")),
+                Value::Array(_) => Ok(Order::Given(
+                    serde_json::from_value::<Vec<u32>>(x.clone())
+                        .map_err(err)?
+                        .into(),
+                )),
+                _ => Err(err(format!(
+                    "an order is a name or a list of spider ids, not {x}"
+                ))),
+            })
+            .collect::<PyResult<_>>()?,
+        _ => return Err(err("orders: expected a JSON list")),
+    };
+    let base = PlaceOptions {
+        max_steps,
+        route_costs: check_costs(route_costs)?,
+        ..PlaceOptions::default()
+    };
+    let jobs: Vec<(&Board, Order)> = bs
+        .iter()
+        .flat_map(|b| os.iter().map(move |o| (b, o.clone())))
+        .collect();
+    let threads = if threads == 0 {
+        std::thread::available_parallelism().map_or(1, |n| n.get())
+    } else {
+        threads
+    };
+    let beat = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX));
+    let res = py.detach(|| packer::pack_all(&d, &jobs, &base, threads, prune.then_some(&beat)));
+    let best = res
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            r.as_ref()
+                .ok()
+                .map(|p| ((p.volume, p.steps, p.cells_used, i), i))
+        })
+        .min()
+        .map(|x| x.1);
+    let n = os.len().max(1);
+    let rows: Vec<Value> = res
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            json!({
+                "board": i / n,
+                "order": jobs[i].1.label(),
+                "volume": r.as_ref().ok().map(|p| p.volume),
+                "steps": r.as_ref().ok().map(|p| p.steps),
+                "error": r.as_ref().err(),
+            })
+        })
+        .collect();
+    let volume = match best {
+        Some(i) => res[i]
+            .as_ref()
+            .expect("the best pack")
+            .to_json(&bs[i / n].to_json(), diagram)
+            .map_err(err)?,
+        None => Value::Null,
+    };
+    Ok(json!({"best": best, "volume": volume, "jobs": rows}).to_string())
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(board_check, m)?)?;
@@ -266,6 +367,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(board_family, m)?)?;
     m.add_function(wrap_pyfunction!(portfolio, m)?)?;
     m.add_function(wrap_pyfunction!(place, m)?)?;
+    m.add_function(wrap_pyfunction!(pack, m)?)?;
     m.add_function(wrap_pyfunction!(search, m)?)?;
     m.add_function(wrap_pyfunction!(route_features, m)?)?;
     Ok(())

@@ -1577,14 +1577,16 @@ impl<'a> Vol<'a> {
             .collect()
     }
 
+    /// A T, its fix or an S state not yet taken.
+    fn owes_phase(&self, v: u32) -> bool {
+        let sp = &self.sp[v as usize];
+        (self.d.needs_t(v) && (sp.t_done.is_none() || !sp.fix_done))
+            || (self.d.needs_s(v) && !sp.s_done)
+    }
+
     /// Obligations other than wires (phases, output, R13).
     fn owes_besides_wires(&self, v: u32) -> bool {
-        let sp = &self.sp[v as usize];
-        (self.d.needs_t(v) && sp.t_done.is_none())
-            || (self.d.needs_t(v) && !sp.fix_done)
-            || (self.d.needs_s(v) && !sp.s_done)
-            || self.out_tile[v as usize].is_some()
-            || !self.r13_ok(v)
+        self.owes_phase(v) || self.out_tile[v as usize].is_some() || !self.r13_ok(v)
     }
 
     fn r13_ok(&self, v: u32) -> bool {
@@ -1595,13 +1597,8 @@ impl<'a> Vol<'a> {
 
     /// Does `v` still owe anything after this job?
     fn owes(&self, v: u32) -> bool {
-        let sp = &self.sp[v as usize];
-        !sp.pending.is_empty()
-            || (self.d.needs_t(v) && sp.t_done.is_none())
-            || (self.d.needs_t(v) && !sp.fix_done)
-            || (self.d.needs_s(v) && !sp.s_done)
-            || self.out_tile[v as usize].is_some()
-            || !self.r13_ok(v)
+        !self.sp[v as usize].pending.is_empty()
+            || self.owes_besides_wires(v)
             || self.max_t(v) < self.r13_floor(v)
     }
 
@@ -2394,9 +2391,7 @@ impl<'a> Vol<'a> {
     fn has_work(&self, v: u32) -> bool {
         let sp = &self.sp[v as usize];
         !sp.pending.is_empty()
-            || (self.d.needs_t(v) && sp.t_done.is_none())
-            || (self.d.needs_t(v) && !sp.fix_done)
-            || (self.d.needs_s(v) && !sp.s_done)
+            || self.owes_phase(v)
             || sp
                 .col
                 .is_none_or(|xy| Some(xy) != self.out_tile[v as usize])
@@ -2676,28 +2671,72 @@ pub fn portfolio() -> Vec<Order> {
 /// Try every policy of the portfolio; keep the smallest volume (ties: fewer
 /// cells). Also returns each policy's outcome.
 pub fn place_best(d: &Diagram, b: &Board, base: &PlaceOptions) -> (Option<Placed>, OrderLog) {
+    let jobs: Vec<(&Board, Order)> = portfolio().into_iter().map(|o| (b, o)).collect();
+    let res = pack_all(d, &jobs, base, 1, None);
     let mut best: Option<Placed> = None;
     let mut log = Vec::new();
-    for order in portfolio() {
-        let label = order.label();
-        let o = PlaceOptions {
-            order,
-            ..base.clone()
-        };
-        match place(d, b, &o) {
-            Ok(p) => {
-                log.push((label, Ok(p.volume)));
-                if best
-                    .as_ref()
-                    .is_none_or(|q| (p.volume, p.cells_used) < (q.volume, q.cells_used))
-                {
-                    best = Some(p);
-                }
+    for ((_, order), r) in jobs.iter().zip(res) {
+        log.push((
+            order.label(),
+            r.as_ref().map(|p| p.volume).map_err(Clone::clone),
+        ));
+        if let Ok(p) = r {
+            if best
+                .as_ref()
+                .is_none_or(|q| (p.volume, p.cells_used) < (q.volume, q.cells_used))
+            {
+                best = Some(p);
             }
-            Err(e) => log.push((label, Err(e))),
         }
     }
     (best, log)
+}
+
+/// Pack each job (a board and an order) on `threads` threads, the jobs
+/// started in the order given; the results come back in that order.
+/// With `beat`, a pack stops once its volume must exceed the smallest
+/// volume any pack has reached (which every finished pack lowers), so a
+/// pack that ties or wins is never stopped. `base` gives the other options.
+pub fn pack_all(
+    d: &Diagram,
+    jobs: &[(&Board, Order)],
+    base: &PlaceOptions,
+    threads: usize,
+    beat: Option<&std::sync::Arc<std::sync::atomic::AtomicU64>>,
+) -> Vec<Result<Placed, String>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let mut out: Vec<Option<Result<Placed, String>>> = (0..jobs.len()).map(|_| None).collect();
+    std::thread::scope(|sc| {
+        let handles: Vec<_> = (0..threads.clamp(1, jobs.len().max(1)))
+            .map(|_| {
+                sc.spawn(|| {
+                    let mut got = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some((b, order)) = jobs.get(i) else { break };
+                        let o = PlaceOptions {
+                            order: order.clone(),
+                            beat: beat.cloned(),
+                            ..base.clone()
+                        };
+                        let r = place(d, b, &o);
+                        if let (Some(bt), Ok(p)) = (beat, &r) {
+                            bt.fetch_min(p.volume, Ordering::Relaxed);
+                        }
+                        got.push((i, r));
+                    }
+                    got
+                })
+            })
+            .collect();
+        for h in handles {
+            for (i, r) in h.join().expect("packing thread") {
+                out[i] = Some(r);
+            }
+        }
+    });
+    out.into_iter().map(|r| r.expect("every job ran")).collect()
 }
 
 impl Placed {

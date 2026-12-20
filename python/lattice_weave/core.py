@@ -70,6 +70,29 @@ def place(diagram: Json | str, board: Json | str, order: str = "all", given: lis
     return sch
 
 
+def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[int]] | None = None,
+         instructions: bool = True, max_steps: int = 0, route_costs: list[float] | None = None,
+         threads: int = 0, prune: bool = True) -> Json:
+    """Pack the diagram on every board with every order (default: the
+    portfolio), in parallel threads (0: one per core), and keep the
+    smallest volume (ties: fewer steps, fewer cells, then the earlier board
+    and order). An order is a name, as for ``place``, or a spider priority
+    list. With ``prune``, a pack stops once it cannot beat the best so far.
+
+    Returns ``{"board": index, "schedule", "jobs"}``: ``jobs`` lists each
+    pack's board index, order, volume and error. Raises ValueError when
+    nothing packs."""
+    orders = portfolio() if orders is None else orders
+    r = json.loads(_core.pack(_text(diagram), [_text(b) for b in boards], json.dumps(orders), max_steps,
+                              None if route_costs is None else [float(x) for x in route_costs],
+                              threads, prune))
+    if r["volume"] is None:
+        why = "; ".join(sorted({j["error"] for j in r["jobs"] if j["error"]})[:3])
+        raise ValueError(f"no board and order fit ({why})")
+    sch = schedule_file(r["volume"]) if instructions else r["volume"]
+    return {"board": r["best"] // max(1, len(orders)), "job": r["best"], "schedule": sch, "jobs": r["jobs"]}
+
+
 def route_features() -> list[str]:
     """The cell features ``route_costs`` weighs, in order (each 0..1)."""
     return _core.route_features()

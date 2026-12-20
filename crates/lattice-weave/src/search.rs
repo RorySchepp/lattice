@@ -16,7 +16,7 @@
 //!    volume wins; ties go to fewer steps, then the earlier board tried.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use crate::board::Board;
@@ -47,6 +47,17 @@ pub struct SearchOptions {
     /// Learned router costs for every pack (see
     /// [`PlaceOptions::route_costs`]).
     pub route_costs: Option<Vec<f64>>,
+}
+
+impl SearchOptions {
+    /// The options of each pack the search runs (its order and volume to
+    /// beat are set per pack).
+    fn place_options(&self) -> PlaceOptions {
+        PlaceOptions {
+            route_costs: self.route_costs.clone(),
+            ..PlaceOptions::default()
+        }
+    }
 }
 
 impl Default for SearchOptions {
@@ -241,40 +252,17 @@ fn screen(
     o: &SearchOptions,
     threads: usize,
 ) -> Vec<Option<u32>> {
-    let threads = threads.clamp(1, boards.len().max(1));
     let mut todo: Vec<usize> = (0..boards.len()).collect();
     todo.sort_by_key(|&i| (std::cmp::Reverse(boards[i].1.area()), i));
-    let next = AtomicUsize::new(0);
+    let jobs: Vec<(&Board, Order)> = todo
+        .iter()
+        .map(|&i| (&boards[i].1, Order::Greedy))
+        .collect();
+    let res = place::pack_all(d, &jobs, &o.place_options(), threads, Some(beat));
     let mut out = vec![None; boards.len()];
-    std::thread::scope(|sc| {
-        let handles: Vec<_> = (0..threads)
-            .map(|_| {
-                sc.spawn(|| {
-                    let mut got = Vec::new();
-                    while let Some(&i) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        let b = &boards[i].1;
-                        let po = PlaceOptions {
-                            order: Order::Greedy,
-                            max_steps: 0,
-                            beat: Some(beat.clone()),
-                            route_costs: o.route_costs.clone(),
-                        };
-                        let r = place::place(d, b, &po).ok();
-                        if let Some(p) = &r {
-                            beat.fetch_min(p.volume, Ordering::Relaxed);
-                        }
-                        got.push((i, r.map(|p| p.steps)));
-                    }
-                    got
-                })
-            })
-            .collect();
-        for h in handles {
-            for (i, r) in h.join().expect("screening thread") {
-                out[i] = r;
-            }
-        }
-    });
+    for (&i, r) in todo.iter().zip(res) {
+        out[i] = r.ok().map(|p| p.steps);
+    }
     out
 }
 
@@ -373,39 +361,20 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
     order.sort_by_key(|&i| (candidates[i].screen_volume, candidates[i].screen_steps, i));
     order.truncate(o.finalists.max(1));
     let orders = place::portfolio();
-    let jobs: Vec<(usize, usize)> = order
+    let pairs: Vec<(usize, usize)> = order
         .iter()
         .flat_map(|&i| (0..orders.len()).map(move |j| (i, j)))
         .collect();
-    let next = AtomicUsize::new(0);
-    let mut done: Vec<(usize, usize, Result<Placed, String>)> = Vec::new();
-    std::thread::scope(|sc| {
-        let handles: Vec<_> = (0..threads.clamp(1, jobs.len()))
-            .map(|_| {
-                sc.spawn(|| {
-                    let mut got = Vec::new();
-                    while let Some(&(i, j)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        let b = &candidates[i].board;
-                        let po = PlaceOptions {
-                            order: orders[j].clone(),
-                            max_steps: 0,
-                            beat: Some(beat.clone()),
-                            route_costs: o.route_costs.clone(),
-                        };
-                        let r = place::place(d, b, &po);
-                        if let Ok(p) = &r {
-                            beat.fetch_min(p.volume, Ordering::Relaxed);
-                        }
-                        got.push((i, j, r));
-                    }
-                    got
-                })
-            })
-            .collect();
-        for h in handles {
-            done.extend(h.join().expect("finalist thread"));
-        }
-    });
+    let jobs: Vec<(&Board, Order)> = pairs
+        .iter()
+        .map(|&(i, j)| (&candidates[i].board, orders[j].clone()))
+        .collect();
+    let res = place::pack_all(d, &jobs, &o.place_options(), threads, Some(&beat));
+    let mut done: Vec<(usize, usize, Result<Placed, String>)> = pairs
+        .into_iter()
+        .zip(res)
+        .map(|((i, j), r)| (i, j, r))
+        .collect();
     done.sort_by_key(|x| (x.0, x.1));
     let mut won: Option<(u64, u32, usize, usize, usize)> = None;
     for &i in &order {
@@ -428,16 +397,6 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
             c.steps = p.steps;
             c.volume = p.volume;
             c.order.clone_from(&p.order);
-        }
-    }
-    if won.is_none() {
-        for (i, j, r) in &done {
-            eprintln!(
-                "DBG {i} {j} {:?} screen={}\n{}",
-                r.as_ref().err(),
-                candidates[*i].screen_volume,
-                candidates[*i].board.render()
-            );
         }
     }
     let (_, _, wi, _, wj) = won.ok_or("no finalist board could be packed")?;

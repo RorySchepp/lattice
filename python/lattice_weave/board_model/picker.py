@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .. import core
-from ..schedule import schedule_file
 from . import features, space
 
 Json = dict[str, Any]
@@ -179,8 +178,8 @@ def pack_top(diagram: Json | str, picker: "ModelPicker", k: int, instructions: b
              t_choices: list[int] | None = None, **options: Any) -> Json:
     """The picker in place of the walk: pack only its ``k`` best boards,
     each with every order of the portfolio (in parallel threads), and keep
-    the smallest volume (ties: fewer steps, then the better-ranked board,
-    then the earlier order). If none of them packs, the full built-in
+    the smallest volume (ties: fewer steps, fewer cells, then the
+    better-ranked board and the earlier order; see ``core.pack``). If none of them packs, the full built-in
     search instead (``picker.fell_back``). Options as for ``core.search``;
     ``threads`` (0: one per core) sets the threads here too.
     ``t_choices``: the k best boards over all these T factory counts
@@ -190,9 +189,6 @@ def pack_top(diagram: Json | str, picker: "ModelPicker", k: int, instructions: b
     Returns ``{"board", "schedule", "summary", "picker"}`` like
     ``search_with``; the summary holds ``volume``, ``steps``, ``order`` and
     per board (``candidates``) its key and best volume."""
-    import os
-    from concurrent.futures import ThreadPoolExecutor
-
     d = json.loads(diagram) if isinstance(diagram, str) else diagram
     t = options.get("t_factories", 2) if features.needs_t(d) else 0
     period = options.get("period", 10)
@@ -202,41 +198,32 @@ def pack_top(diagram: Json | str, picker: "ModelPicker", k: int, instructions: b
             options = {**options, "t_factories": keys[0]["t_factories"]}
     else:
         keys = [{**key, "t_factories": t} for _, key in picker.scores(d, t, period)[:k]]
-    boards = [space.board(d, key, key["t_factories"], period) for key in keys]
-    route = {x: options[x] for x in ("route_costs",) if options.get(x) is not None}
-    orders = core.portfolio()
-    jobs = [(bi, j) for bi in range(len(boards)) for j in range(len(orders)) if boards[bi] is not None]
-
-    def run(job):
-        bi, j = job
-        try:
-            return bi, j, core.place(d, boards[bi], order=orders[j], instructions=False, **route)
-        except ValueError:
-            return bi, j, None
-
-    threads = options.get("threads") or os.cpu_count() or 1
-    with ThreadPoolExecutor(max_workers=max(1, min(threads, len(jobs) or 1))) as ex:
-        done = list(ex.map(run, jobs))
     proposed = [{x: key[x] for x in ("cols", "rows", "c", "r", "t_factories")} for key in keys]
-    ok = [(s["volume"], s["steps"], bi, j, s) for bi, j, s in done if s is not None]
-    if not ok:
+    boards = [space.board(d, key, key["t_factories"], period) for key in keys]
+    valid = [i for i, b in enumerate(boards) if b is not None]
+    orders = core.portfolio()
+    route = {x: options[x] for x in ("route_costs",) if options.get(x) is not None}
+    try:
+        r = core.pack(d, [boards[i] for i in valid], orders, instructions=instructions,
+                      threads=options.get("threads", 0), **route)
+    except ValueError:
+        # None of the model's boards packs: the full built-in search.
         rest = {x: v for x, v in options.items() if x not in ("seeds",)}
         r = core.search(d, instructions=instructions, **rest)
-        r["picker"] = {"proposed": proposed, "fell_back": True, "packed": len(jobs)}
+        r["picker"] = {"proposed": proposed, "fell_back": True, "packed": len(valid) * len(orders)}
         return r
-    vol, steps, bi, j, best = min(ok, key=lambda x: x[:4])
-    best.pop("orders", None)
+    bi = valid[r["board"]]
+    best = r["jobs"][r["job"]]
+    sch = r["schedule"]
+    sch["orders"] = [{**j, "board": valid[j["board"]]} for j in r["jobs"]]
     per_board = []
     for i, key in enumerate(proposed):
-        vs = [x[0] for x in ok if x[2] == i]
+        vs = [j["volume"] for j in sch["orders"] if j["board"] == i and j["volume"] is not None]
         per_board.append({**key, "volume": min(vs) if vs else None})
-    sch = schedule_file(best) if instructions else best
-    sch["orders"] = [{"order": orders[jj], "board": ii, "volume": s["volume"] if s else None}
-                     for ii, jj, s in done]
     return {"board": boards[bi], "schedule": sch,
-            "summary": {"volume": vol, "steps": steps, "order": orders[j], "board_index": bi,
-                        "t_factories": keys[bi]["t_factories"], "candidates": per_board},
-            "picker": {"proposed": proposed, "fell_back": False, "packed": len(jobs)}}
+            "summary": {"volume": best["volume"], "steps": best["steps"], "order": best["order"],
+                        "board_index": bi, "t_factories": keys[bi]["t_factories"], "candidates": per_board},
+            "picker": {"proposed": proposed, "fell_back": False, "packed": len(valid) * len(orders)}}
 
 
 def _fell_back(r: Json, seeds: list[Json]) -> bool:
