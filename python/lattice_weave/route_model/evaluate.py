@@ -1,5 +1,6 @@
 """``weave-route-eval``: tuned router costs against breadth-first routing
-and uniform costs (every built cell 1).
+and uniform costs (every built cell 1), or a learned step-by-step order
+(a ``--what step`` weights file) against the reference orders.
 
 The held-out circuits that chose the weights to save are left out. For each
 circuit, on its board: the volume with breadth-first routing, with
@@ -47,7 +48,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from . import costs
 
-    theta = costs.load(a.weights)
+    what = json.loads(Path(a.weights).read_text()).get("kind", "route")
+    theta = costs.load(a.weights, what)
     meta = costs.meta(a.weights)
     held = set(meta.get("held_out", [])) - set(meta.get("chosen_on", []))
     items = [it for it in costs.items(a.data, [], a.t_factories, a.period) if it["name"] in held]
@@ -55,22 +57,26 @@ def main(argv: list[str] | None = None) -> int:
     if not items:
         ap.error("no circuits: give --data (with the tuning's held-out circuits) or --set")
     orders = parse_orders(a.orders)
-    modes: list[tuple[str, Any]] = [("breadth-first", None), ("uniform", "uniform"), ("tuned", theta)]
-    modes += [(Path(p).stem, costs.load(p)) for p in a.compare]
+    if what == "step":
+        modes: list[tuple[str, Any]] = [(",".join(orders), None), ("learned order", theta)]
+        modes += [(Path(p).stem, costs.load(p, "step")) for p in a.compare]
+    else:
+        modes = [("breadth-first", None), ("uniform", "uniform"), ("tuned", theta)]
+        modes += [(Path(p).stem, costs.load(p)) for p in a.compare]
 
     rows: dict[str, list] = {}
     ctx = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(max_workers=a.workers, mp_context=ctx, initializer=_init,
                              initargs=(items,)) as ex:
         for label, m in modes:
-            jobs = [(i, m, orders, it["cap_steps"]) for i, it in enumerate(items)]
+            jobs = [(i, m, orders, it["cap_steps"], what) for i, it in enumerate(items)]
             rows[label] = list(ex.map(pack, jobs, chunksize=2))
-    base = rows["breadth-first"]
+    base = rows[modes[0][0]]
     if a.json:
         for i, it in enumerate(items):
             print(json.dumps({"name": it["name"], **{k: v[i][0] for k, v in rows.items()}}))
     print(f"{len(items)} circuits, orders {orders}")
-    print(f"{'routing':16} {'vs breadth-first':>17} {'did not fit':>12} {'time':>9}")
+    print(f"{'packing':16} {'vs ' + modes[0][0]:>17} {'did not fit':>12} {'time':>9}")
     for label, r in rows.items():
         both = [(x[0], b[0]) for x, b in zip(r, base) if x[0] is not None and b[0] is not None]
         g = math.exp(sum(math.log(x / b) for x, b in both) / len(both)) if both else float("nan")

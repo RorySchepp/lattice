@@ -52,16 +52,19 @@ def portfolio() -> list[str]:
 
 def place(diagram: Json | str, board: Json | str, order: str = "all", given: list[int] | None = None,
           max_steps: int = 0, instructions: bool = True,
-          route_costs: list[float] | None = None) -> Json:
+          route_costs: list[float] | None = None, step_weights: list[float] | None = None) -> Json:
     """Pack a diagram on a board. ``order``: all (the portfolio, the best
     wins), greedy, frontier, index or shuffled-SEED; ``given`` (spider ids,
     first tried first) overrides it. ``route_costs`` (one weight per
     ``route_features()``; None: breadth-first routing) prices each cell
     ``max(0.05, 1 + Σ θ·features)``, and new layers above any route through
-    built ones; see ``route_model``. Raises ValueError when no order fits;
+    built ones; see ``route_model``. ``order="learned"`` with
+    ``step_weights`` (one per ``step_features()``) is the learned
+    step-by-step order; see ``step_model``. Raises ValueError when no order fits;
     the result's ``orders`` lists each order's volume or error."""
     r = json.loads(_core.place(_text(diagram), _text(board), order, given, max_steps,
-                               None if route_costs is None else [float(x) for x in route_costs]))
+                               None if route_costs is None else [float(x) for x in route_costs],
+                               None if step_weights is None else [float(x) for x in step_weights]))
     if r["volume"] is None:
         why = "; ".join(f"{o['order']}: {o['error']}" for o in r["log"] if o["error"])
         raise ValueError(f"no order found room on this board ({why})")
@@ -76,8 +79,8 @@ def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[
     """Pack the diagram on every board with every order (default: the
     portfolio), in parallel threads (0: one per core), and keep the
     smallest volume (ties: fewer steps, fewer cells, then the earlier board
-    and order). An order is a name, as for ``place``, or a spider priority
-    list. With ``prune``, a pack stops once it cannot beat the best so far.
+    and order). An order is a name, as for ``place``, a spider priority
+    list, or ``{"step_weights": [...]}``, a learned step-by-step order. With ``prune``, a pack stops once it cannot beat the best so far.
 
     Returns ``{"board": index, "schedule", "jobs"}``: ``jobs`` lists each
     pack's board index, order, volume and error. Raises ValueError when
@@ -127,6 +130,11 @@ def compile(diagram: Json | str, board: Json | None = None, order: str | list[in
     else:
         sch = place(diagram, board, order, instructions=instructions, **route)
     return {"board": board, "schedule": sch, **out}
+
+
+def step_features() -> list[str]:
+    """The waiting-spider features a learned step-by-step order weighs, in order."""
+    return _core.step_features()
 
 
 def route_features() -> list[str]:

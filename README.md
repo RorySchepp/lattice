@@ -280,6 +280,33 @@ weave-order-data -o data/orders-auto-small.jsonl --circuits 300 --qubits 4-16 --
 On 188 circuits kept out of the tuning it gives 2.1% smaller
 volumes than breadth-first routing, against 0.7% for `route.json`.
 
+### Learned step-by-step order
+
+`order="learned"` with `step_weights` (one weight per
+`core.step_features()`) lets a policy choose the next spider at every
+step, from the state the packer is in then: before each placement every
+waiting spider gets the score `Σ wᵢ·fᵢ` over its features (the live
+columns it adds, the shares of its neighbours placed and unplaced, the
+neighbours it lets close, whether its T can be taken yet, its S state,
+whether its R13 predecessors have closed, how many spiders wait on it,
+its place in the front end's order, whether it is an output, and the
+column count again scaled by how full the slots are), and the lowest
+goes first. Unlike a `given` list, the choice is made afresh as the
+volume fills. The same CMA-ES tunes the weights, each candidate packing
+alone against the reference orders (no PyTorch):
+
+```bash
+weave-route-tune --what step -o models/step.json --data data/orders.jsonl --generations 150
+weave-route-eval models/step.json --set scale --orders portfolio
+```
+
+```python
+from lattice_weave.route_model import costs
+w = costs.load("models/step.json", "step")
+core.place(diagram, board, "learned", step_weights=w)
+core.pack(diagram, [board], core.portfolio() + [{"step_weights": w}])   # beside the portfolio
+```
+
 ### Benchmark
 
 ```bash

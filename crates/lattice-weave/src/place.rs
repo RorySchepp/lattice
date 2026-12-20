@@ -101,7 +101,7 @@ impl Req {
 }
 
 /// How the next spider to place is chosen.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Order {
     /// Fewest live columns after the placement (the spider's own column, if
     /// it needs one, minus the neighbours it lets close), then most placed
@@ -116,7 +116,44 @@ pub enum Order {
     /// A priority list of spiders, first tried first (spiders not in it
     /// come after, by index): the action space for a learned policy.
     Given(std::sync::Arc<[u32]>),
+    /// A learned step-by-step policy: before each placement, every waiting
+    /// spider is scored from the current state, `Σ wᵢ·fᵢ` over its
+    /// [`STEP_FEATURES`], and the lowest score goes first (ties by index).
+    Learned(std::sync::Arc<[f64]>),
 }
+
+/// The features of a waiting spider that a [`Order::Learned`] policy
+/// weighs, read afresh before each placement:
+/// - `col_delta`: live columns added by placing it now (its own, if it
+///   will need one, minus the neighbours whose last wire it is), as for
+///   the greedy order;
+/// - `placed`, `unplaced`: shares of its neighbours already placed or not;
+/// - `degree`: its wires, over 8 (at most 1);
+/// - `closes`: share of its neighbours that placing it lets close;
+/// - `t_ready`, `t_blocked`: it takes a T and every R10 predecessor has
+///   ended, or one has not;
+/// - `s`: it takes an S state;
+/// - `r13_ready`: every R13 predecessor has closed;
+/// - `unlocks`: spiders whose T waits on it (R10), over 4 (at most 1);
+/// - `index`: its place in the front end's order, over the spider count;
+/// - `output`: it carries an output;
+/// - `tight_col_delta`: `col_delta` times the share of slots holding live
+///   columns, so a policy can care more about columns when they run short.
+pub const STEP_FEATURES: [&str; 13] = [
+    "col_delta",
+    "placed",
+    "unplaced",
+    "degree",
+    "closes",
+    "t_ready",
+    "t_blocked",
+    "s",
+    "r13_ready",
+    "unlocks",
+    "index",
+    "output",
+    "tight_col_delta",
+];
 
 impl Order {
     pub fn label(&self) -> String {
@@ -126,6 +163,7 @@ impl Order {
             Order::Index => "index".into(),
             Order::Shuffled(s) => format!("shuffled-{s}"),
             Order::Given(_) => "given".into(),
+            Order::Learned(_) => "learned".into(),
         }
     }
 }
@@ -2253,6 +2291,19 @@ impl<'a> Vol<'a> {
                     (-(2 * placed - ws.len() as i64), v)
                 });
             }
+            Order::Learned(w) => {
+                let live = self.sp.iter().filter(|s| s.col.is_some()).count();
+                let tight = live as f64 / self.slots.max(1) as f64;
+                let mut key: Vec<(f64, u32)> = c
+                    .iter()
+                    .map(|&v| {
+                        let f = self.step_features(v, tight);
+                        (w.iter().zip(f).map(|(a, b)| a * b).sum(), v)
+                    })
+                    .collect();
+                key.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                c = key.into_iter().map(|k| k.1).collect();
+            }
             Order::Greedy | Order::Shuffled(_) => {
                 let mut key: Vec<(i64, i64, u64, u32)> = c
                     .iter()
@@ -2385,6 +2436,43 @@ impl<'a> Vol<'a> {
             || self.d.needs_t(v)
             || !self.r13_ok(v);
         i64::from(needs_col) - closes
+    }
+
+    /// [`STEP_FEATURES`] of waiting spider `v`; `tight` is the share of
+    /// slots holding live columns.
+    fn step_features(&self, v: u32, tight: f64) -> [f64; 13] {
+        let ws = &self.d.spider_wires[v as usize];
+        let deg = ws.len().max(1) as f64;
+        let mut placed = 0usize;
+        let mut closes = 0usize;
+        for &wi in ws {
+            let u = self.d.other(wi, v);
+            let su = &self.sp[u as usize];
+            if su.placed {
+                placed += 1;
+                if su.pending.len() == 1 && !self.owes_besides_wires(u) {
+                    closes += 1;
+                }
+            }
+        }
+        let col_delta = self.col_delta(v) as f64;
+        let t = self.d.needs_t(v);
+        let b = |x: bool| if x { 1.0 } else { 0.0 };
+        [
+            col_delta,
+            placed as f64 / deg,
+            (ws.len() - placed) as f64 / deg,
+            (ws.len() as f64 / 8.0).min(1.0),
+            closes as f64 / deg,
+            b(t && self.t_bound(v).is_some()),
+            b(t && self.t_bound(v).is_none()),
+            b(self.d.needs_s(v)),
+            b(self.r13_ok(v)),
+            (self.d.r10_succ[v as usize].len() as f64 / 4.0).min(1.0),
+            f64::from(v) / self.sp.len().max(1) as f64,
+            b(self.out_tile[v as usize].is_some()),
+            col_delta * tight,
+        ]
     }
 
     /// Work left on an output spider other than keeping its column.

@@ -1,4 +1,5 @@
-"""``weave-route-tune``: tune the router's learned costs with CMA-ES.
+"""``weave-route-tune``: tune the router's learned costs, or the learned
+step-by-step placement order (``--what step``), with CMA-ES.
 
 Each generation draws ``--batch`` training circuits and packs each on its
 board with every candidate weight vector (and the current mean). A
@@ -19,7 +20,10 @@ nothing is held out). The other held-out circuits are never looked at:
 
 ``--data`` takes ``weave-order-data`` files (their recorded boards);
 ``--set`` the repository's diagrams (the board search picks each board).
-Write the weights' use as ``core.place(..., route_costs=costs.load(path))``.
+Write the weights' use as ``core.place(..., route_costs=costs.load(path))``,
+or for ``--what step`` as ``core.place(..., order="learned",
+step_weights=costs.load(path, "step"))``: the candidate then packs with
+that order alone (breadth-first routing), against the reference orders.
 """
 
 from __future__ import annotations
@@ -45,15 +49,21 @@ def _init(items: list[Json]) -> None:
 
 
 def pack(job: tuple) -> tuple[int | None, int | None, float]:
-    """One circuit, one routing: ``(volume, steps, seconds)``; ``None`` when it
-    does not fit. ``costs``: None (breadth-first), "uniform", or weights."""
+    """One circuit, one candidate: ``(volume, steps, seconds)``; ``None`` when
+    it does not fit. ``costs``: None (breadth-first routing, the reference
+    orders), "uniform", or weights: router costs, or with ``what == "step"``
+    the learned order's weights, packed with that order alone."""
     from .. import core
 
-    i, costs, orders, cap = job
+    i, costs, orders, cap, *rest = job
+    what = rest[0] if rest else "route"
     it = _ITEMS[i]
     opts: Json = {}
     if costs == "uniform":
         opts["route_costs"] = [0.0] * len(core.route_features())
+    elif costs is not None and what == "step":
+        opts["step_weights"] = list(costs)
+        orders = ["learned"]
     elif costs is not None:
         opts["route_costs"] = list(costs)
     best = None
@@ -87,10 +97,10 @@ def references(ex, idx: list[int], orders: list[str]) -> dict[int, tuple[int, in
 
 
 def losses(ex, cands: list, idx: list[int], ref: dict[int, tuple[int, int]], orders: list[str],
-           penalty: float) -> list[float]:
+           penalty: float, what: str = "route") -> list[float]:
     worst = math.exp(penalty)
     jobs = [(i, c if c is None or isinstance(c, str) else [float(x) for x in c], orders,
-             int(ref[i][1] * worst) + 8) for c in cands for i in idx]
+             int(ref[i][1] * worst) + 8, what) for c in cands for i in idx]
     # The longest schedules first, so that no worker is left with one at the end.
     todo = sorted(range(len(jobs)), key=lambda j: -ref[jobs[j][0]][1])
     res: list = [None] * len(jobs)
@@ -108,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="weave-route-tune", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-o", "--out", required=True, help="weights file to write (JSON)")
+    ap.add_argument("--what", choices=["route", "step"], default="route",
+                    help="tune router costs (default) or the step-by-step order")
     ap.add_argument("--data", action="append", default=[], help="weave-order-data file; repeatable")
     ap.add_argument("--set", action="append", default=[], choices=["fixtures", "scale"],
                     help="the repository's diagrams; repeatable")
@@ -143,12 +155,18 @@ def main(argv: list[str] | None = None) -> int:
     val_names = {it["name"] for it in items if costs.held_out(it["name"], a.val)}
     train_idx = [i for i, it in enumerate(items) if it["name"] not in val_names]
     val_idx = [i for i, it in enumerate(items) if it["name"] in val_names][: a.max_eval]
-    n = len(core.route_features())
-    x0 = costs.load(a.init) if a.init else [0.0] * n
+    names = costs.features(a.what)
+    if a.init:
+        x0 = costs.load(a.init, a.what)
+    elif a.what == "step":
+        # Start near the greedy order: fewest new columns, then most placed neighbours.
+        x0 = [1.0 if f == "col_delta" else -0.2 if f == "placed" else 0.0 for f in names]
+    else:
+        x0 = [0.0] * len(names)
     es = CMAES(x0, sigma=a.sigma, popsize=a.popsize, seed=a.seed)
     rng = random.Random(a.seed)
     print(f"{len(train_idx)} training circuits, {len(val_names)} held out; features "
-          f"{core.route_features()}; {es.lam} candidates per generation; orders {orders}", file=sys.stderr)
+          f"{names}; {es.lam} candidates per generation; orders {orders}", file=sys.stderr)
     history: list[Json] = []
     t_start = time.time()
     _init(items)
@@ -162,15 +180,22 @@ def main(argv: list[str] | None = None) -> int:
               f"({time.time() - t_start:.0f}s)", file=sys.stderr)
 
         kept: Json = {"loss": math.inf, "generation": 0, "theta": list(es.mean)}
-        lu = losses(ex, ["uniform"], val_idx, ref, orders, a.penalty)[0] if val_idx else 0.0
+        step = a.what == "step"
+        lu = losses(ex, ["uniform"], val_idx, ref, orders, a.penalty)[0] if val_idx and not step else 0.0
 
         def evaluate(gen: int) -> Json:
             if not val_idx:
                 kept.update(generation=gen, theta=list(es.mean))
                 return {}
-            lm = losses(ex, [es.mean], val_idx, ref, orders, a.penalty)[0]
+            lm = losses(ex, [es.mean], val_idx, ref, orders, a.penalty, a.what)[0]
             if lm < kept["loss"]:
                 kept.update(loss=lm, generation=gen, theta=list(es.mean))
+            if step:
+                rep = {"generation": gen, "held_out": len(val_idx), "tuned_ratio": round(math.exp(lm), 4)}
+                print(f"held out after generation {gen}: learned order's volume against "
+                      f"{','.join(orders)}: {rep['tuned_ratio']} (best: generation {kept['generation']})",
+                      file=sys.stderr, flush=True)
+                return rep
             rep = {"generation": gen, "held_out": len(val_idx),
                    "uniform_ratio": round(math.exp(lu), 4), "tuned_ratio": round(math.exp(lm), 4)}
             print(f"held out after generation {gen}: volume against breadth-first: "
@@ -184,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
             t_gen = time.time()
             batch = rng.sample(train_idx, min(a.batch, len(train_idx)))
             xs = es.ask()
-            ls = losses(ex, xs + [es.mean], batch, ref, orders, a.penalty)
+            ls = losses(ex, xs + [es.mean], batch, ref, orders, a.penalty, a.what)
             es.tell(xs, ls[:-1])
             row = {"generation": g, "best": round(min(ls[:-1]), 5), "median": round(sorted(ls[:-1])[len(xs) // 2], 5),
                    "mean_weights_loss": round(ls[-1], 5), "sigma": round(es.sigma, 4),
@@ -201,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
                 reports.append(evaluate(g))
             costs.save(a.out, kept["theta"], meta={
                 "args": vars(a), "held_out": sorted(val_names), "chosen_on": [items[i]["name"] for i in val_idx],
-                "generation": kept["generation"], "history": history, "reports": reports})
+                "generation": kept["generation"], "history": history, "reports": reports}, what=a.what)
             if last:
                 break
     print(f"wrote {a.out}", file=sys.stderr)

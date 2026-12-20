@@ -59,6 +59,28 @@ fn parse_order(order: &str, given: Option<Vec<u32>>) -> PyResult<Option<Order>> 
     })
 }
 
+/// A learned step-by-step order: one finite weight per step feature.
+fn learned(w: Vec<f64>) -> PyResult<Order> {
+    let n = packer::STEP_FEATURES.len();
+    if w.len() != n {
+        return Err(err(format!(
+            "step_weights needs {n} weights ({}), not {}",
+            packer::STEP_FEATURES.join(", "),
+            w.len()
+        )));
+    }
+    if let Some(x) = w.iter().find(|x| !x.is_finite()) {
+        return Err(err(format!("step_weights must be finite numbers, not {x}")));
+    }
+    Ok(Order::Learned(w.into()))
+}
+
+/// The names of the features a learned step-by-step order weighs, in order.
+#[pyfunction]
+fn step_features() -> Vec<&'static str> {
+    packer::STEP_FEATURES.to_vec()
+}
+
 fn log_json(log: &OrderLog) -> Value {
     log.iter()
         .map(|(o, r)| json!({"order": o, "volume": r.as_ref().ok(), "error": r.as_ref().err()}))
@@ -111,7 +133,8 @@ fn portfolio() -> Vec<String> {
 /// `PlaceOptions::route_costs`). Returns JSON:
 /// `{"volume": <lattice-schedule without instructions> or null, "log": [...]}`.
 #[pyfunction]
-#[pyo3(signature = (diagram, board, order="all", given=None, max_steps=0, route_costs=None))]
+#[pyo3(signature = (diagram, board, order="all", given=None, max_steps=0, route_costs=None, step_weights=None))]
+#[allow(clippy::too_many_arguments)]
 fn place(
     py: Python<'_>,
     diagram: &str,
@@ -120,13 +143,19 @@ fn place(
     given: Option<Vec<u32>>,
     max_steps: u32,
     route_costs: Option<Vec<f64>>,
+    step_weights: Option<Vec<f64>>,
 ) -> PyResult<String> {
     let d = Diagram::from_json(diagram).map_err(err)?;
     let b = Board::from_json(board).map_err(err)?;
     if let Some(p) = b.validate().first() {
         return Err(err(format!("the board is invalid: {p}")));
     }
-    let order = parse_order(order, given)?;
+    let order = match step_weights {
+        Some(w) if given.is_none() && order == "learned" => Some(learned(w)?),
+        Some(_) => return Err(err("step_weights go with order \"learned\"")),
+        None if order == "learned" => return Err(err("order \"learned\" needs step_weights")),
+        None => parse_order(order, given)?,
+    };
     let base = PlaceOptions {
         max_steps,
         route_costs: check_costs(route_costs)?,
@@ -262,8 +291,8 @@ fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
 /// Pack every board with every order, in parallel, and keep the smallest
 /// volume (ties: fewer steps, fewer cells, then the earlier job; jobs run
 /// board by board, each board's orders in turn). `boards` are board files;
-/// `orders` is JSON, a list of order names (as for `place`, "all" left out)
-/// or spider priority lists. With `prune`, a pack stops once it cannot beat
+/// `orders` is JSON, a list of order names (as for `place`, "all" left out),
+/// spider priority lists or `{"step_weights": [...]}` (a learned order). With `prune`, a pack stops once it cannot beat
 /// the best volume so far (its error then starts "over the volume to
 /// beat"). Returns JSON: `{"best": job index or null, "volume": the best
 /// pack as for `place` or null, "jobs": [{"board", "order", "volume",
@@ -302,8 +331,11 @@ fn pack(
                         .map_err(err)?
                         .into(),
                 )),
+                Value::Object(m) if m.contains_key("step_weights") => learned(
+                    serde_json::from_value(m["step_weights"].clone()).map_err(err)?,
+                ),
                 _ => Err(err(format!(
-                    "an order is a name or a list of spider ids, not {x}"
+                    "an order is a name, a list of spider ids or {{\"step_weights\": [...]}}, not {x}"
                 ))),
             })
             .collect::<PyResult<_>>()?,
@@ -370,5 +402,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pack, m)?)?;
     m.add_function(wrap_pyfunction!(search, m)?)?;
     m.add_function(wrap_pyfunction!(route_features, m)?)?;
+    m.add_function(wrap_pyfunction!(step_features, m)?)?;
     Ok(())
 }

@@ -111,6 +111,11 @@ neighbours minus unplaced ones), **index** (the front end's time order) and
 three **shuffled** greedy orders. Each earns its place: on the 32 fixtures
 greedy wins 12, index 8, the shuffles 10, frontier 2 (`weave bench`).
 
+A **learned** order (`Order::Learned`, `order="learned"` with
+`step_weights`) scores every waiting spider before each placement from the
+current state, a weighted sum of `STEP_FEATURES`, and takes the lowest; its
+weights come from `weave-route-tune --what step` (README).
+
 A **given** order (`Order::Given`, `core.place(..., given=[...])`) is a
 priority list of spider ids, first tried first. It is the action space for
 a learned ordering policy: the packer stays the same, the policy chooses

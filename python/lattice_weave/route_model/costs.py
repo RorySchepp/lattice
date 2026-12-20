@@ -10,23 +10,27 @@ from typing import Any
 Json = dict[str, Any]
 
 
-def save(path: str | Path, theta: list[float], meta: Json | None = None) -> None:
+def features(what: str = "route") -> list[str]:
+    """The features weighed: the router's cells (``route``) or the learned
+    step-by-step order's waiting spiders (``step``)."""
     from .. import core
 
+    return core.step_features() if what == "step" else core.route_features()
+
+
+def save(path: str | Path, theta: list[float], meta: Json | None = None, what: str = "route") -> None:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"features": core.route_features(), "theta": [float(x) for x in theta],
+    p.write_text(json.dumps({"kind": what, "features": features(what), "theta": [float(x) for x in theta],
                              "meta": meta or {}}, indent=1) + "\n")
 
 
-def load(path: str | Path) -> list[float]:
+def load(path: str | Path, what: str = "route") -> list[float]:
     """The weights, checked against the packer's features (same names, same order)."""
-    from .. import core
-
     f = json.loads(Path(path).read_text())
-    if f["features"] != core.route_features():
+    if f["features"] != features(what):
         raise ValueError(f"{path} weighs features {f['features']}, "
-                         f"but this packer has {core.route_features()}")
+                         f"but this packer's {what} features are {features(what)}")
     return [float(x) for x in f["theta"]]
 
 

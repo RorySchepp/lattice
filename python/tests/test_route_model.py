@@ -123,3 +123,31 @@ def test_cutting_orders_short_keeps_the_best_volume():
         full = [core.place(it["diagram"], it["board"], order=o, instructions=False)["volume"]
                 for o in core.portfolio()]
         assert tune.pack((i, None, core.portfolio(), it["cap_steps"]))[0] == min(full)
+
+def test_learned_step_order_passes_both_checks():
+    from lattice_weave.schedule_replay import check as replay
+    from lattice_weave.volume_check import check_volume
+    d = diagram("clifford-q4-s2")
+    b = core.search(d, instructions=False, threads=1)["board"]
+    n = len(core.step_features())
+    w = [1.0, -0.2] + [0.0] * (n - 2)
+    sch = core.place(d, b, "learned", step_weights=w)
+    assert sch["order"] == "learned"
+    assert check_volume(sch) == []
+    assert replay(sch)[0] != "differs"
+    r = core.pack(d, [b], ["greedy", {"step_weights": w}], instructions=False)
+    assert [j["order"] for j in r["jobs"]] == ["greedy", "learned"]
+    with pytest.raises(ValueError, match="needs 13"):
+        core.place(d, b, "learned", step_weights=[1.0])
+    with pytest.raises(ValueError, match="needs step_weights"):
+        core.place(d, b, "learned")
+
+
+def test_step_tuning_writes_step_weights(tmp_path):
+    from lattice_weave.route_model import costs, tune
+    out = tmp_path / "step.json"
+    assert tune.main(["--what", "step", "-o", str(out), "--set", "fixtures", "--generations", "1",
+                      "--batch", "4", "--eval-every", "1", "--max-eval", "4", "--workers", "2"]) == 0
+    assert len(costs.load(out, "step")) == len(core.step_features())
+    with pytest.raises(ValueError, match="weighs features"):
+        costs.load(out)

@@ -298,3 +298,36 @@ fn learned_route_costs_give_whole_layouts() {
         }
     }
 }
+
+#[test]
+fn learned_step_orders_give_whole_layouts_deterministically() {
+    for name in ["clifford-q4-s2", "fusion-q4-s1", "fusion-q6-s1"] {
+        let text = fs::read_to_string(format!("tests/fixtures/diagrams/{name}.json")).unwrap();
+        let d = Diagram::from_json(&text).unwrap();
+        let b = search::search(&d, &SearchOptions::default())
+            .unwrap()
+            .board()
+            .clone();
+        let n = place::STEP_FEATURES.len();
+        let mut greedy = vec![0.0; n];
+        greedy[0] = 1.0;
+        greedy[1] = -0.2;
+        let odd: Vec<f64> = (0..n).map(|i| ((i * 7) % 5) as f64 - 2.0).collect();
+        for w in [greedy, odd, vec![0.0; n]] {
+            let o = PlaceOptions {
+                order: Order::Learned(w.clone().into()),
+                ..PlaceOptions::default()
+            };
+            let (Ok(a), Ok(c)) = (place::place(&d, &b, &o), place::place(&d, &b, &o)) else {
+                continue; // this order does not fit: the portfolio covers it
+            };
+            assert_eq!((a.steps, a.cells_used), (c.steps, c.cells_used), "{name}");
+            let f = a.to_json(&b.to_json(), &text).unwrap();
+            assert_eq!(
+                f["wires"].as_array().unwrap().len(),
+                d.wires.len(),
+                "{name} {w:?}"
+            );
+        }
+    }
+}
