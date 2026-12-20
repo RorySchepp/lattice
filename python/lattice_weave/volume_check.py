@@ -1,5 +1,5 @@
 """Checker for the spider-placement compiler's schedule files
-(``lattice-schedule`` version 4), on the volume they hold.
+(``lattice-schedule`` version 5), on the volume they hold.
 
 A schedule file gives, per spider, the spacetime cells it owns and
 the pipes between them, one Hadamard pipe per diagram wire, and the T/S
@@ -23,7 +23,8 @@ the board and diagram readers (readers.py). It checks:
   spider its output tile at the last step.
 - Flow: a T is injected after every R10 predecessor's region has ended; a
   non-output spider ends no earlier than its R13 predecessors.
-- Cost: the volume is W * H * N.
+- Cost: the volume is (W * H + 15 * T factories) * N; in a version 4 file,
+  W * H * N.
 
 - Blocks (the block rules of lattice-surgery block diagrams): every cell
   has a type, three basis letters (X or Z) for its boundaries normal to x,
@@ -83,14 +84,15 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
         if len(out) < 200:
             out.append({"rule": rule, "message": msg, "at": at})
 
-    if (f.get("format"), f.get("version")) != ("lattice-schedule", 4):
-        bad("Format", "not a lattice-schedule version 4 file")
+    if f.get("format") != "lattice-schedule" or f.get("version") not in (4, 5):
+        bad("Format", "not a lattice-schedule version 5 (or 4) file")
         return out
     b = Board(f["board"])
     d = Diagram(f["diagram"])
     n_steps = int(f["steps"])
-    if int(f["volume"]) != b.w * b.h * n_steps:
-        bad("Cost", f"volume {f['volume']} is not {b.w}*{b.h}*{n_steps}")
+    fac = len(b.t_ports) if f["version"] >= 5 else 0
+    if int(f["volume"]) != (b.w * b.h + 15 * fac) * n_steps:
+        bad("Cost", f"volume {f['volume']} is not ({b.w}*{b.h} + 15*{fac})*{n_steps}")
     spiders = f["spiders"]
     if len(spiders) != d.n:
         bad("Format", f"{len(spiders)} spiders listed, the diagram has {d.n}")

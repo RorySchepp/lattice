@@ -69,6 +69,10 @@ pub struct TPort {
 /// Default steps between T states of a factory.
 pub const FACTORY_PERIOD: u32 = 10;
 
+/// Tiles one T factory takes up beside the board (5×3), counted in the
+/// volume.
+pub const FACTORY_TILES: usize = 15;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Board {
     pub name: Option<String>,
@@ -113,6 +117,16 @@ impl Board {
             outputs: vec![],
             t_ports: vec![],
         }
+    }
+
+    /// Tiles the volume counts per step: the board's and its T factories'.
+    pub fn area(&self) -> usize {
+        self.width * self.height + FACTORY_TILES * self.t_ports.len()
+    }
+
+    /// The volume of a pack of `steps` steps on this board.
+    pub fn volume(&self, steps: u32) -> u64 {
+        self.area() as u64 * u64::from(steps)
     }
 
     pub fn in_bounds(&self, x: i64, y: i64) -> bool {

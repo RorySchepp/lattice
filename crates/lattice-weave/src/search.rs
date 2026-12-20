@@ -250,7 +250,7 @@ fn screen(
 ) -> Vec<Option<u32>> {
     let threads = threads.clamp(1, boards.len().max(1));
     let mut todo: Vec<usize> = (0..boards.len()).collect();
-    todo.sort_by_key(|&i| (std::cmp::Reverse(boards[i].1.width * boards[i].1.height), i));
+    todo.sort_by_key(|&i| (std::cmp::Reverse(boards[i].1.area()), i));
     let next = AtomicUsize::new(0);
     let mut out = vec![None; boards.len()];
     std::thread::scope(|sc| {
@@ -340,7 +340,7 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
         let before = best;
         for ((key, board), r) in batch.into_iter().zip(res) {
             let Some(steps) = r else { continue };
-            let v = (board.width * board.height) as u64 * steps as u64;
+            let v = board.volume(steps);
             let i = candidates.len();
             if best.is_none_or(|b| (v, steps) < (b.0, b.1)) {
                 best = Some((v, steps, i));

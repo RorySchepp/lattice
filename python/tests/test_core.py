@@ -71,7 +71,7 @@ def test_cli_place_and_viz(tmp_path):
     s, b, v, lay = tmp_path / "s.json", tmp_path / "b.json", tmp_path / "v.html", tmp_path / "l.html"
     assert main(["place", str(FIXTURES / "fusion-q3-s1.json"), "-o", str(s), "--board-out", str(b), "--check"]) == 0
     sch = json.loads(s.read_text())
-    assert (sch["format"], sch["version"]) == ("lattice-schedule", 4) and sch["instructions"]
+    assert (sch["format"], sch["version"]) == ("lattice-schedule", 5) and sch["instructions"]
     assert main(["board", "check", str(b)]) == 0
     assert main(["place", str(FIXTURES / "fusion-q3-s1.json"), "--board", str(b), "--order", "greedy", "-o", str(s)]) == 0
     assert main(["viz", str(s), "-o", str(v)]) == 0 and "lattice-data" in v.read_text()

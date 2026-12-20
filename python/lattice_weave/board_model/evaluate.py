@@ -14,7 +14,7 @@ search only when none of them packs). Its table gives each k's volume
 against the built-in search and against the model plus the walk, how
 often it fell back, and the time.
 
-    weave-board-eval models/board-fail.pt --set scale --no-walk 1,2,3,5
+    weave-board-eval models/board-cost.pt --set scale --no-walk 1,2,3,5
 
 ``--t-choices 1,2,4,8`` lets the model choose the T factory count too (its
 best board over all of them); the built-in search keeps ``--t-factories``.
@@ -22,7 +22,7 @@ best board over all of them); the built-in search keeps ``--t-factories``.
 ``--t-choices``: the best of those is the count to beat, and the table says
 how often the model chose it and how far its volume is from that best.
 
-    weave-board-eval models/board-fail.pt --set scale --t-choices 1,2,4,8 --oracle --no-walk 3
+    weave-board-eval models/board-cost.pt --set scale --t-choices 1,2,4,8 --oracle --no-walk 3
 """
 
 from __future__ import annotations

@@ -10,7 +10,7 @@
 
 Without ``--board`` the board search picks the board (its size, patterns,
 T factories) by packing; S states are made on free lane cells as needed. The output is the schedule
-(``lattice-schedule`` version 4): the volume and its instructions.
+(``lattice-schedule`` version 5): the volume and its instructions.
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ def cmd_place(a: argparse.Namespace) -> int:
                           "findings": findings, "replay": replay}))
         return 0 if not findings and (replay is None or replay[0] in ("equal", "too large", "no circuit")) else 1
     label = summary["label"] if summary else f"{board['width']}x{board['height']} board"
-    print(f"{a.diagram}: {sch['steps']} steps x {board['width']}x{board['height']} = volume {sch['volume']} "
+    print(f"{a.diagram}: {sch['steps']} steps x ({board['width']}x{board['height']} board + {len(board['t_ports'])} T factories x 15) = volume {sch['volume']} "
           f"({sch['order']} order; {label}; {sch['operations']} operations; {secs:.1f} s)")
     if a.candidates and summary:
         for c in summary["candidates"]:

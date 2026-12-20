@@ -64,15 +64,29 @@ def run(job: Json, opts: Json) -> Json:
     }
 
 
+def recost(rec: Json) -> Json:
+    """The record with its volumes worked out again from the steps (data made
+    before the volume counted the T factories' tiles)."""
+    from ..readers import volume
+
+    b = rec["board"]
+    for p in rec["packs"]:
+        if p["volume"] is not None:
+            p["volume"] = volume(b["width"], b["height"], len(b["t_ports"]), p["steps"])
+    rec["best"] = min((p["volume"] for p in rec["packs"] if p["volume"] is not None), default=None)
+    rec["greedy"] = next((p["volume"] for p in rec["packs"] if p["order"] == "greedy"), None)
+    return rec
+
+
 def load(path: str | Path) -> list[Json]:
-    """Records with at least one pack that fitted."""
+    """Records with at least one pack that fitted, in today's volume."""
     out = []
     with open(path) as f:
         for line in f:
             if line.strip():
                 rec = json.loads(line)
                 if "error" not in rec and rec.get("best"):
-                    out.append(rec)
+                    out.append(recost(rec))
     return out
 
 

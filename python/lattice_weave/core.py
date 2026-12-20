@@ -7,7 +7,7 @@ diagrams and schedules as dicts, as in their files (docs/formats.md).
     sch = core.place(diagram, board, given=[3, 0, 1, 2])   # a chosen order
 
 ``place`` and ``search`` return the schedule (``lattice-schedule`` version
-3, instructions included): the one file the CLI and GUI write. With
+5, instructions included): the one file the CLI and GUI write. With
 ``instructions=False`` they skip the schedule writer (faster, for loops that
 only want the volume).
 """

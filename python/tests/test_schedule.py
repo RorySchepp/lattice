@@ -146,7 +146,7 @@ def test_schedule_file_is_self_contained(volumes, tmp_path):
     from lattice_weave.volume_check import check_volume
     f = volumes["clifford-q3-s1"]
     sch = schedule_file(f)
-    assert (sch["format"], sch["version"]) == ("lattice-schedule", 4)
+    assert (sch["format"], sch["version"]) == ("lattice-schedule", 5)
     for k in ("board", "diagram", "spiders", "wires", "injections", "steps", "volume", "instructions"):
         assert k in sch, k
     assert sch["operations"] > 0 and sch["instructions"][0] == "Step 1"

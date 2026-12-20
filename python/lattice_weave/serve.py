@@ -52,6 +52,7 @@ class App:
         for k in ("steps", "volume", "fixes", "cells_used", "splits", "order", "operations"):
             v[k] = f.get(k)
         v["width"], v["height"] = f["board"]["width"], f["board"]["height"]
+        v["t_factories"] = len(f["board"]["t_ports"]) if f.get("version", 5) >= 5 else 0
         v["check"] = None if r["check"] is None else {"findings": len(r["check"]),
                                                       "first": r["check"][0] if r["check"] else None}
         v["replay"] = r["replay"]
@@ -260,7 +261,7 @@ class App:
     def open(self, a: dict) -> dict:
         f = json.loads(a["text"])
         if f.get("format") != "lattice-schedule" or not isinstance(f.get("spiders"), list):
-            raise ApiError("not a schedule (lattice-schedule version 4) file")
+            raise ApiError("not a schedule (lattice-schedule) file")
         if "instructions" not in f:
             from .schedule import schedule_file
             f = schedule_file(f)

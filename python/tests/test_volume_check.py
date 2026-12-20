@@ -43,9 +43,23 @@ def test_every_placement_passes(volumes):
         assert check_volume(f) == [], name
 
 
+def cost(f):
+    b = f["board"]
+    return f["steps"] * (b["width"] * b["height"] + 15 * len(b["t_ports"]))
+
+
+def test_version_4_files_keep_their_cost(volumes):
+    """Schedules saved before the volume counted the factories still pass."""
+    f, _ = pick(volumes, lambda f, d: f["board"]["t_ports"])
+    f["version"] = 4
+    assert "Cost" in rules(f)
+    f["volume"] = f["steps"] * f["board"]["width"] * f["board"]["height"]
+    assert check_volume(f) == []
+
+
 def test_placement_beats_nothing_silly(volumes):
     for name, f in volumes.items():
-        assert f["volume"] == f["steps"] * f["board"]["width"] * f["board"]["height"]
+        assert f["volume"] == cost(f)
         assert f["cells_used"] <= f["volume"]
 
 
@@ -151,7 +165,7 @@ def test_boundaries_and_cost(volumes):
     f, _ = pick(volumes, lambda f, d: len(d.outputs) >= 1)
     g = copy.deepcopy(f)
     f["steps"] += 1
-    f["volume"] = f["steps"] * f["board"]["width"] * f["board"]["height"]
+    f["volume"] = cost(f)
     assert "Boundary" in rules(f)
     g["volume"] += 1
     assert "Cost" in rules(g)

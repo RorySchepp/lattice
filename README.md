@@ -6,7 +6,7 @@ each spider becomes a connected region of spacetime cells (blocks with X/Z
 boundaries), wires become plain or Hadamard pipes, and T and S phases
 become injections: T states from T factories on the board, S states made
 in free lane cells beside the spider that takes them. The goal is
-the smallest spacetime volume W × H × N; a separate checker, sharing no
+the smallest spacetime volume (W × H + 15 × T factories) × N; a separate checker, sharing no
 code with the compiler, reads each result back as a ZX diagram and compares
 it with the input.
 
@@ -174,8 +174,8 @@ model's k best boards, each with every order, in parallel (the full search
 only if none packs). To see whether the walk still earns its time:
 
 ```bash
-weave-board-eval models/board-fail.pt --set scale --no-walk 1,2,3,5
-weave-board-eval models/board-fail.pt --data data/boards.jsonl --no-walk 1,2,3,5
+weave-board-eval models/board-cost.pt --set scale --no-walk 1,2,3,5
+weave-board-eval models/board-cost.pt --data data/boards.jsonl --no-walk 1,2,3,5
 ```
 
 The extra table gives each k's volume against the built-in search and
@@ -192,7 +192,7 @@ runs the built-in search at every count, to see how often the model
 chose the best one:
 
 ```bash
-weave-board-eval models/board-fail.pt --set scale --t-choices 1,2,4,8 --oracle --no-walk 3
+weave-board-eval models/board-cost.pt --set scale --t-choices 1,2,4,8 --oracle --no-walk 3
 ```
 
 In the GUI, pick **Learned board picker** under Board and give the model

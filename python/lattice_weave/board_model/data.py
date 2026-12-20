@@ -143,15 +143,36 @@ def run(job: Json, opts: Json) -> Json:
     }
 
 
+def recost(rec: Json) -> Json:
+    """The record with its volumes worked out again from the steps, so data
+    made before the volume counted the T factories' tiles can be used."""
+    from ..readers import volume
+
+    t = rec["t_factories"]
+    for g in rec["grid"]:
+        if g["steps"] is not None:
+            g["volume"] = volume(g["width"], g["height"], t, g["steps"])
+    cs = rec["search"]["candidates"]
+    for c in cs:
+        c["screen_volume"] = volume(c["width"], c["height"], t, c["screen_steps"])
+        c["volume"] = volume(c["width"], c["height"], t, c["steps"])
+    if not cs:
+        return rec
+    best = min(range(len(cs)), key=lambda i: (cs[i]["volume"], cs[i]["steps"], i != rec["search"]["best"]))
+    rec["search"].update(best=best, steps=cs[best]["steps"], volume=cs[best]["volume"], order=cs[best]["order"])
+    return rec
+
+
 def load(path: str | Path) -> list[Json]:
-    """The records of a data file (failed diagrams left out)."""
+    """The records of a data file (failed diagrams left out), in today's
+    volume (``recost``)."""
     out = []
     with open(path) as f:
         for line in f:
             if line.strip():
                 rec = json.loads(line)
                 if "error" not in rec:
-                    out.append(rec)
+                    out.append(recost(rec))
     return out
 
 

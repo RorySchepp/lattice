@@ -3,36 +3,46 @@
 Measured on 2026-12-19 on a 10-core Apple silicon Mac. Two models:
 
 * the **board picker** (`lattice_weave.board_model`) proposes the boards the
-  board search starts from;
+  board search starts from, and can choose the number of T factories;
 * the **order model** (`lattice_weave.order_model`) proposes the order in
   which the packer places spiders.
 
+Volume is `(width * height + 15 * T factories) * steps`: each factory counts as
+15 tiles. Earlier versions of this report left the factories out, so their
+volumes cannot be compared with these.
+
 ## Summary
 
-* **Board picker: use it.** On the nine `scale` circuits it gives 10% smaller
-  volumes than the built-in search on average, in about half the time. Learning
-  from failed boards cut failed proposals on dense circuits from 45 to 5 of 66.
+* **Board picker: use it.** With 2 T factories it gives 7% smaller volumes than
+  the built-in search on the nine `scale` circuits on average, and was larger
+  on none.
+* **Use more than 2 T factories.** Letting the model choose among 2, 4, 8 and 16
+  gives volumes 43-44% smaller than the built-in search with 2. Most of that
+  comes from having more factories: always using 8 does nearly as well.
 * **Order model: a small gain, and only beside the built-in orders.** Adding
   nine of its orders to the six built-in ones lowers the volume by 0.5-1.3%.
   Adding as many random orders gives 0.2-0.9%.
 * **Still unsolved:** some `clifford` circuits with few qubits and many gates
   (9-14 qubits, 900-1,200 gates) fit no board that either search tries.
 
-Volumes were compared, not schedules: the volume checker and the replay were
-not run on these results. A model only chooses boards or orders; the packer
-applies its usual rules to either.
+Volumes were compared, not schedules: except in the one example below, the
+volume checker was not run on these results, and the replay was run on none. A
+model only chooses boards or orders; the packer applies its usual rules to
+either.
 
 ## Board picker
 
 ### Models
 
-| Checkpoint | Training and held-out circuits | What it adds |
+| Checkpoint | Training and held-out records | What it adds |
 |---|---|---|
 | `board.pt` | 2,032 | 2-16 qubits, 10-200 gates (plus the fixtures), 2 T factories |
 | `board-large.pt` | 2,782 | 16-32 qubits, up to 600 gates |
 | `board-fail.pt` | 3,778 | 1, 4 and 8 T factories, up to 1,200 gates, and learning from failed boards |
+| `board-cost.pt` | 4,307 | 2 and 16 T factories on more circuits, the same circuits at 2, 4, 8 and 16, and factories counted in the volume |
 
-A fifth of the circuits are held out of training each time. The `scale`
+A record is one circuit with one number of T factories. A fifth of the circuits
+are held out of training each time, with all their records. The `scale`
 circuits were never trained on. Checkpoints and data are not in the repository
 (`models/` and `data/` are ignored by git).
 
@@ -41,28 +51,64 @@ circuits were never trained on. Checkpoints and data are not in the repository
 Volume of the full search, started from the model's three boards, against the
 built-in search (2 T factories, period 10):
 
-| Circuit | Built-in | `board-fail.pt` | Ratio |
+| Circuit | Built-in | `board-cost.pt` | Ratio |
 |---|---:|---:|---:|
-| q8 clifford | 8,680 | 6,000 | 0.691 |
-| q8 fusion | 6,272 | 5,811 | 0.926 |
-| q12 clifford | 19,656 | 18,144 | 0.923 |
-| q12 fusion | 13,910 | 12,483 | 0.897 |
-| q16 clifford | 32,592 | 31,020 | 0.952 |
-| q16 fusion | 24,752 | 20,400 | 0.824 |
-| q24 clifford | 93,100 | 96,200 | 1.033 |
-| q24 fusion | 61,360 | 53,058 | 0.865 |
-| q32 clifford | 124,160 | 121,000 | 0.975 |
-| **Mean ratio** | | | **0.899** |
-| Total time | 38.3 s | 20.8 s | |
+| q8 clifford | 12,200 | 9,750 | 0.799 |
+| q8 fusion | 10,112 | 10,112 | 1.000 |
+| q12 clifford | 26,650 | 24,624 | 0.924 |
+| q12 fusion | 20,330 | 19,053 | 0.937 |
+| q16 clifford | 41,322 | 39,480 | 0.955 |
+| q16 fusion | 32,912 | 28,560 | 0.868 |
+| q24 clifford | 107,800 | 107,800 | 1.000 |
+| q24 fusion | 75,520 | 67,398 | 0.892 |
+| q32 clifford | 138,710 | 136,080 | 0.981 |
+| **Mean ratio** | | | **0.929** |
+| Total time | 17.6 s | 14.9 s | |
 
-The earlier checkpoints have mean ratios of 0.932 (`board.pt`) and 0.896
-(`board-large.pt`). `board.pt` was 9% larger than the built-in search at 32
-qubits, twice the size it was trained on.
+The earlier checkpoints have mean ratios of 0.962 (`board.pt`), 0.928
+(`board-large.pt`) and 0.931 (`board-fail.pt`). With the number of factories
+fixed, the last three are equally good.
+
+### Choosing the number of T factories
+
+The model chose among 2, 4, 8 and 16. "Best built-in" is the smallest volume of
+the built-in search run at all four counts. On the `scale` circuits:
+
+| Circuit | Built-in, 2 | 4 | 8 | 16 | Model's count | Model's volume |
+|---|---:|---:|---:|---:|---:|---:|
+| q8 clifford | 12,400 | 8,840 | **7,880** | 9,180 | 8 | 7,955 |
+| q8 fusion | 10,112 | **8,625** | 8,970 | 11,861 | 4 | 8,625 |
+| q12 clifford | 26,650 | 18,080 | **15,500** | 15,910 | 8 | 15,500 |
+| q12 fusion | 20,330 | 15,080 | **15,048** | 16,769 | 8 | 13,860 |
+| q16 clifford | 41,322 | 28,690 | 22,960 | **21,504** | 16 | 21,504 |
+| q16 fusion | 32,912 | 21,593 | **18,250** | 20,284 | 8 | 18,000 |
+| q24 clifford | 107,800 | 70,484 | 52,480 | **50,688** | 16 | 48,213 |
+| q24 fusion | 75,520 | 45,980 | 36,708 | **31,168** | 16 | 31,168 |
+| q32 clifford | 138,710 | 88,109 | **73,400** | 74,354 | 16 | 76,384 |
+
+(The built-in search ran single-threaded here, which gave q8 clifford a slightly
+different board than in the table above.)
+
+The same, with 13 held-out random circuits. Volume ratios are geometric means:
+
+| | 13 random | 9 `scale` |
+|---|---:|---:|
+| Model picked the best count | 11 | 8 |
+| `board-fail.pt` picked the best count (it always chose 16) | 1 | 3 |
+| Model's volume / best built-in | 0.992 | 0.989 |
+| `board-fail.pt`'s volume / best built-in | 1.073 | 1.094 |
+| Model's volume / built-in with 2 factories | 0.557 | 0.569 |
+| Built-in always with 8 / best built-in | 1.001 | 1.034 |
+| Model choosing / model always with 8 | 1.007 | 0.981 |
+
+`board-fail.pt` learned from volumes without the factories, so more factories
+always looked better to it. Choosing beats a fixed 8 only on `scale`, by 2%.
 
 ### Boards that fail
 
 A proposal fails when the greedy order gets stuck on it or passes the step
-limit. Three proposals per circuit, on circuits neither model was trained on:
+limit. Learning from failed boards came with `board-fail.pt`. Three proposals per
+circuit, on circuits neither of these two models was trained on:
 
 | Circuits | Failed proposals: `board-large.pt` | `board-fail.pt` | All three failed: `board-large.pt` | `board-fail.pt` |
 |---|---:|---:|---:|---:|
@@ -70,16 +116,36 @@ limit. Three proposals per circuit, on circuits neither model was trained on:
 | 40 with 10-300 gates, 4 T factories | 18 of 120 | 6 of 120 | 1 | 0 |
 | 40 with 10-300 gates, 8 T factories | 31 of 120 | 4 of 120 | 4 | 0 |
 
-The first proposal alone still failed on 2 of the 22 dense circuits, so propose
-three. On all 756 held-out circuits the model recognised 65% of the recorded
-boards that fail, and wrongly rejected 1.2% of those that pack.
+`board-cost.pt`, on its own held-out circuits (not the same ones, so the two
+tables cannot be compared directly):
 
-Example: a random 20-qubit, 1,000-gate `clifford` circuit (seed 1) with 4 T
-factories. All three of `board-large.pt`'s proposals fail, and the search falls
-back to its own boards. With `board-fail.pt` all three pack, and the volume
-goes from 109,152 (built-in boards) to 94,354.
+| Circuits | Failed proposals | All three failed |
+|---|---:|---:|
+| 18 dense, 4 T factories | 3 of 54 | 0 |
+| 40 with 10-300 gates, 4 T factories | 1 of 120 | 0 |
+| 40 with 10-300 gates, 8 T factories | 0 of 120 | 0 |
+
+The first proposal alone failed on 2 of the 18 dense circuits, so propose
+three. On all 871 held-out records the first proposal failed on 1.4% and all
+three on none. The model recognised 60% of the recorded boards that fail, and
+wrongly rejected 1.4% of those that pack.
+
+### Example
+
+A random 20-qubit, 1,000-gate `clifford` circuit (seed 1). The volume checker
+found no problems in any of the four schedules:
+
+| Search | T factories | Steps | Volume |
+|---|---:|---:|---:|
+| Built-in | 2 | 716 | 207,640 |
+| Built-in | 4 | 379 | 131,892 |
+| `board-cost.pt` | 4 | 366 | 113,460 |
+| `board-cost.pt`, choosing | 16 | 142 | 77,248 |
 
 ## Order model
+
+The ratios below compare orders on the same board with the same factories, so
+counting the factories' tiles does not change them.
 
 ### Training
 
@@ -120,24 +186,29 @@ mean volumes against the best of the six built-in orders (below 1 is smaller).
 
 ## Limits
 
-* Factory period 10 only. The `scale` comparison uses 2 T factories only.
+* Factory period 10 only. The best number of factories depends on the period and
+  on the 15 tiles assumed for each factory.
+* The factory choice was tested on 22 circuits.
 * Test circuits are random Clifford+T circuits, not real programs. Nothing
   larger than 32 qubits or 1,200 gates was tested.
 * Each model was trained once, with one seed.
 
 ## Next steps
 
-1. Run the model's orders beside the built-in ones and keep the smallest.
-2. Let the searches try roomier boards when every board fails.
-3. Test on real circuits, and beyond the sizes trained on.
+1. Raise the default number of T factories from 2 to about 8.
+2. Run the model's orders beside the built-in ones and keep the smallest.
+3. Let the searches try roomier boards when every board fails.
+4. Test on real circuits, and beyond the sizes trained on.
 
 ## Reproducing
 
 ```bash
-weave-board-eval models/board-fail.pt --set scale
+weave-board-eval models/board-cost.pt --set scale
+weave-board-eval models/board-cost.pt --set scale --t-choices 2,4,8,16 --oracle
 weave-order-eval models/order.pt --data data/orders-medium.jsonl --t-factories 4 --samples 8
 ```
 
-The first command gives the `scale` table and the second compares the order
-model with the built-in orders. The failed-board counts and the comparison with
+The first command gives the first `scale` table, the second compares the factory
+choices and the third compares the order model with the built-in orders. The
+failed-board counts, the held-out factory choices and the comparison with
 random orders came from one-off scripts that are not in the repository.

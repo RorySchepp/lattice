@@ -84,7 +84,7 @@ Validity: B1 lanes are connected; B2 ports are distinct lane tiles on the
 board's edge and `period` is at least 1; B3 input and output tiles are
 slots and all distinct.
 
-## Schedule (`lattice-schedule`, version 4)
+## Schedule (`lattice-schedule`, version 5)
 
 The one output file: `weave place -o`, the GUI's compile and download, both
 viewers, the checker and the replay all use it. It holds the packed volume
@@ -95,7 +95,7 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
 
 ```json
 {
-  "format": "lattice-schedule", "version": 4,
+  "format": "lattice-schedule", "version": 5,
   "fixes": "reserved",
   "order": "greedy", "steps": 14, "volume": 490, "cells_used": 295, "splits": 8,
   "board": { "format": "lattice-board", ... },
@@ -114,6 +114,9 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
 }
 ```
 
+* `volume`: (width × height + 15 × T factories) × `steps`. Each factory
+  counts as 15 tiles (5×3) though it sits off the board. Version 4 files
+  left the factories out; the checker still accepts them.
 * `spiders[v].cells`: the spider's cells; `kinds`: per cell, the boundary
   letters (X or Z) on its x, y and t faces; `pipes`: plain links between
   the spider's own cells; `end`: the last step the spider needs.

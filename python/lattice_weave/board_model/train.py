@@ -57,7 +57,10 @@ def failures(rec: Json) -> list[Json]:
 
 
 def split(names: list[str], frac: float, seed: int) -> tuple[set[str], set[str]]:
-    names = sorted(names)
+    """Training and held-out names. A name counts once however many records
+    it has (one circuit at several T factory counts), so no circuit is in
+    both."""
+    names = sorted(set(names))
     random.Random(seed).shuffle(names)
     n_val = max(1, round(frac * len(names))) if len(names) > 1 else 0
     return set(names[n_val:]), set(names[:n_val])
@@ -87,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
 
     import torch
 
+    from ..readers import FACTORY_TILES
     from . import data, features, model
 
     torch.manual_seed(a.seed)
@@ -168,6 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     model.save(m, out, meta={"args": {k: v for k, v in vars(a).items()},
                              "held_out": sorted(val_names), "report": report,
+                             "factory_tiles": FACTORY_TILES,
                              "t_factories_seen": sorted({r["t_factories"] for r in train_recs})})
     print(f"wrote {out}", file=sys.stderr)
     return 0

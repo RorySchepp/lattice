@@ -82,6 +82,9 @@ def test_data_set_records_and_examples(tmp_path):
         assert len(keys) == len(set(keys)) > 1
     tr, va = train.split([r["name"] for r in recs] + ["x", "y", "z"], 0.4, 0)
     assert not tr & va and len(va) == 2
+    # The same circuit at several factory counts stays on one side.
+    tr, va = train.split([f"c{i}" for i in range(20)] * 4, 0.2, 0)
+    assert not tr & va and len(va) == 4 and len(tr | va) == 20
 
 
 def test_model_picker_round_trip(tmp_path):
@@ -136,7 +139,7 @@ def test_picker_chooses_the_t_factory_count(tmp_path):
     n = len(features.DIAGRAM_FEATURES) + len(features.BOARD_FEATURES)
     m = model.BoardScorer(n, hidden=8, layers=1)
     m.set_scaling(torch.randn(16, n))
-    model.save(m, tmp_path / "m.pt", meta={"held_out": [], "t_factories_seen": [1, 2, 4]})
+    model.save(m, tmp_path / "m.pt", meta={"held_out": [], "t_factories_seen": [1, 2, 4], "factory_tiles": 15})
     p = ModelPicker(tmp_path / "m.pt", top_k=2)
     d = diagram()
     ranked = p.scores_over(d, [1, 2, 4], 10)

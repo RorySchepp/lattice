@@ -96,12 +96,17 @@ class ModelPicker:
     def _check_seen(self, ts: list[int]) -> None:
         """Warn about factory counts the model never saw in training (when its
         checkpoint records them): its volumes there are guesses."""
+        import warnings
+
+        from ..readers import FACTORY_TILES
+        if len(ts) > 1 and self.meta.get("factory_tiles") != FACTORY_TILES:
+            warnings.warn(f"{self.path} was trained on volumes without the T factories' tiles: "
+                          "it favours too many factories; retrain it", stacklevel=3)
         seen = self.meta.get("t_factories_seen")
         if seen is None:
             return
         new = [t for t in ts if t and t not in seen]
         if new:
-            import warnings
             warnings.warn(f"{self.path} was trained on T factory counts {seen}, not {new}: "
                           "its choice among them is a guess", stacklevel=3)
 

@@ -42,7 +42,10 @@ fn every_fixture_places_and_is_sound() {
         let r =
             search::search(&d, &SearchOptions::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
         let (b, p) = (r.board().clone(), r.placed.clone());
-        assert_eq!(p.volume, (b.width * b.height) as u64 * p.steps as u64);
+        assert_eq!(
+            p.volume,
+            ((b.width * b.height + 15 * b.t_ports.len()) as u64) * p.steps as u64
+        );
         let f = p.to_json(&b.to_json(), &text, false).unwrap();
         // One Hadamard pipe per wire.
         let mut wires: Vec<u64> = f["wires"]

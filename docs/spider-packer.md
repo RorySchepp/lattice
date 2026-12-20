@@ -23,7 +23,8 @@ Paths may use free cells anywhere in the volume already built, so work is
 pulled down into the holes earlier spiders left; the top of the volume rises
 only when a spider cannot be placed otherwise. Parallelism comes from this
 packing: spiders placed one after another end up side by side in the same
-layers. The cost is the volume V = W·H·N (board area times steps).
+layers. The cost is the volume V = (W·H + 15·F)·N: the board's tiles and 15 for
+each of its F T factories, times the steps.
 
 ## 2. The model
 

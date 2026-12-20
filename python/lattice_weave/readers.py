@@ -5,6 +5,15 @@ from __future__ import annotations
 
 from typing import Any
 
+# Tiles a T factory takes up beside the board, counted in the volume.
+FACTORY_TILES = 15
+
+
+def volume(width: int, height: int, t_factories: int, steps: int) -> int:
+    """The cost of a schedule: the board's tiles and its T factories', times
+    the steps."""
+    return (width * height + FACTORY_TILES * t_factories) * steps
+
 
 class Board:
     def __init__(self, b: dict[str, Any]):

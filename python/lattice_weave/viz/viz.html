@@ -124,7 +124,7 @@ const SERIES = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => "--series-" + i);
 const colourOf = (v) => SERIES[v % SERIES.length];
 
 // ---------------------------------------------------------------- model
-// A schedule (lattice-schedule version 4) read layer by layer: in each step,
+// A schedule (lattice-schedule version 5) read layer by layer: in each step,
 // the cell each spider owns on each tile, the pipes inside the step (plain
 // inside a spider, a wire's pipe plain or Hadamard), and the injections.
 // T factories hold one state, full `period` steps after it was last taken.
@@ -991,7 +991,7 @@ function loadFiles(files) {
         const j = JSON.parse(t);
         if (j.format === "lattice-viz") runs.push(...j.runs);
         else if (j.format === "lattice-schedule" && Array.isArray(j.spiders)) runs.push({ name, schedule: j });
-        else throw new Error("not a schedule (lattice-schedule version 4) file");
+        else throw new Error("not a schedule (lattice-schedule) file");
       } catch (e) { alert(`${name}: ${e.message}`); }
     }
     if (runs.length) setRuns(runs.slice(0, 2));

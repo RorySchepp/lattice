@@ -401,11 +401,11 @@ function drawRuns() {
   if (!S.runs.length) { ul.innerHTML = `<li class="empty-runs" style="display:block">No schedules yet. Set steps 1 to 3 and press Compile. Select a schedule to view it; in Layers, two are shown side by side.</li>`; return; }
   ul.innerHTML = S.runs.slice().reverse().map((r) => {
     const sel = S.selected.includes(r.id);
-    const used = r.volume && r.cells_used != null ? Math.round((100 * r.cells_used) / r.volume) : null;
+    const used = r.volume && r.cells_used != null ? Math.round((100 * r.cells_used) / (r.width * r.height * r.steps)) : null;
     const how = (r.mode === "opened" ? "opened" : (String(r.order).startsWith("learned") ? esc(r.order) : `${esc(r.order)} order`) + (used != null ? ` · ${used}% of cells used` : "") + (r.splits != null ? ` · ${r.splits} splits` : "") + (r.board ? ` · ${esc(r.board)}` : ""))
       + (r.operations != null ? ` · ${r.operations} operations` : "");
     return `<li class="${sel ? "sel" : ""}"><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""} aria-label="Select">
-      <div class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.width}×${r.height}×${r.steps}) · ${how}${r.fixes === "external" ? " · external fixes" : ""}</small></div>
+      <div class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.t_factories ? `(${r.width}×${r.height} + ${r.t_factories} factories × 15)` : `${r.width}×${r.height}`} × ${r.steps} steps) · ${how}${r.fixes === "external" ? " · external fixes" : ""}</small></div>
       <div class="acts">${checkBadge(r)}<div><button data-check="${r.id}" title="Run the volume checker and replay the schedule against the circuit">Check</button><a href="/download/${r.id}.json" title="Download the schedule"><button tabindex="-1">↓</button></a><button data-del="${r.id}" title="Remove">×</button></div><small class="dl"><a href="/download/${r.id}.lli" title="Download the schedule's instructions as text">↓ as text</a></small></div></li>`;
   }).join("");
 }

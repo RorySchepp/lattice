@@ -2307,7 +2307,7 @@ impl<'a> Vol<'a> {
             // may still drop its top layers in `finish`.
             if let Some(b) = &self.o.beat {
                 let lim = b.load(std::sync::atomic::Ordering::Relaxed);
-                if u64::from(self.top) * self.a as u64 > lim {
+                if self.b.volume(self.top) > lim {
                     return Err(format!("over the volume to beat ({lim})"));
                 }
             }
@@ -2636,7 +2636,7 @@ impl<'a> Vol<'a> {
             width: self.b.width,
             height: self.b.height,
             steps: self.top,
-            volume: (self.b.width * self.b.height) as u64 * self.top as u64,
+            volume: self.b.volume(self.top),
             cells_used: used,
             splits: self.splits,
             jobs: self.jobs,
@@ -2775,7 +2775,7 @@ impl Placed {
             .collect();
         Ok(json!({
             "format": "lattice-schedule",
-            "version": 4,
+            "version": 5,
             "fixes": if fixes_external { "external" } else { "reserved" },
             "blocks": "letters per cell for its x, y, t boundaries; qubit patches at inputs and outputs have X boundaries on their x faces",
             "order": self.order,
