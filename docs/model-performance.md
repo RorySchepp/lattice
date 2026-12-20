@@ -190,6 +190,22 @@ mean volumes against the best of the six built-in orders (below 1 is smaller).
 * The boards were chosen by packing them with the built-in orders, which
   slightly favours those orders here.
 
+## Learned step-by-step order
+
+Measured on 2026-12-20 in a 4-core container. `models/step.json` holds the
+13 weights of the step-by-step order (`order="learned"`), tuned by CMA-ES
+for 150 generations of 11 candidates on 64 circuits each (2,208 training
+circuits from `data/orders*.jsonl`, about 50 minutes), each candidate packing
+alone against the greedy order.
+
+| Held-out test | Result |
+|---|---|
+| Alone, 200 held-out circuits | 1.034 times the greedy order's volume |
+| Beside the six built-in orders, 80 held-out medium and long circuits and 7 `scale` circuits | 0.997 times the portfolio's volume; smaller on 5 of 87 |
+
+A weighted sum of these features does not beat the greedy order, which is
+itself nearly such a sum. It is not used by default.
+
 ## Limits
 
 * Factory period 10 only. The best number of factories depends on the period and
