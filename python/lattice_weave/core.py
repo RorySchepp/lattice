@@ -42,8 +42,16 @@ def board_render(board: Json | str) -> str:
 
 def board_family(**spec: Any) -> Json:
     """A board of the family: cols, rows ("single" or "paired"), c, r,
-    inputs, outputs, t_factories, period (steps per T state)."""
+    inputs, outputs, fixed (per qubit, whether its output shares its input
+    tile; see ``fixed_qubits``), t_factories, period (steps per T state)."""
     return json.loads(_core.board_family(json.dumps(spec)))
+
+
+def fixed_qubits(diagram: Json | str) -> list[bool]:
+    """Per qubit: does one spider hold both its input and its output? Such a
+    qubit gets one fixed tile for both on the family's boards."""
+    d = json.loads(diagram) if isinstance(diagram, str) else diagram
+    return [i["spider"] == o["spider"] for i, o in zip(d["inputs"], d["outputs"])]
 
 
 def portfolio() -> list[str]:

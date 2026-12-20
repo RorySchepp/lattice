@@ -101,8 +101,9 @@ fn board_render(board: &str) -> PyResult<String> {
 }
 
 /// A board of the family: `spec` is JSON with cols, rows (single or
-/// paired), c, r, inputs, outputs, t_factories and period (steps per T
-/// state).
+/// paired), c, r, inputs, outputs, fixed (per qubit, whether its output
+/// shares its input tile; default none), t_factories and period (steps
+/// per T state).
 #[pyfunction]
 fn board_family(spec: &str) -> PyResult<String> {
     let v = parse(spec)?;
@@ -113,6 +114,11 @@ fn board_family(spec: &str) -> PyResult<String> {
         r: uo(&v, "r", 4) as usize,
         n_in: uo(&v, "inputs", 1) as usize,
         n_out: uo(&v, "outputs", 1) as usize,
+        fixed: match v.get("fixed") {
+            None | Some(Value::Null) => vec![],
+            Some(x) => serde_json::from_value(x.clone())
+                .map_err(|_| err("fixed: expected a list of true or false"))?,
+        },
         n_t: uo(&v, "t_factories", 2) as usize,
         period: period(&v),
     })
@@ -226,6 +232,7 @@ fn seeds(v: &Value) -> PyResult<Vec<Key>> {
                 c: n("c")?,
                 r: n("r")?,
                 n_t: 0,
+                fixed: false,
             })
         })
         .collect()

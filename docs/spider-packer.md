@@ -121,6 +121,17 @@ priority list of spider ids, first tried first. It is the action space for
 a learned ordering policy: the packer stays the same, the policy chooses
 the list, and the reward is −V (or a failure).
 
+**Fixed qubits.** The front end moves each qubit's boundary past
+phase-0 spiders that only pass it on, so a qubit line that does nothing
+ends as one spider holding both its input and its output (and a qubit whose
+input and output differ by a Hadamard keeps a separate output spider, since
+a fixed patch cannot turn). Such a qubit can have one fixed tile: its
+output on its input tile, its spider a column there from the first step to
+the last, which other spiders join. The board search tries boards with
+fixed qubits and without (`fixed` in its candidates) and keeps the smaller
+volume. In Bernstein-Vazirani and Deutsch-Jozsa circuits most qubits only
+pass through, and the volumes fall 4-19 times.
+
 ## 6. Boards and the board search
 
 Boards come from one family: a core of slot columns and lane rows (each

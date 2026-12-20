@@ -140,3 +140,27 @@ def test_auto_with_a_picker_that_cannot_choose():
     got = search_with(d, BuiltinPicker(), instructions=False, t_factories="auto")
     assert got["summary"]["volume"] == want["volume"]
     assert got["picker"]["t_factories"] == want["auto_t"]["t_factories"]
+
+
+def test_fixed_qubits_get_one_tile_and_pass_both_checks():
+    from lattice_weave import core, frontend
+    from lattice_weave.schedule_replay import check as replay
+    from lattice_weave.volume_check import check_volume
+    qasm = ('OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[6];\n'
+            "h q[0]; h q[2]; h q[3]; x q[5]; h q[5];\n"
+            "cx q[0], q[5]; cx q[2], q[5]; cx q[3], q[5];\n"
+            "h q[0]; h q[2]; h q[3];\n")
+    c = frontend.circuit_from_qasm(qasm)
+    d = frontend.circuit_to_diagram(c, "fusion", "bv6")
+    fixed = core.fixed_qubits(d)
+    assert sum(fixed) >= 4
+    r = core.compile(d, t_factories=2, threads=1)
+    b, sch = r["board"], r["schedule"]
+    if r["summary"]["candidates"][r["summary"]["best"]]["fixed"]:
+        assert all(b["inputs"][q] == b["outputs"][q] for q in range(6) if fixed[q])
+    assert core.board_check(b) == []
+    assert check_volume(sch) == []
+    assert replay(sch)[0] == "equal"
+    # The family board takes the same list.
+    fb = core.board_family(cols="single", rows="single", c=4, r=4, inputs=6, outputs=6, fixed=fixed, t_factories=0)
+    assert core.board_check(fb) == [] and fb["outputs"][1] == fb["inputs"][1]

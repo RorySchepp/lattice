@@ -82,7 +82,9 @@ spider that takes it, in the step it takes it (see `injections` below).
 
 Validity: B1 lanes are connected; B2 ports are distinct lane tiles on the
 board's edge and `period` is at least 1; B3 input and output tiles are
-slots and all distinct.
+slots and all distinct, except that a qubit's output may be on its own
+input tile (a fixed qubit: one spider holds both, and stays on that tile
+from the first step to the last).
 
 ## Schedule (`lattice-schedule`, version 5)
 

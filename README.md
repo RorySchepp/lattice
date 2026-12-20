@@ -124,6 +124,16 @@ print(s["steps"], s["volume"])
 
 `core.place` raises `ValueError` when no order fits the board.
 
+### Fixed qubits
+
+A qubit whose line does nothing but pass through (in Bernstein-Vazirani and
+Deutsch-Jozsa circuits, most of them) becomes one spider holding both its
+input and its output, and can sit on one fixed tile for the whole volume
+instead of an input tile, an output tile and a route between them. The
+board search tries boards with fixed qubits and without, and keeps the
+smaller volume; `core.fixed_qubits(diagram)` lists them, and
+`core.board_family(..., fixed=...)` builds such a board.
+
 ### T factories and the board search
 
 The number of T factories is chosen for you (`--t-factories auto`, the

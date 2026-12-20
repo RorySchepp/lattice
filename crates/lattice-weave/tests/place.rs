@@ -107,6 +107,7 @@ fn random_board(rng: &mut Rng, n_in: usize, n_out: usize) -> Board {
             r,
             n_in,
             n_out,
+            fixed: vec![],
             n_t: rng.range(1, 4),
             period: rng.range(1, 10) as u32,
         };
@@ -204,6 +205,7 @@ fn search_starts_from_given_seeds() {
         c: 6,
         r: 4,
         n_t: 99,
+        fixed: false,
     };
     let o = SearchOptions {
         seeds: vec![seed],

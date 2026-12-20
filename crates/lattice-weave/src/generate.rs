@@ -57,6 +57,9 @@ pub struct FamilySpec {
     pub r: usize,
     pub n_in: usize,
     pub n_out: usize,
+    /// Per qubit: its output is on its input tile (a fixed qubit, whose one
+    /// spider holds both); missing entries are `false`.
+    pub fixed: Vec<bool>,
     /// T factories, their ports spread around the board's edge.
     pub n_t: usize,
     /// Steps a factory takes per T state.
@@ -104,7 +107,10 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
         n_out,
         n_t,
         period,
+        ..
     } = *spec;
+    let fixed = |q: usize| q < n_in && spec.fixed.get(q).copied().unwrap_or(false);
+    let n_sep = (0..n_out).filter(|&q| !fixed(q)).count();
     if c == 0 || r == 0 {
         return Err("need at least one slot column and one slot row".into());
     }
@@ -119,7 +125,7 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
         ));
     }
     let in_cols = n_in.div_ceil(r);
-    let out_cols = n_out.div_ceil(r);
+    let out_cols = n_sep.div_ceil(r);
     if in_cols + out_cols > c {
         return Err(format!(
             "inputs need {in_cols} and outputs {out_cols} slot columns, but there are only {c}"
@@ -142,8 +148,20 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
     b.inputs = (0..n_in)
         .map(|q| Pos(xs[q / r] as u32, (y0 + ys[q % r]) as u32))
         .collect();
+    // Outputs of fixed qubits stay on their input tiles; the others fill
+    // the slot columns from the right, in qubit order.
+    let mut k = 0;
     b.outputs = (0..n_out)
-        .map(|q| Pos(xs[c - 1 - q / r] as u32, (y0 + ys[q % r]) as u32))
+        .map(|q| {
+            if fixed(q) {
+                return b.inputs[q];
+            }
+            k += 1;
+            Pos(
+                xs[c - 1 - (k - 1) / r] as u32,
+                (y0 + ys[(k - 1) % r]) as u32,
+            )
+        })
         .collect();
 
     // T ports: lane tiles on the board's edge, spread evenly around it.
@@ -224,6 +242,7 @@ mod tests {
             r,
             n_in: 3,
             n_out: 3,
+            fixed: vec![],
             n_t,
             period: crate::board::FACTORY_PERIOD,
         }

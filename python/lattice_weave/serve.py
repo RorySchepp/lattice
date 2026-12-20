@@ -218,11 +218,13 @@ class App:
                 if key in self.searched:
                     return self.searched[key]
             board = core.board_auto(e["text"], inputs=len(e["json"]["inputs"]),
-                                    outputs=len(e["json"]["outputs"]), **route, **spec)
+                                    outputs=len(e["json"]["outputs"]), fixed=core.fixed_qubits(e["json"]),
+                                    **route, **spec)
             with self.lock:
                 self.searched[key] = board
             return board
-        return core.board_family(inputs=len(e["json"]["inputs"]), outputs=len(e["json"]["outputs"]), **spec)
+        return core.board_family(inputs=len(e["json"]["inputs"]), outputs=len(e["json"]["outputs"]),
+                                 fixed=core.fixed_qubits(e["json"]), **spec)
 
     @staticmethod
     def is_search(a: dict) -> bool:

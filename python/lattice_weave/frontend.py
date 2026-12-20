@@ -80,6 +80,51 @@ def simplify(circuit: zx.Circuit, level: str) -> zx.Graph:
     return g
 
 
+def _fix_qubits(g: zx.Graph) -> zx.Graph:
+    """A copy of ``g`` with each qubit's boundary moved past phase-0 spiders
+    that only pass it on (a boundary and one other wire): such a spider is a
+    plain wire, so it goes and the boundary joins the next spider, with a
+    Hadamard where exactly one of the two edges had one. A qubit line that
+    only passes through ends as one spider holding both its input and its
+    output, so the board can give the qubit one fixed tile. A boundary never
+    moves onto a spider that already holds a boundary of its kind, or onto
+    another boundary."""
+    g = g.copy()
+    ins, outs = set(g.inputs()), set(g.outputs())
+    changed = True
+    while changed:
+        changed = False
+        for b in list(ins | outs):
+            (z,) = g.neighbors(b)
+            if g.type(z) != VertexType.Z or g.phase(z) != 0 or g.vertex_degree(z) != 2:
+                continue
+            (w,) = [n for n in g.neighbors(z) if n != b]
+            if g.type(w) != VertexType.Z:
+                continue
+            kind = ins if b in ins else outs
+            if any(n in kind for n in g.neighbors(w)):
+                continue
+            had = (g.edge_type(g.edge(b, z)) == EdgeType.HADAMARD) != (g.edge_type(g.edge(z, w)) == EdgeType.HADAMARD)
+            g.remove_vertex(z)
+            g.add_edge((b, w), EdgeType.HADAMARD if had else EdgeType.SIMPLE)
+            changed = True
+    # A fixed qubit's patch stays on one tile, so it cannot turn: where its
+    # input and output differ by a Hadamard, give the output its own spider
+    # again (a phase-0 spider between them, joined by a Hadamard wire).
+    for i, o in zip(g.inputs(), g.outputs()):
+        (wi,), (wo,) = g.neighbors(i), g.neighbors(o)
+        if wi != wo:
+            continue
+        hi = g.edge_type(g.edge(i, wi)) == EdgeType.HADAMARD
+        ho = g.edge_type(g.edge(o, wo)) == EdgeType.HADAMARD
+        if hi != ho:
+            z = g.add_vertex(VertexType.Z, qubit=g.qubit(o), row=g.row(o) - 1)
+            g.remove_edge(g.edge(o, wo))
+            g.add_edge((wo, z), EdgeType.HADAMARD)
+            g.add_edge((z, o), EdgeType.SIMPLE if ho else EdgeType.HADAMARD)
+    return g
+
+
 def _gflow(g: zx.Graph) -> tuple[dict, dict] | None:
     res = zx.gflow.gflow(g)
     if res is None:
@@ -200,6 +245,11 @@ def circuit_to_diagram(circuit: zx.Circuit, level: str = "fusion", name: str | N
         flow = _gflow(g)
     if flow is None:
         raise FrontendError(f"no XY-plane gflow at {used} level")
+    # Fixed qubits: keep the moved boundaries only if a gflow remains.
+    fixed = _fix_qubits(g)
+    fixed_flow = _gflow(fixed)
+    if fixed_flow is not None:
+        g, flow = fixed, fixed_flow
     d = extract(g, flow)
     d["level"] = used
     d["requested_level"] = level

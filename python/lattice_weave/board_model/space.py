@@ -23,7 +23,7 @@ def board(d: Json, key: Json, t_factories: int, period: int) -> Json | None:
     family cannot make it or it fails the board checks."""
     try:
         b = core.board_family(cols=key["cols"], rows=key["rows"], c=key["c"], r=key["r"],
-                              inputs=len(d["inputs"]), outputs=len(d["outputs"]),
+                              inputs=len(d["inputs"]), outputs=len(d["outputs"]), fixed=core.fixed_qubits(d),
                               t_factories=t_factories, period=period)
     except ValueError:
         return None

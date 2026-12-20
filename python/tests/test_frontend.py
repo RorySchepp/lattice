@@ -175,3 +175,22 @@ def test_forty_qubits_thousand_gates_is_fast(level):
     d = f.circuit_to_diagram(c, level)
     assert time.perf_counter() - t < 30
     assert f.verify(d) == []
+
+
+def test_fixed_qubits_hold_input_and_output_on_one_spider():
+    # Qubits 1 and 3 only pass through (two Hadamards); qubit 0 drives the target.
+    qasm = """OPENQASM 2.0;
+include "qelib1.inc";
+qreg q[4];
+h q[0]; h q[1]; h q[3];
+x q[2]; h q[2];
+cx q[0], q[2];
+h q[0]; h q[1]; h q[3];
+"""
+    c = f.circuit_from_qasm(qasm)
+    for level in ("fusion", "clifford"):
+        d = f.circuit_to_diagram(c, level, "bv4")
+        fixed = [i["spider"] == o["spider"] for i, o in zip(d["inputs"], d["outputs"])]
+        assert fixed[1] and fixed[3], (level, fixed)
+        assert f.verify(d) == []
+        assert f.matches_circuit(d, c)

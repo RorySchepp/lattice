@@ -83,6 +83,10 @@ pub struct Key {
     pub c: usize,
     pub r: usize,
     pub n_t: usize,
+    /// Fixed qubits (one spider holds the qubit's input and output) have
+    /// their output on their input tile. The search tries boards with and
+    /// without, when the diagram has such qubits.
+    pub fixed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -103,13 +107,14 @@ impl Candidate {
     pub fn label(&self) -> String {
         let k = self.key;
         format!(
-            "{}/{} {}x{} slots, {} T factor{} ({}x{} tiles)",
+            "{}/{} {}x{} slots, {} T factor{}{} ({}x{} tiles)",
             k.cols,
             k.rows,
             k.c,
             k.r,
             k.n_t,
             if k.n_t == 1 { "y" } else { "ies" },
+            if k.fixed { ", fixed qubits" } else { "" },
             self.board.width,
             self.board.height
         )
@@ -144,7 +149,7 @@ impl SearchResult {
                 let k = c.key;
                 json!({
                     "index": i, "cols": k.cols.to_string(), "rows": k.rows.to_string(),
-                    "c": k.c, "r": k.r, "t_factories": k.n_t,
+                    "c": k.c, "r": k.r, "t_factories": k.n_t, "fixed": k.fixed,
                     "width": c.board.width, "height": c.board.height,
                     "screen_steps": c.screen_steps, "screen_volume": c.screen_volume,
                     "finalist": c.finalist, "steps": c.steps, "volume": c.volume, "order": c.order,
@@ -184,6 +189,11 @@ impl Ctx<'_> {
             r: k.r,
             n_in: self.d.inputs.len(),
             n_out: self.d.outputs.len(),
+            fixed: if k.fixed {
+                self.d.fixed_qubits()
+            } else {
+                vec![]
+            },
             n_t: k.n_t,
             period: self.o.period,
         }
@@ -203,8 +213,15 @@ impl Ctx<'_> {
 
     /// The near-square board with at least `slots` slots (the fewest that
     /// fit) for a pattern pair.
-    fn seed(&self, cols: Pattern, rows: Pattern, slots: usize) -> Option<(Key, Board)> {
-        let io = self.d.inputs.len() + self.d.outputs.len();
+    fn seed(
+        &self,
+        cols: Pattern,
+        rows: Pattern,
+        slots: usize,
+        fixed: bool,
+    ) -> Option<(Key, Board)> {
+        let shared = if fixed { self.n_fixed() } else { 0 };
+        let io = self.d.inputs.len() + self.d.outputs.len() - shared;
         let even = |x: usize, p: Pattern| x.div_ceil(step(p)) * step(p);
         for m in slots.max(io).max(1)..=slots.max(io) + self.d.n() + 16 {
             let c = even((m as f64).sqrt().ceil() as usize, cols);
@@ -215,12 +232,18 @@ impl Ctx<'_> {
                 c,
                 r,
                 n_t: self.n_t,
+                fixed,
             };
             if let Some(b) = self.board(k) {
                 return Some((k, b));
             }
         }
         None
+    }
+
+    /// Qubits whose one spider holds both input and output.
+    fn n_fixed(&self) -> usize {
+        self.d.fixed_qubits().iter().filter(|&&f| f).count()
     }
 
     fn neighbours(&self, k: Key) -> Vec<Key> {
@@ -277,6 +300,12 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
         o,
         n_t: if needs_t { o.t_factories } else { 0 },
     };
+    // Boards with fixed qubits, and without, when the diagram has any.
+    let fixed_options: &[bool] = if cx.n_fixed() > 0 {
+        &[true, false]
+    } else {
+        &[false]
+    };
     let threads = if o.threads == 0 {
         std::thread::available_parallelism().map_or(1, |n| n.get())
     } else {
@@ -287,22 +316,30 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
     let mut tried: HashSet<Key> = HashSet::new();
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut best: Option<(u64, u32, usize)> = None;
-    let mut batch: Vec<(Key, Board)> = PATTERNS
-        .iter()
-        .flat_map(|&c| PATTERNS.iter().map(move |&r| (c, r)))
-        .flat_map(|(c, r)| {
-            // The smallest board, and one with twice the slots: a roomy
-            // board packs fast and gives a volume to beat at once, which
-            // stops the slow packs of cramped boards early.
-            let io = d.inputs.len() + d.outputs.len();
-            [cx.seed(c, r, 0), cx.seed(c, r, 2 * io)]
-        })
-        .flatten()
-        .collect();
+    // For each pattern pair, the smallest board and one with twice the
+    // slots: a roomy board packs fast and gives a volume to beat at once,
+    // which stops the slow packs of cramped boards early.
+    let io = d.inputs.len() + d.outputs.len();
+    let mut batch: Vec<(Key, Board)> = Vec::new();
+    for &c in &PATTERNS {
+        for &r in &PATTERNS {
+            for &f in fixed_options {
+                for slots in [0, 2 * io] {
+                    batch.extend(cx.seed(c, r, slots, f));
+                }
+            }
+        }
+    }
     let given: Vec<(Key, Board)> = o
         .seeds
         .iter()
-        .map(|&k| Key { n_t: cx.n_t, ..k })
+        .flat_map(|&k| {
+            fixed_options.iter().map(move |&f| Key {
+                n_t: cx.n_t,
+                fixed: f,
+                ..k
+            })
+        })
         .filter_map(|k| cx.board(k).map(|b| (k, b)))
         .collect();
     if !given.is_empty() {
