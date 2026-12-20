@@ -141,6 +141,15 @@ def compile(diagram: Json | str, board: Json | None = None, order: str | list[in
     return {"board": board, "schedule": sch, **out}
 
 
+def trace(diagram: Json | str, board: Json | str, order: str | list[int] | Json, max_steps: int = 0,
+          route_costs: list[float] | None = None) -> Json:
+    """Pack once with one order (as in ``pack``'s list) and record each
+    choice of the next spider: ``{"volume", "steps", "error", "trace":
+    [{"c": spider ids, the placed one first, "f": their step features}]}``."""
+    return json.loads(_core.trace(_text(diagram), _text(board), json.dumps(order), max_steps,
+                                  None if route_costs is None else [float(x) for x in route_costs]))
+
+
 def step_features() -> list[str]:
     """The waiting-spider features a learned step-by-step order weighs, in order."""
     return _core.step_features()

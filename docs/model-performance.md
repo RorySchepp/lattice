@@ -206,6 +206,78 @@ alone against the greedy order.
 A weighted sum of these features does not beat the greedy order, which is
 itself nearly such a sum. It is not used by default.
 
+## Step network
+
+`models/step-net.pt` gives every spider its own step-feature weights and a
+bias from a graph network over the whole diagram. Trained on the same 2,208
+circuits as `step.json` (its 570 held-out names kept out): round 0 imitated
+each circuit's best pack among the six built-in orders and the linear step
+order, then three rounds added the network's own best guess and six orders
+drawn from it, kept any pack that beat the circuit's best and trained on its
+choices. About 1 h 40 min on 4 cores (shared with the board training).
+
+| Training round | Best known pack against greedy | Network's 7 orders against greedy | Circuits improved |
+|---|---:|---:|---:|
+| 0 (built-in orders) | 0.979 | | 2,208 |
+| 1 | 0.975 | 0.982 | 331 |
+| 2 | 0.973 | 0.981 | 223 |
+| 3 | 0.971 | 0.981 | 139 |
+
+Held out: 120 medium, long and dense circuits and 9 `scale` circuits, each on
+its recorded board, every order packed alone (`weave-step-eval`). Volume
+against the greedy order, geometric mean:
+
+| Orders | Against greedy | Smaller | Larger | Did not fit |
+|---|---:|---:|---:|---:|
+| Best of the six built-in orders | 0.983 | 53 | 0 | 0 |
+| Linear step order (`step.json`) | 1.080 | 19 | 57 | 8 |
+| Order model, best guess | 1.039 | 30 | 47 | 2 |
+| Order model, best of 9 | 0.980 | 63 | 12 | 0 |
+| Step network, best guess | 1.014 | 28 | 52 | 6 |
+| Step network, best of 9 | 0.981 | 60 | 17 | 0 |
+| Six built-in + order model | 0.973 | 68 | 0 | 0 |
+| Six built-in + step network | 0.975 | 68 | 0 | 0 |
+| Six + order model + step network | 0.970 | 73 | 0 | 0 |
+
+* The network's best guess is 2.3% smaller than the order model's and 6% smaller
+  than the linear step order, but still 1.4% larger than greedy.
+* Its best of 9 ties the order model's (0.1% apart). Next to both of them and
+  the six built-in orders it lowers the volume by another 0.3%.
+* Each round improved fewer circuits; more rounds would likely add a little.
+* 177 of its schedules on held-out circuits passed the volume checker.
+
+## Graph board picker
+
+`models/board-graph.pt` reads the whole diagram (the order model's spider
+features and message passing), then for each candidate board pools the
+spiders with attention steered by the board, and predicts the log volume
+and the chance of failing. Trained 40 epochs on the 15 `data/boards*.jsonl`
+files with `board-cost.pt`'s 871 held-out records kept out, with a ranking
+loss over each diagram's boards (about 35 min).
+
+Ranking each held-out record's recorded boards (as `weave-board-train`
+reports):
+
+| | `board-cost.pt` | `board-graph.pt` | `board-cost.pt`, 47 dense | `board-graph.pt`, 47 dense |
+|---|---:|---:|---:|---:|
+| First choice is the best board | 52.5% | 56.1% | 44.7% | 40.4% |
+| Best board in its top 3 | 78.7% | 82.4% | 72.3% | 68.1% |
+| Extra volume of its first choice | 3.7% | 4.1% | 3.5% | 3.5% |
+| First choice fails | 1.4% | 1.6% | 2.1% | 4.3% |
+| Failed boards it predicts to fail | 59.9% | 59.9% | 82.4% | 82.4% |
+| Packed boards it predicts to fail | 1.4% | 1.3% | 6.4% | 5.6% |
+
+Packing the 47 held-out dense circuits and 40 others with each picker's
+three best boards and every built-in order (`pack_top`, k = 3):
+
+| Circuits | `board-graph.pt` volume against `board-cost.pt` | Smaller | Larger | Failed proposals, cost / graph | All three failed |
+|---|---:|---:|---:|---:|---:|
+| 47 dense | 0.986 | 10 | 7 | 7 / 6 of 141 | 1 / 1 |
+| 40 others | 0.996 | 7 | 1 | 0 / 1 of 120 | 0 / 0 |
+
+Every schedule passed the volume checker. Two other runs (no ranking loss;
+more weight on failures and a wider network) ranked boards worse.
+
 ## Limits
 
 * Factory period 10 only. The best number of factories depends on the period and

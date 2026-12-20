@@ -45,6 +45,19 @@ class ModelOrder:
         return [features.full_order(p.tolist(), g.n) for p in picks]
 
 
+def load_policy(path: str | Path, samples: int = 0) -> OrderPolicy:
+    """The order policy in a checkpoint: an order model (``weave-order-train``)
+    or a step network (``weave-step-train``), each giving its best guess and
+    ``samples`` more drawn from it. Needs PyTorch."""
+    import torch
+
+    if torch.load(path, map_location="cpu", weights_only=True).get("kind") == "step-net":
+        from ..step_model.net import NetPolicy
+
+        return NetPolicy(path, samples=samples)
+    return ModelOrder(path, samples=samples)
+
+
 def place_with(diagram: Json | str, board: Json, policy: OrderPolicy, t_factories: int = 2,
                period: int = 10, instructions: bool = True, **options: Any) -> Json:
     """Pack ``diagram`` on ``board`` with each of the policy's orders, in

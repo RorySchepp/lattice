@@ -64,8 +64,8 @@ def cmd_place(a: argparse.Namespace) -> int:
         from .board_model.picker import ModelPicker
         picker = ModelPicker(a.model)
     if a.order_model:
-        from .order_model.order import ModelOrder
-        policy = ModelOrder(a.order_model, samples=a.samples)
+        from .order_model.order import load_policy
+        policy = load_policy(a.order_model, samples=a.samples)
     t0 = time.time()
     board = json.loads(_read(a.board)) if a.board else None
     opts = _search_options(a) if board is None else {**_route_options(a), "period": a.period}
@@ -167,7 +167,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--given", help="a spider priority list, comma-separated (overrides --order)")
     p.add_argument("--model", help="a trained board model: the search starts from its boards "
                                    "(and, with --t-factories auto, it picks the count)")
-    p.add_argument("--order-model", help="a trained order model: pack with its orders (overrides --order)")
+    p.add_argument("--order-model", help="a trained order model or step network (weave-order-train, "
+                   "weave-step-train): pack with its orders (overrides --order)")
     p.add_argument("--samples", type=int, default=8, help="orders drawn from --order-model besides its best")
     p.add_argument("--period", type=int, default=10, help="steps a T factory takes per state (default 10)")
     p.add_argument("--t-factories", type=_t_count, default="auto", metavar="N|auto",

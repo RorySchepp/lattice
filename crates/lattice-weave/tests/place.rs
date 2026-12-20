@@ -333,3 +333,64 @@ fn learned_step_orders_give_whole_layouts_deterministically() {
         }
     }
 }
+
+#[test]
+fn net_orders_match_learned_and_traces_record_the_choices() {
+    for name in ["clifford-q4-s2", "fusion-q4-s1", "fusion-q6-s1"] {
+        let text = fs::read_to_string(format!("tests/fixtures/diagrams/{name}.json")).unwrap();
+        let d = Diagram::from_json(&text).unwrap();
+        let b = search::search(&d, &SearchOptions::default())
+            .unwrap()
+            .board()
+            .clone();
+        let n = place::STEP_FEATURES.len();
+        let w: Vec<f64> = (0..n).map(|i| ((i * 3) % 4) as f64 - 1.5).collect();
+        // The same weights for every spider, no bias: the linear order.
+        let per: Vec<f64> = (0..d.k.len())
+            .flat_map(|_| w.iter().copied().chain([0.0]))
+            .collect();
+        assert_eq!(per.len(), d.k.len() * place::NET_STRIDE);
+        let lin = PlaceOptions {
+            order: Order::Learned(w.clone().into()),
+            ..PlaceOptions::default()
+        };
+        let net = |temp: f64, seed: u64, trace: bool| PlaceOptions {
+            order: Order::Net(std::sync::Arc::new(place::NetOrder {
+                weights: per.clone(),
+                temp,
+                seed,
+            })),
+            trace,
+            ..PlaceOptions::default()
+        };
+        let (Ok(a), Ok(c)) = (
+            place::place(&d, &b, &lin),
+            place::place(&d, &b, &net(0.0, 0, true)),
+        ) else {
+            continue;
+        };
+        assert_eq!((a.steps, a.volume), (c.steps, c.volume), "{name}");
+        assert!(a.trace.is_empty());
+        assert!(!c.trace.is_empty(), "{name}");
+        for t in &c.trace {
+            assert_eq!(t.cands.len(), t.feats.len());
+            assert!(!t.cands.is_empty() && t.cands.len() <= place::TRACE_CANDIDATES);
+        }
+        // Drawn orders: the same seed gives the same pack, and any draw
+        // gives a whole layout.
+        for seed in 1..4 {
+            if let (Ok(x), Ok(y)) = (
+                place::place(&d, &b, &net(1.0, seed, false)),
+                place::place(&d, &b, &net(1.0, seed, false)),
+            ) {
+                assert_eq!((x.steps, x.cells_used), (y.steps, y.cells_used), "{name}");
+                let f = x.to_json(&b.to_json(), &text).unwrap();
+                assert_eq!(
+                    f["wires"].as_array().unwrap().len(),
+                    d.wires.len(),
+                    "{name}"
+                );
+            }
+        }
+    }
+}

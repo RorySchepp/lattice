@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use lattice_weave::board::FACTORY_PERIOD;
 use lattice_weave::diagram::Diagram;
 use lattice_weave::generate::{self, FamilySpec, Pattern};
-use lattice_weave::place::{self as packer, Order, OrderLog, PlaceOptions};
+use lattice_weave::place::{self as packer, NetOrder, Order, OrderLog, PlaceOptions};
 use lattice_weave::search::{self as board_search, Key, SearchOptions};
 use lattice_weave::Board;
 
@@ -73,6 +73,92 @@ fn learned(w: Vec<f64>) -> PyResult<Order> {
         return Err(err(format!("step_weights must be finite numbers, not {x}")));
     }
     Ok(Order::Learned(w.into()))
+}
+
+/// One order of a JSON list for `pack` and `trace`: a name, a spider
+/// priority list, `{"step_weights": [...]}` or `{"net_weights": [...],
+/// "temp": t, "seed": s}` (per spider of the `n`, the step features'
+/// weights then a bias).
+fn order_value(x: &Value, n: usize) -> PyResult<Order> {
+    match x {
+        Value::String(s) if s != "all" => Ok(parse_order(s, None)?.expect("not all")),
+        Value::Array(_) => Ok(Order::Given(
+            serde_json::from_value::<Vec<u32>>(x.clone())
+                .map_err(err)?
+                .into(),
+        )),
+        Value::Object(m) if m.contains_key("step_weights") => {
+            learned(serde_json::from_value(m["step_weights"].clone()).map_err(err)?)
+        }
+        Value::Object(m) if m.contains_key("net_weights") => {
+            let w: Vec<f64> = serde_json::from_value(m["net_weights"].clone()).map_err(err)?;
+            if w.len() != n * packer::NET_STRIDE {
+                return Err(err(format!(
+                    "net_weights needs {} per spider ({} spiders), not {} in all",
+                    packer::NET_STRIDE,
+                    n,
+                    w.len()
+                )));
+            }
+            if let Some(x) = w.iter().find(|x| !x.is_finite()) {
+                return Err(err(format!("net_weights must be finite numbers, not {x}")));
+            }
+            let temp = m.get("temp").and_then(Value::as_f64).unwrap_or(0.0);
+            if !(temp.is_finite() && temp >= 0.0) {
+                return Err(err(format!("temp must be a number of at least 0, not {temp}")));
+            }
+            let seed = m.get("seed").and_then(Value::as_u64).unwrap_or(0);
+            Ok(Order::Net(std::sync::Arc::new(NetOrder {
+                weights: w,
+                temp,
+                seed,
+            })))
+        }
+        _ => Err(err(format!(
+            "an order is a name, a list of spider ids, {{\"step_weights\": [...]}} or {{\"net_weights\": [...]}}, not {x}"
+        ))),
+    }
+}
+
+/// Pack once with one order (JSON, as in `pack`'s list) and record every
+/// choice of the next spider. Returns JSON: `{"volume", "steps", "error",
+/// "trace": [{"c": [spider ids, the placed one first], "f": [their step
+/// features]}]}`.
+#[pyfunction]
+#[pyo3(signature = (diagram, board, order, max_steps=0, route_costs=None))]
+fn trace(
+    py: Python<'_>,
+    diagram: &str,
+    board: &str,
+    order: &str,
+    max_steps: u32,
+    route_costs: Option<Vec<f64>>,
+) -> PyResult<String> {
+    let d = Diagram::from_json(diagram).map_err(err)?;
+    let b = Board::from_json(board).map_err(err)?;
+    if let Some(p) = b.validate().first() {
+        return Err(err(format!("the board is invalid: {p}")));
+    }
+    let order = order_value(&parse(order)?, d.k.len())?;
+    let o = PlaceOptions {
+        order,
+        max_steps,
+        route_costs: check_costs(route_costs)?,
+        trace: true,
+        ..PlaceOptions::default()
+    };
+    Ok(match py.detach(|| packer::place(&d, &b, &o)) {
+        Ok(p) => {
+            let steps: Vec<Value> = p
+                .trace
+                .iter()
+                .map(|t| json!({"c": t.cands, "f": t.feats}))
+                .collect();
+            json!({"volume": p.volume, "steps": p.steps, "error": null, "trace": steps})
+        }
+        Err(e) => json!({"volume": null, "steps": null, "error": e, "trace": []}),
+    }
+    .to_string())
 }
 
 /// The names of the features a learned step-by-step order weighs, in order.
@@ -299,7 +385,8 @@ fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
 /// volume (ties: fewer steps, fewer cells, then the earlier job; jobs run
 /// board by board, each board's orders in turn). `boards` are board files;
 /// `orders` is JSON, a list of order names (as for `place`, "all" left out),
-/// spider priority lists or `{"step_weights": [...]}` (a learned order). With `prune`, a pack stops once it cannot beat
+/// spider priority lists, `{"step_weights": [...]}` (a learned order) or
+/// `{"net_weights": [...], "temp", "seed"}` (weights per spider). With `prune`, a pack stops once it cannot beat
 /// the best volume so far (its error then starts "over the volume to
 /// beat"). Returns JSON: `{"best": job index or null, "volume": the best
 /// pack as for `place` or null, "jobs": [{"board", "order", "volume",
@@ -331,20 +418,7 @@ fn pack(
     let os: Vec<Order> = match parse(orders)? {
         Value::Array(xs) => xs
             .iter()
-            .map(|x| match x {
-                Value::String(s) if s != "all" => Ok(parse_order(s, None)?.expect("not all")),
-                Value::Array(_) => Ok(Order::Given(
-                    serde_json::from_value::<Vec<u32>>(x.clone())
-                        .map_err(err)?
-                        .into(),
-                )),
-                Value::Object(m) if m.contains_key("step_weights") => learned(
-                    serde_json::from_value(m["step_weights"].clone()).map_err(err)?,
-                ),
-                _ => Err(err(format!(
-                    "an order is a name, a list of spider ids or {{\"step_weights\": [...]}}, not {x}"
-                ))),
-            })
+            .map(|x| order_value(x, d.k.len()))
             .collect::<PyResult<_>>()?,
         _ => return Err(err("orders: expected a JSON list")),
     };
@@ -410,5 +484,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(search, m)?)?;
     m.add_function(wrap_pyfunction!(route_features, m)?)?;
     m.add_function(wrap_pyfunction!(step_features, m)?)?;
+    m.add_function(wrap_pyfunction!(trace, m)?)?;
     Ok(())
 }

@@ -38,16 +38,28 @@ class BuiltinPicker:
 
 class ModelPicker:
     """Scores every candidate board (``space.candidates``) with a trained
-    ``model.BoardScorer`` and proposes the ``top_k`` with the smallest
-    predicted volume, boards it expects to fail last. Needs PyTorch."""
+    ``model.BoardScorer`` or ``graph_model.BoardGraphNet`` (which reads the
+    whole diagram) and proposes the ``top_k`` with the smallest predicted
+    volume, boards it expects to fail last. Needs PyTorch."""
 
     def __init__(self, path: str | Path, top_k: int = 3, device: str = "cpu"):
-        from . import model
+        from . import graph_model, model
 
-        self.model = model.load(path, device=device)
+        self.graph = graph_model.is_graph(path)
+        self.model = graph_model.load(path) if self.graph else model.load(path, device=device)
         self.top_k = top_k
         self.path = str(path)
         self.meta = model.checkpoint(path).get("meta", {})
+
+    def _predict(self, diagram: Json, keys: list[Json], ts: list[int], period: int) -> tuple[list[float], list[float]]:
+        """Predicted log volumes and chances of failing; ``ts`` per key."""
+        from . import graph_model, model
+
+        if self.graph:
+            return graph_model.predict(self.model, diagram, keys, 0, period, ts)
+        df = features.diagram_features(diagram)
+        xs = [features.vector(df, features.board_features(k, t, period)) for k, t in zip(keys, ts)]
+        return model.predict(self.model, xs), model.predict_fail(self.model, xs)
 
     def scores(self, diagram: Json, t_factories: int, period: int) -> list[tuple[float, Json]]:
         """Every candidate with its predicted log volume, best first
@@ -55,10 +67,8 @@ class ModelPicker:
         from . import model
 
         cands = space.candidates(diagram, t_factories, period)
-        df = features.diagram_features(diagram)
-        xs = [features.vector(df, features.board_features(k, t_factories, period)) for k in cands]
-        pred = model.predict(self.model, xs)
-        order = model.ranking(pred, model.predict_fail(self.model, xs))
+        pred, fail = self._predict(diagram, cands, [t_factories] * len(cands), period)
+        order = model.ranking(pred, fail)
         return [(pred[i], cands[i]) for i in order]
 
     def propose(self, diagram: Json, t_factories: int, period: int) -> list[Json]:
@@ -75,16 +85,11 @@ class ModelPicker:
 
         ts = sorted(set(t_choices)) if features.needs_t(diagram) else [0]
         self._check_seen(ts)
-        df = features.diagram_features(diagram)
-        cands, xs = [], []
-        for t in ts:
-            for k in space.candidates(diagram, t, period):
-                cands.append({**k, "t_factories": t})
-                xs.append(features.vector(df, features.board_features(k, t, period)))
+        cands = [{**k, "t_factories": t} for t in ts for k in space.candidates(diagram, t, period)]
         if not cands:
             return []
-        pred = model.predict(self.model, xs)
-        order = model.ranking(pred, model.predict_fail(self.model, xs))
+        pred, fail = self._predict(diagram, cands, [k["t_factories"] for k in cands], period)
+        order = model.ranking(pred, fail)
         return [(pred[i], cands[i]) for i in order]
 
     def choose_t(self, diagram: Json, t_choices: list[int], period: int) -> int:

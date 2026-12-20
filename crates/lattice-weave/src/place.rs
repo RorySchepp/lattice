@@ -120,7 +120,40 @@ pub enum Order {
     /// spider is scored from the current state, `Σ wᵢ·fᵢ` over its
     /// [`STEP_FEATURES`], and the lowest score goes first (ties by index).
     Learned(std::sync::Arc<[f64]>),
+    /// A step-by-step order with weights per spider, as a graph network
+    /// that read the whole diagram sets them: waiting spider `v` scores
+    /// `Σ wᵥᵢ·fᵢ + bᵥ` over its [`STEP_FEATURES`], lowest first. With a
+    /// temperature, Gumbel noise of that scale is subtracted from every
+    /// score, which draws orders from the policy (softmax of `-score / temp`).
+    Net(std::sync::Arc<NetOrder>),
 }
+
+/// The weights of an [`Order::Net`] order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NetOrder {
+    /// Per spider, [`STEP_FEATURES`]`.len()` weights then a bias.
+    pub weights: Vec<f64>,
+    /// Gumbel noise scale (0: the order the scores give).
+    pub temp: f64,
+    pub seed: u64,
+}
+
+/// Weights per spider in an [`NetOrder`]: one per step feature, then a bias.
+pub const NET_STRIDE: usize = STEP_FEATURES.len() + 1;
+
+/// One choice of the next spider, recorded with
+/// [`PlaceOptions::trace`]: the spiders it was chosen among (the policy's
+/// first few that had not failed to place, the chosen one included), their
+/// [`STEP_FEATURES`] and which of them was placed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TraceStep {
+    pub cands: Vec<u32>,
+    pub feats: Vec<[f64; 13]>,
+    pub chosen: usize,
+}
+
+/// Spiders kept per [`TraceStep`].
+pub const TRACE_CANDIDATES: usize = 32;
 
 /// The features of a waiting spider that a [`Order::Learned`] policy
 /// weighs, read afresh before each placement:
@@ -164,6 +197,8 @@ impl Order {
             Order::Shuffled(s) => format!("shuffled-{s}"),
             Order::Given(_) => "given".into(),
             Order::Learned(_) => "learned".into(),
+            Order::Net(n) if n.temp > 0.0 => format!("net-{}", n.seed),
+            Order::Net(_) => "net".into(),
         }
     }
 }
@@ -186,6 +221,9 @@ pub struct PlaceOptions {
     /// window, cells in the new layers priced above any path that avoids
     /// them (see [`Vol::cell_cost`]). All zeros prices every built cell at 1.
     pub route_costs: Option<Vec<f64>>,
+    /// Record every choice of the next spider ([`Placed::trace`]), for
+    /// training a step-by-step policy.
+    pub trace: bool,
 }
 
 /// The cell features the router's learned costs weigh
@@ -221,6 +259,7 @@ impl Default for PlaceOptions {
             max_steps: 0,
             beat: None,
             route_costs: None,
+            trace: false,
         }
     }
 }
@@ -298,6 +337,8 @@ pub struct Placed {
     pub cells_used: usize,
     pub splits: usize,
     pub jobs: Vec<Job>,
+    /// The choices of the next spider, with [`PlaceOptions::trace`].
+    pub trace: Vec<TraceStep>,
     spiders: Vec<Sp>,
     hpipes: Vec<(u32, u32, u32)>,
     injections: Vec<Injection>,
@@ -339,6 +380,7 @@ struct Vol<'a> {
     /// Cells an S state is made in (in that step, no spider's).
     sbusy: Vec<bool>,
     jobs: Vec<Job>,
+    trace: Vec<TraceStep>,
     splits: usize,
     /// Column tiles (slots, input and output tiles).
     slots: usize,
@@ -493,6 +535,7 @@ impl<'a> Vol<'a> {
             port_uses: vec![BTreeMap::new(); b.t_ports.len()],
             sbusy: Vec::new(),
             jobs: Vec::new(),
+            trace: Vec::new(),
             splits: 0,
             slots: 0,
             pm: Vec::new(),
@@ -2304,6 +2347,29 @@ impl<'a> Vol<'a> {
                 key.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
                 c = key.into_iter().map(|k| k.1).collect();
             }
+            Order::Net(n) => {
+                let live = self.sp.iter().filter(|s| s.col.is_some()).count();
+                let tight = live as f64 / self.slots.max(1) as f64;
+                let mut key: Vec<(f64, u32)> = c
+                    .iter()
+                    .map(|&v| {
+                        let f = self.step_features(v, tight);
+                        let w = n
+                            .weights
+                            .get(v as usize * NET_STRIDE..(v as usize + 1) * NET_STRIDE);
+                        let mut s = w.map_or(0.0, |w| {
+                            w[..13].iter().zip(f).map(|(a, b)| a * b).sum::<f64>() + w[13]
+                        });
+                        if let Some(r) = rng.as_mut() {
+                            let u = ((r.next_u64() >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
+                            s += n.temp * (-u.ln()).ln();
+                        }
+                        (s, v)
+                    })
+                    .collect();
+                key.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                c = key.into_iter().map(|k| k.1).collect();
+            }
             Order::Greedy | Order::Shuffled(_) => {
                 let mut key: Vec<(i64, i64, u64, u32)> = c
                     .iter()
@@ -2324,8 +2390,9 @@ impl<'a> Vol<'a> {
     }
 
     fn run(&mut self) -> Result<(), String> {
-        let mut rng = match self.o.order {
-            Order::Shuffled(s) => Some(Rng::new(s)),
+        let mut rng = match &self.o.order {
+            Order::Shuffled(s) => Some(Rng::new(*s)),
+            Order::Net(n) if n.temp > 0.0 => Some(Rng::new(n.seed)),
             _ => None,
         };
         let mut stuck = 0;
@@ -2358,22 +2425,14 @@ impl<'a> Vol<'a> {
                 .copied()
                 .filter(|&v| self.col_delta(v) <= 0)
                 .collect();
-            for v in cheap {
-                if self.place(v, false).is_ok() {
-                    progressed = true;
-                    break;
-                }
+            if self.try_in_order(&cheap) {
+                progressed = true;
             }
             if !progressed && tight {
                 progressed = self.force_one();
             }
-            if !progressed {
-                for v in cands {
-                    if self.place(v, false).is_ok() {
-                        progressed = true;
-                        break;
-                    }
-                }
+            if !progressed && self.try_in_order(&cands) {
+                progressed = true;
             }
             if !progressed && !tight {
                 progressed = self.force_one();
@@ -2398,6 +2457,31 @@ impl<'a> Vol<'a> {
                 stuck = 0;
             }
         }
+    }
+
+    /// Place the first spider of `list` that fits; with
+    /// [`PlaceOptions::trace`], record the choice.
+    fn try_in_order(&mut self, list: &[u32]) -> bool {
+        if !self.o.trace {
+            return list.iter().any(|&v| self.place(v, false).is_ok());
+        }
+        let live = self.sp.iter().filter(|s| s.col.is_some()).count();
+        let tight = live as f64 / self.slots.max(1) as f64;
+        let feats: Vec<[f64; 13]> = list.iter().map(|&v| self.step_features(v, tight)).collect();
+        for (i, &v) in list.iter().enumerate() {
+            if self.place(v, false).is_ok() {
+                // The chosen one and those ranked after it (the ones before
+                // failed to place), as many as are kept.
+                let end = (i + TRACE_CANDIDATES).min(list.len());
+                self.trace.push(TraceStep {
+                    cands: list[i..end].to_vec(),
+                    feats: feats[i..end].to_vec(),
+                    chosen: 0,
+                });
+                return true;
+            }
+        }
+        false
     }
 
     /// Force one waiting job (a link, T or fix), in a fresh layer if needed.
@@ -2712,6 +2796,7 @@ impl<'a> Vol<'a> {
             cells_used: used,
             splits: self.splits,
             jobs: self.jobs,
+            trace: self.trace,
             spiders: self.sp,
             hpipes: self.hpipes,
             injections: self.injections,

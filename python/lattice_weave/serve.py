@@ -169,8 +169,8 @@ class App:
         """The learned placement order for a checkpoint: its most likely
         order and ``samples`` more drawn from it."""
         def make(p: Path, k: int) -> Any:
-            from .order_model.order import ModelOrder
-            return ModelOrder(p, samples=k)
+            from .order_model.order import load_policy
+            return load_policy(p, samples=k)
         return self._model("order model", path, make, samples)
 
     def route(self, a: dict) -> dict:

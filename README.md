@@ -317,6 +317,35 @@ core.place(diagram, board, "learned", step_weights=w)
 core.pack(diagram, [board], core.portfolio() + [{"step_weights": w}])   # beside the portfolio
 ```
 
+The step network (`lattice_weave.step_model`, PyTorch) does the same with
+weights per spider: a graph network reads the whole diagram once, as the
+order model does, and gives every spider its own weights for those
+features and a bias (`{"net_weights": [...]}` orders; with `"temp"` and
+`"seed"`, orders drawn from it). It learns from results: every training
+circuit is packed with the built-in orders and with the network's own
+orders, each circuit's best pack is replayed with `core.trace`, which
+records every choice of the next spider and what it was chosen among, and
+the network learns to make those choices; then again, from where it was.
+`models/step-net.pt` had three such rounds. `weave place --order-model
+models/step-net.pt` and the GUI's learned order take it as they take the
+order model.
+
+```bash
+weave-step-train data/orders*.jsonl -o models/step-net.pt --held-out-from models/step.json --rounds 3 --samples 6 --epochs 6
+weave-step-eval models/step-net.pt --data data/orders-medium.jsonl data/orders-long.jsonl data/orders-dense.jsonl --set scale --limit 120
+```
+
+`models/board-graph.pt` is a board picker that reads the whole diagram the
+same way and predicts, for every candidate board, its volume and the
+chance it fails (`weave-board-graph-train`, with a ranking loss over each
+diagram's boards). `ModelPicker`, `--model` and the GUI take it as they take
+`board-cost.pt`:
+
+```bash
+weave-board-graph-train data/boards*.jsonl -o models/board-graph.pt \
+    --held-out-from models/board-cost.pt --compare models/board-cost.pt --epochs 40 --rank-loss 0.5
+```
+
 ### Benchmark
 
 ```bash
