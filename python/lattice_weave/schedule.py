@@ -186,10 +186,13 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
                 lines.append(f"Init {carrier} {fresh}")
             for p in ins[1:]:
                 lines += [f"MultiBodyMeasure {carrier}:{col},{p}:{col}", f"MeasureSinglePatch {p} {other}"]
-            if phase[v] == 4 and v not in phase_done:
+            if phase[v] == 4 and v not in phase_done and (col == "Z" or n_out):
                 # A phase of pi needs no state: a Pauli-frame correction, on
-                # this block (a Z spider, or a two-link X block on the
-                # spider's own wire).
+                # this block if it is a Z spider, or a two-link X block on
+                # the spider's own wire whose patch goes on. (On an X block
+                # that is measured out, a Z just before the Z measurement
+                # would be lost: the next suitable block of the spider takes
+                # it, and every spider has a Z block.)
                 phase_done.add(v)
                 lines += [f"# spider {v}: phase pi", f"LogicalPauli {carrier} Z"]
             # Fan out to its outgoing patches, or measure it out.
@@ -211,6 +214,9 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
                 lines.append(f"Output {q} {p}")
     if halves or carried:
         raise ValueError("links left open: the volume is not closed")
+    lost = sorted(v for v, k in phase.items() if k == 4 and v not in phase_done)
+    if lost:
+        raise ValueError(f"spiders {lost[:5]} have a phase of pi but no block to carry it")
     missing = [v for v, k in phase.items() if k not in (0,) and v not in phase_done]
     if missing:
         raise ValueError(f"spiders {missing[:8]} have a phase but no injection")
