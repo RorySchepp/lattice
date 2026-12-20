@@ -96,7 +96,6 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
 ```json
 {
   "format": "lattice-schedule", "version": 5,
-  "fixes": "reserved",
   "order": "greedy", "steps": 14, "volume": 490, "cells_used": 295, "splits": 8,
   "board": { "format": "lattice-board", ... },
   "diagram": { "format": "lattice-diagram", ... },

@@ -52,7 +52,7 @@ class App:
     def run_info(r: dict) -> dict:
         f = r["file"]
         v = dict(r["info"], id=r["id"], name=r["name"])
-        for k in ("steps", "volume", "fixes", "cells_used", "splits", "order", "operations"):
+        for k in ("steps", "volume", "cells_used", "splits", "order", "operations"):
             v[k] = f.get(k)
         v["width"], v["height"] = f["board"]["width"], f["board"]["height"]
         v["t_factories"] = len(f["board"]["t_ports"]) if f.get("version", 5) >= 5 else 0
@@ -188,7 +188,7 @@ class App:
         e = self.get_diagram(a)
         b = a.get("board") or {}
         route = self.route(a)
-        key = json.dumps([e["id"], b, bool(a.get("external_fixes")), route], sort_keys=True)
+        key = json.dumps([e["id"], b, route], sort_keys=True)
         t_choices = [int(t) for t in b.get("t_choices") or [] if int(t) > 0] or None
         with self.lock:
             if key in self.searched:
@@ -198,12 +198,11 @@ class App:
         if b.get("kind") == "model":
             from .board_model.picker import search_with
             picker = self.picker(str(b.get("model") or self.model or ""), max(1, int(b.get("top_k", 3))))
-            r = search_with(e["json"], picker, external_fixes=bool(a.get("external_fixes")),
-                            t_choices=t_choices, **route, **opts)
+            r = search_with(e["json"], picker, t_choices=t_choices, **route, **opts)
             with self.lock:
                 self.searched[key] = r
             return r, time.time() - t0
-        r = core.search(e["text"], external_fixes=bool(a.get("external_fixes")), **route, **opts)
+        r = core.search(e["text"], **route, **opts)
         with self.lock:
             self.searched[key] = r
         return r, time.time() - t0
@@ -213,13 +212,12 @@ class App:
         b = a.get("board") or {}
         spec = {k: b[k] for k in ("cols", "rows", "c", "r", "t_factories", "period") if k in b}
         if spec.get("t_factories") == "auto":
-            ext = bool(a.get("external_fixes"))
             route = self.route(a)
-            key = json.dumps(["fixed", e["id"], spec, ext, route], sort_keys=True)
+            key = json.dumps(["fixed", e["id"], spec, route], sort_keys=True)
             with self.lock:
                 if key in self.searched:
                     return self.searched[key]
-            board = core.board_auto(e["text"], external_fixes=ext, inputs=len(e["json"]["inputs"]),
+            board = core.board_auto(e["text"], inputs=len(e["json"]["inputs"]),
                                     outputs=len(e["json"]["outputs"]), **route, **spec)
             with self.lock:
                 self.searched[key] = board
@@ -249,7 +247,6 @@ class App:
     def run(self, a: dict) -> dict:
         e = self.get_diagram(a)
         order = a.get("order", "all")
-        ext = bool(a.get("external_fixes"))
         route = self.route(a)
         t0 = time.time()
         label = None
@@ -267,7 +264,7 @@ class App:
                                   max(0, int(a.get("samples", 0))))
             t = len(b["t_ports"])
             try:
-                sch = place_with(e["json"], b, policy, t, int(ba.get("period", 10)), external_fixes=ext, **route)
+                sch = place_with(e["json"], b, policy, t, int(ba.get("period", 10)), **route)
             except ValueError as err:
                 raise ApiError(str(err)) from None
             p = sch["policy"]
@@ -281,7 +278,7 @@ class App:
             problems = core.board_check(b)
             if problems:
                 raise ApiError(f"the board is invalid: {problems[0]}")
-            sch = core.place(e["text"], b, order, None, ext, **route)
+            sch = core.place(e["text"], b, order, **route)
         info = {"mode": "placement", "diagram": e["name"], "board": label, "seconds": time.time() - t0,
                 "orders": sch.get("orders", []), "learned": learned, "routing": "learned" if route else None}
         tag = "learned order" if order == "model" else order

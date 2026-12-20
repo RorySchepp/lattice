@@ -17,7 +17,6 @@ from lattice_weave.volume_check import check_volume
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "crates/lattice-weave/tests/fixtures/diagrams"
-EXT = "clifford-q5-s1"  # also packed with external fixes
 HAS_CORE = importlib.util.find_spec("lattice_weave._core") is not None
 
 pytestmark = pytest.mark.skipif(not HAS_CORE, reason="build the Rust core first: pip install -e .")
@@ -33,8 +32,6 @@ def volumes() -> dict[str, dict]:
         if d.stem.startswith("bench"):
             continue
         out[d.stem] = core.search(d.read_text(), instructions=False)["schedule"]
-    out[EXT + "-ext"] = core.search((FIXTURES / f"{EXT}.json").read_text(), instructions=False,
-                                    external_fixes=True)["schedule"]
     return out
 
 

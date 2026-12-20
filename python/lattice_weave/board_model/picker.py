@@ -203,15 +203,14 @@ def pack_top(diagram: Json | str, picker: "ModelPicker", k: int, instructions: b
     else:
         keys = [{**key, "t_factories": t} for _, key in picker.scores(d, t, period)[:k]]
     boards = [space.board(d, key, key["t_factories"], period) for key in keys]
-    route = {x: options[x] for x in ("height_weight", "route_costs") if options.get(x) is not None}
+    route = {x: options[x] for x in ("route_costs",) if options.get(x) is not None}
     orders = core.portfolio()
     jobs = [(bi, j) for bi in range(len(boards)) for j in range(len(orders)) if boards[bi] is not None]
 
     def run(job):
         bi, j = job
         try:
-            return bi, j, core.place(d, boards[bi], order=orders[j], instructions=False,
-                                     external_fixes=options.get("external_fixes", False), **route)
+            return bi, j, core.place(d, boards[bi], order=orders[j], instructions=False, **route)
         except ValueError:
             return bi, j, None
 

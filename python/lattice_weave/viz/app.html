@@ -177,7 +177,6 @@ h q[2];
       <div id="b-t-set" hidden><label>Number</label><input type="number" id="b-t" value="8" min="0" title="Each feeds a port tile on the board's edge."></div>
       <div><label>Steps per T state</label><input type="number" id="b-period" value="10" min="1" title="A T factory holds one state; it is full this many steps after it was last used."></div>
     </div>
-    <label class="check"><input type="checkbox" id="external"> External fixes (for comparison only)</label>
     <div class="info" id="board-info"></div>
     <pre class="board" id="board-text" hidden></pre>
     <div id="search-table"></div>
@@ -383,7 +382,7 @@ $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   status(($("order").value === "model" ? "Packing with the learned order… " : "") +
     ({ search: "Searching boards and packing…", model: "Proposing boards with the model, then searching and packing…" }[$("b-kind").value] || "Packing…"), false, true);
   const order = $("order").value === "shuffled" ? `shuffled-${Math.max(1, +$("seed").value)}` : $("order").value;
-  const args = { diagram: d.id, board: boardArgs(), external_fixes: $("external").checked, routing: $("routing").value };
+  const args = { diagram: d.id, board: boardArgs(), routing: $("routing").value };
   if (args.routing === "learned") args.route_costs = $("rt-path").value.trim();
   const extra = order === "model" ? { order_model: $("o-path").value.trim(), samples: Math.max(0, +$("o-samples").value || 0) } : {};
   const r = await api("run", { ...args, order, ...extra });
@@ -428,7 +427,7 @@ function drawRuns() {
     const how = (r.mode === "opened" ? "opened" : (String(r.order).startsWith("learned") ? esc(r.order) : `${esc(r.order)} order`) + (used != null ? ` · ${used}% of cells used` : "") + (r.splits != null ? ` · ${r.splits} splits` : "") + (r.board ? ` · ${esc(r.board)}` : ""))
       + (r.operations != null ? ` · ${r.operations} operations` : "");
     return `<li class="${sel ? "sel" : ""}"><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""} aria-label="Select">
-      <div class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.t_factories ? `(${r.width}×${r.height} + ${r.t_factories} factories × 15)` : `${r.width}×${r.height}`} × ${r.steps} steps) · ${how}${r.fixes === "external" ? " · external fixes" : ""}</small></div>
+      <div class="name" data-view="${r.id}">${esc(r.name)}<small>V = <b>${r.volume}</b> (${r.t_factories ? `(${r.width}×${r.height} + ${r.t_factories} factories × 15)` : `${r.width}×${r.height}`} × ${r.steps} steps) · ${how}</small></div>
       <div class="acts">${checkBadge(r)}<div><button data-check="${r.id}" title="Run the volume checker and replay the schedule against the circuit">Check</button><a href="/download/${r.id}.json" title="Download the schedule"><button tabindex="-1">↓</button></a><button data-del="${r.id}" title="Remove">×</button></div><small class="dl"><a href="/download/${r.id}.lli" title="Download the schedule's instructions as text">↓ as text</a></small></div></li>`;
   }).join("");
 }

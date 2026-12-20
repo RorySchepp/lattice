@@ -1,9 +1,9 @@
 """``weave-route-eval``: tuned router costs against breadth-first routing
-and uniform costs (every cell 1; the same as ``height_weight=0``).
+and uniform costs (every built cell 1).
 
 The held-out circuits that chose the weights to save are left out. For each
 circuit, on its board: the volume with breadth-first routing, with
-uniform costs, with the tuned weights, and with each ``--height-weight``.
+uniform costs, and with the tuned weights.
 Prints the geometric-mean volume of each against breadth-first, how many
 did not fit, and the time.
 
@@ -39,8 +39,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--set", action="append", default=[], choices=["fixtures", "scale"],
                     help="the repository's diagrams (all of them); repeatable")
     ap.add_argument("--orders", default="greedy", help="comma-separated, or 'portfolio' (default greedy)")
-    ap.add_argument("--height-weight", type=float, action="append", default=[],
-                    help="also compare this height weight; repeatable")
     ap.add_argument("--t-factories", type=int, default=2)
     ap.add_argument("--period", type=int, default=10)
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
@@ -59,7 +57,6 @@ def main(argv: list[str] | None = None) -> int:
     orders = parse_orders(a.orders)
     modes: list[tuple[str, Any]] = [("breadth-first", None), ("uniform", "uniform"), ("tuned", theta)]
     modes += [(Path(p).stem, costs.load(p)) for p in a.compare]
-    modes += [(f"height {w:g}", ("height", w)) for w in a.height_weight]
 
     rows: dict[str, list] = {}
     ctx = multiprocessing.get_context("spawn")

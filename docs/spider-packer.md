@@ -78,20 +78,17 @@ and reads off each block's letters, so that every spider keeps a Z block.
   its column and a later *link* job joins it.
 - When a job cannot finish, the top rises by one layer and the job is
   routed in fresh layers (two, then three: one layer cannot change a frame).
-- **Weighted routing** (`height_weight`, off by default; `--height-weight`
+- **Weighted routing** (`route_costs`, off by default; `--route-costs FILE`
   on `weave place` and `weave bench`): the searches are Dijkstra searches
-  where a cell costs `1 + w·h`, `h` its height above the oldest layer the
-  search sees, so work sinks into old layers. When the top rises for a
-  job, the retry first searches the whole window with cells of the new
-  layers priced at one more than any path through built cells can cost
-  (the window's cells times the highest built price), so a new cell is
-  used only where the built volume has no way through; failing that, the
-  plain retry in the fresh layers.
-- **Learned router costs** (`route_costs`, `--route-costs FILE`): the
-  same weighted search, a built cell costing `max(0.05, 1 + Σ θᵢ·fᵢ)`
-  over the features in `ROUTE_FEATURES` (each `0..=1`), and a new-layer
-  cell the window's cells times the highest possible built price, plus
-  one. The weights come from `weave-route-tune` (README).
+  where a built cell costs `max(0.05, 1 + Σ θᵢ·fᵢ)` over the features in
+  `ROUTE_FEATURES` (each `0..=1`; the first is the cell's height above the
+  oldest layer the search sees, so a positive weight sinks work into old
+  layers). When the top rises for a job, the retry first searches the
+  whole window with cells of the new layers priced at one more than any
+  path through built cells can cost (the window's cells times the highest
+  built price), so a new cell is used only where the built volume has no
+  way through; failing that, the plain retry in the fresh layers. The
+  weights come from `weave-route-tune` (README).
 - Closing a spider trims its column down to the latest end of its R13
   predecessors; a neighbour whose last wire a job makes closes in that job,
   freeing its column tile.

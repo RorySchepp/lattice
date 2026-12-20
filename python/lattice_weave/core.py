@@ -51,19 +51,17 @@ def portfolio() -> list[str]:
 
 
 def place(diagram: Json | str, board: Json | str, order: str = "all", given: list[int] | None = None,
-          external_fixes: bool = False, max_steps: int = 0, instructions: bool = True,
-          height_weight: float | None = None, route_costs: list[float] | None = None) -> Json:
+          max_steps: int = 0, instructions: bool = True,
+          route_costs: list[float] | None = None) -> Json:
     """Pack a diagram on a board. ``order``: all (the portfolio, the best
     wins), greedy, frontier, index or shuffled-SEED; ``given`` (spider ids,
-    first tried first) overrides it. ``height_weight`` (None: breadth-first
-    routing) prices each cell ``1 + w·height`` above the oldest layer the
-    router sees, and new layers above any route through built ones.
-    ``route_costs`` (one weight per ``route_features()``, in place of
-    ``height_weight``) prices each cell ``max(0.05, 1 + Σ θ·features)``
-    instead; see ``route_model``. Raises ValueError when no order fits;
+    first tried first) overrides it. ``route_costs`` (one weight per
+    ``route_features()``; None: breadth-first routing) prices each cell
+    ``max(0.05, 1 + Σ θ·features)``, and new layers above any route through
+    built ones; see ``route_model``. Raises ValueError when no order fits;
     the result's ``orders`` lists each order's volume or error."""
-    r = json.loads(_core.place(_text(diagram), _text(board), order, given, external_fixes, max_steps,
-                               height_weight, None if route_costs is None else [float(x) for x in route_costs]))
+    r = json.loads(_core.place(_text(diagram), _text(board), order, given, max_steps,
+                               None if route_costs is None else [float(x) for x in route_costs]))
     if r["volume"] is None:
         why = "; ".join(f"{o['order']}: {o['error']}" for o in r["log"] if o["error"])
         raise ValueError(f"no order found room on this board ({why})")
@@ -80,8 +78,8 @@ def route_features() -> list[str]:
 def search(diagram: Json | str, instructions: bool = True, **options: Any) -> Json:
     """The board search. Options: t_factories (a count, or "auto": the count
     with the smallest volume, see ``_search_auto``), period,
-    external_fixes, max_width, max_height, finalists, threads, height_weight
-    and route_costs (as for ``place``), seeds (boards
+    max_width, max_height, finalists, threads, route_costs (as for
+    ``place``), seeds (boards
     to start the walk from, ``[{"cols", "rows", "c", "r"}, ...]``, in place
     of the built-in ones; see ``board_model.picker``).
     Returns {"board", "schedule", "summary"}."""
@@ -164,8 +162,7 @@ def needs_t(diagram: Json | str) -> bool:
     return f(json.loads(diagram) if isinstance(diagram, str) else diagram)
 
 
-def board_auto(diagram: Json | str, external_fixes: bool = False,
-               route_costs: list[float] | None = None, **spec: Any) -> Json:
+def board_auto(diagram: Json | str, route_costs: list[float] | None = None, **spec: Any) -> Json:
     """``board_family`` with the T factory count chosen for a diagram: the
     count (``_walk_counts``) whose board packs smallest with the greedy
     order. If it packs with none, the board with the fewest factories."""
@@ -180,8 +177,7 @@ def board_auto(diagram: Json | str, external_fixes: bool = False,
             if board_check(b):
                 return None
             boards[t] = b
-            return place(text, b, order="greedy", external_fixes=external_fixes,
-                         route_costs=route_costs, instructions=False)["volume"]
+            return place(text, b, order="greedy", route_costs=route_costs, instructions=False)["volume"]
         except ValueError:
             return None
 

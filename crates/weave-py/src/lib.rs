@@ -106,24 +106,19 @@ fn portfolio() -> Vec<String> {
 
 /// Pack a diagram on a board. `order` is "all" (the portfolio; the best
 /// volume wins), greedy, frontier, index or shuffled-SEED; `given`, a
-/// priority list of spider ids, overrides it. `height_weight` switches the
-/// router to a weighted search (see `PlaceOptions::height_weight`);
-/// `route_costs`, one weight per `route_features()`, prices cells by their
-/// features instead (see `PlaceOptions::route_costs`). Returns JSON:
+/// priority list of spider ids, overrides it. `route_costs`, one weight
+/// per `route_features()`, switches the router to a weighted search (see
+/// `PlaceOptions::route_costs`). Returns JSON:
 /// `{"volume": <lattice-schedule without instructions> or null, "log": [...]}`.
 #[pyfunction]
-#[pyo3(signature = (diagram, board, order="all", given=None, external_fixes=false, max_steps=0, height_weight=None, route_costs=None))]
-// The Python keyword arguments, one each.
-#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (diagram, board, order="all", given=None, max_steps=0, route_costs=None))]
 fn place(
     py: Python<'_>,
     diagram: &str,
     board: &str,
     order: &str,
     given: Option<Vec<u32>>,
-    external_fixes: bool,
     max_steps: u32,
-    height_weight: Option<f64>,
     route_costs: Option<Vec<f64>>,
 ) -> PyResult<String> {
     let d = Diagram::from_json(diagram).map_err(err)?;
@@ -133,10 +128,8 @@ fn place(
     }
     let order = parse_order(order, given)?;
     let base = PlaceOptions {
-        external_fixes,
         max_steps,
-        height_weight: check_weight(height_weight)?,
-        route_costs: check_costs(route_costs, height_weight)?,
+        route_costs: check_costs(route_costs)?,
         ..PlaceOptions::default()
     };
     let (best, log) = py.detach(|| match order {
@@ -154,31 +147,15 @@ fn place(
         }
     });
     let volume = match best {
-        Some(p) => p
-            .to_json(&b.to_json(), diagram, external_fixes)
-            .map_err(err)?,
+        Some(p) => p.to_json(&b.to_json(), diagram).map_err(err)?,
         None => Value::Null,
     };
     Ok(json!({"volume": volume, "log": log_json(&log)}).to_string())
 }
 
-/// The router's height weight: finite and not negative, or none.
-fn check_weight(w: Option<f64>) -> PyResult<Option<f64>> {
-    match w {
-        Some(x) if !(x.is_finite() && x >= 0.0) => Err(err(format!(
-            "height_weight must be a finite number >= 0, not {x}"
-        ))),
-        w => Ok(w),
-    }
-}
-
-/// Learned router costs: one finite weight per feature, and not with a
-/// height weight.
-fn check_costs(c: Option<Vec<f64>>, w: Option<f64>) -> PyResult<Option<Vec<f64>>> {
+/// Learned router costs: one finite weight per feature.
+fn check_costs(c: Option<Vec<f64>>) -> PyResult<Option<Vec<f64>>> {
     let Some(c) = c else { return Ok(None) };
-    if w.is_some() {
-        return Err(err("give height_weight or route_costs, not both"));
-    }
     let n = packer::ROUTE_FEATURES.len();
     if c.len() != n {
         return Err(err(format!(
@@ -226,42 +203,53 @@ fn seeds(v: &Value) -> PyResult<Vec<Key>> {
 }
 
 /// The board search: picks the board (size and slot patterns) by packing.
-/// `options` is JSON: t_factories, period, external_fixes, max_width,
-/// max_height, finalists, threads, height_weight (the router's cell
-/// costs; see `PlaceOptions::height_weight`), seeds (start boards, `{cols, rows, c,
-/// r}` each, in place of the built-in ones).
+/// `options` is JSON: t_factories, period, max_width, max_height,
+/// finalists, threads, route_costs (the router's cell costs; see
+/// `PlaceOptions::route_costs`), seeds (start boards, `{cols, rows, c, r}`
+/// each, in place of the built-in ones). Other keys are refused.
 /// Returns JSON: `{"board", "volume", "summary", "log"}`.
 #[pyfunction]
 #[pyo3(signature = (diagram, options="{}"))]
 fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
     let d = Diagram::from_json(diagram).map_err(err)?;
     let v = parse(options)?;
+    const KEYS: [&str; 8] = [
+        "t_factories",
+        "period",
+        "max_width",
+        "max_height",
+        "finalists",
+        "threads",
+        "seeds",
+        "route_costs",
+    ];
+    if let Some(k) = v
+        .as_object()
+        .and_then(|m| m.keys().find(|k| !KEYS.contains(&k.as_str())))
+    {
+        return Err(err(format!("unknown search option {k:?}")));
+    }
     let dflt = SearchOptions::default();
     let o = SearchOptions {
         t_factories: uo(&v, "t_factories", dflt.t_factories as u64) as usize,
         period: period(&v),
-        external_fixes: v["external_fixes"].as_bool().unwrap_or(false),
         max_width: v["max_width"].as_u64().map(|x| x as usize),
         max_height: v["max_height"].as_u64().map(|x| x as usize),
         finalists: uo(&v, "finalists", dflt.finalists as u64).max(1) as usize,
         threads: uo(&v, "threads", 0) as usize,
         seeds: seeds(&v)?,
-        height_weight: check_weight(v["height_weight"].as_f64())?,
         route_costs: match v.get("route_costs") {
             None | Some(Value::Null) => None,
             Some(x) => {
                 let c: Vec<f64> = serde_json::from_value(x.clone())
                     .map_err(|_| err("route_costs: expected a list of numbers"))?;
-                check_costs(Some(c), v["height_weight"].as_f64())?
+                check_costs(Some(c))?
             }
         },
     };
     let r = py.detach(|| board_search::search(&d, &o)).map_err(err)?;
     let bj = r.board().to_json();
-    let volume = r
-        .placed
-        .to_json(&bj, diagram, o.external_fixes)
-        .map_err(err)?;
+    let volume = r.placed.to_json(&bj, diagram).map_err(err)?;
     Ok(json!({
         "board": parse(&bj)?,
         "volume": volume,

@@ -85,11 +85,12 @@ def test_weighted_routing_passes_both_checks(name):
     from lattice_weave.volume_check import check_volume
     d = diagram(name)
     for w in (0.0, 1.0):
-        sch = core.search(d, height_weight=w)["schedule"]
+        costs = [w] + [0.0] * (len(core.route_features()) - 1)
+        sch = core.search(d, route_costs=costs)["schedule"]
         assert check_volume(sch) == [], (name, w)
         assert replay(sch)[0] != "differs", (name, w)
-    with pytest.raises(ValueError, match="height_weight"):
-        core.search(d, instructions=False, height_weight=-1.0)
+    with pytest.raises(ValueError, match="unknown search option"):
+        core.search(d, instructions=False, height_weight=1.0)
 
 
 def test_auto_t_factories_keeps_the_smallest_volume():

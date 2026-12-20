@@ -12,7 +12,7 @@ the board and diagram readers (readers.py). It checks:
   one connected region.
 - Wires: exactly one pipe per diagram wire (Hadamard or plain, as the wire
   is), between spatially adjacent cells (same step) of its two spiders.
-- Phases: a T spider has one T injection and (with reserved fixes) one fix
+- Phases: a T spider has one T injection and one fix
   in a later step; an S spider has one S injection; others have none.
   Injection cells are the spider's own and touch the tile the state comes
   from (``from``): the T port's tile, or for an S state (and a fix's) a lane
@@ -169,7 +169,6 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
             bad("Wires", f"wire {wi} has {k} pipes (needs exactly 1)", spider=d.wires[wi][0])
 
     # Injections.
-    fixes = f.get("fixes", "reserved") == "reserved"
     inj: dict[int, dict[str, list]] = defaultdict(lambda: defaultdict(list))
     port_takes: dict[tuple[int, int], int] = defaultdict(int)
     state_takes: dict[tuple[int, int], int] = defaultdict(int)
@@ -199,11 +198,11 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
     for v in range(d.n):
         got = inj.get(v, {})
         want = {"T": 1 if d.needs_t(v) else 0, "S": 1 if d.needs_s(v) else 0,
-                "fix": 1 if d.needs_t(v) and fixes else 0}
+                "fix": 1 if d.needs_t(v) else 0}
         for kind, k in want.items():
             if len(got.get(kind, [])) != k:
                 bad("Phases", f"spider {v} (k={d.k[v]}) has {len(got.get(kind, []))} {kind} injections, needs {k}", spider=v)
-        if d.needs_t(v) and got.get("T") and got.get("fix") and fixes:
+        if d.needs_t(v) and got.get("T") and got.get("fix"):
             if got["fix"][0] <= got["T"][0]:
                 bad("Phases", f"spider {v}: fix at step {got['fix'][0]} is not after its T at step {got['T'][0]}", spider=v)
         if got.get("T"):

@@ -49,7 +49,7 @@ def place_with(diagram: Json | str, board: Json, policy: OrderPolicy, t_factorie
                period: int = 10, instructions: bool = True, **options: Any) -> Json:
     """Pack ``diagram`` on ``board`` with each of the policy's orders and
     keep the smallest volume. Raises ValueError if none fits. Options as
-    for ``core.place`` (max_steps, height_weight, ...)."""
+    for ``core.place`` (max_steps, route_costs, ...)."""
     d = json.loads(diagram) if isinstance(diagram, str) else diagram
     best, errors = None, []
     orders = policy.orders(d, board, t_factories, period)

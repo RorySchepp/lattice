@@ -43,14 +43,12 @@ def _t_count(x: str) -> int | str:
 
 
 def _search_options(a: argparse.Namespace) -> dict:
-    o = {"t_factories": a.t_factories, "period": a.period, "external_fixes": a.external_fixes,
+    o = {"t_factories": a.t_factories, "period": a.period,
          "finalists": a.finalists, "threads": a.threads}
     if a.max_width:
         o["max_width"] = a.max_width
     if a.max_height:
         o["max_height"] = a.max_height
-    if getattr(a, "height_weight", None) is not None:
-        o["height_weight"] = a.height_weight
     if getattr(a, "route_costs", None):
         from .route_model.costs import load
         o["route_costs"] = load(a.route_costs)
@@ -64,13 +62,11 @@ def cmd_place(a: argparse.Namespace) -> int:
     summary = None
     if a.board:
         board = json.loads(_read(a.board))
-        sch = core.place(diagram, board, a.order, given, a.external_fixes,
-                         **_route_options(a))
+        sch = core.place(diagram, board, a.order, given, **_route_options(a))
     elif a.order != "all" or given:
         r = core.search(diagram, instructions=False, **_search_options(a))
         board, summary = r["board"], r["summary"]
-        sch = core.place(diagram, board, a.order, given, a.external_fixes,
-                         **_route_options(a))
+        sch = core.place(diagram, board, a.order, given, **_route_options(a))
     else:
         r = core.search(diagram, **_search_options(a))
         board, sch, summary = r["board"], r["schedule"], r["summary"]
@@ -149,9 +145,9 @@ def cmd_serve(a: argparse.Namespace) -> int:
 
 
 def _route_options(a: argparse.Namespace) -> dict:
-    """The router options of ``place``: a height weight or learned costs."""
+    """The router options of ``place``: learned costs, if any."""
     o = _search_options(a)
-    return {k: o[k] for k in ("height_weight", "route_costs") if k in o}
+    return {k: o[k] for k in ("route_costs",) if k in o}
 
 
 def cmd_bench(a: argparse.Namespace) -> int:
@@ -168,7 +164,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--board", help="place on this board instead of searching")
     p.add_argument("--order", default="all", help="all (the portfolio), greedy, frontier, index or shuffled-N")
     p.add_argument("--given", help="a spider priority list, comma-separated (overrides --order)")
-    p.add_argument("--external-fixes", action="store_true", help="fixes off the board (for comparison only)")
     p.add_argument("--period", type=int, default=10, help="steps a T factory takes per state (default 10)")
     p.add_argument("--t-factories", type=_t_count, default="auto", metavar="N|auto",
                    help="T factories, their ports on the board's edge (default auto: the search "
@@ -177,9 +172,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-height", type=int)
     p.add_argument("--finalists", type=int, default=3, help="boards packed with every order")
     p.add_argument("--threads", type=int, default=0, help="0: one per core")
-    p.add_argument("--height-weight", type=float,
-                   help="weighted routing: a cell costs 1 + W per layer above the oldest the router "
-                        "sees, new layers only as a last resort (default: breadth-first)")
     p.add_argument("--route-costs", metavar="FILE",
                    help="weighted routing with learned cell costs (a weave-route-tune file)")
     p.add_argument("-o", "--output", help="write the schedule (JSON) here")
@@ -215,7 +207,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--set", default="fixtures", choices=["fixtures", "scale", "all"])
     p.add_argument("--only", help="only diagrams whose name contains this")
     p.add_argument("--no-check", action="store_true", help="skip the checker and the replay")
-    p.add_argument("--height-weight", type=float, help="weighted routing (as for place)")
     p.add_argument("--route-costs", metavar="FILE", help="learned router costs (as for place)")
     p.add_argument("-o", "--output", help="write the results (JSON) here")
     p.set_defaults(fn=cmd_bench)

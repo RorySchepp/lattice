@@ -31,15 +31,6 @@ def test_route_costs_pass_both_checks(name):
         assert replay(sch)[0] != "differs", (name, theta)
 
 
-def test_zero_costs_match_height_weight_zero():
-    d = diagram("clifford-q4-s2")
-    b = core.search(d, instructions=False, threads=1)["board"]
-    a = core.place(d, b, order="greedy", instructions=False, height_weight=0.0)
-    z = core.place(d, b, order="greedy", instructions=False, route_costs=[0.0] * len(core.route_features()))
-    a.pop("orders"), z.pop("orders")
-    assert a == z
-
-
 def test_route_costs_are_checked():
     d = diagram("fusion-q4-s1")
     b = core.search(d, instructions=False, threads=1)["board"]
@@ -48,8 +39,6 @@ def test_route_costs_are_checked():
         core.place(d, b, route_costs=[1.0])
     with pytest.raises(ValueError, match="finite"):
         core.place(d, b, route_costs=[float("nan")] * n)
-    with pytest.raises(ValueError, match="not both"):
-        core.place(d, b, route_costs=[0.0] * n, height_weight=1.0)
 
 
 def test_cmaes_finds_a_quadratic_minimum():

@@ -46,7 +46,7 @@ fn every_fixture_places_and_is_sound() {
             p.volume,
             ((b.width * b.height + 15 * b.t_ports.len()) as u64) * p.steps as u64
         );
-        let f = p.to_json(&b.to_json(), &text, false).unwrap();
+        let f = p.to_json(&b.to_json(), &text).unwrap();
         // One Hadamard pipe per wire.
         let mut wires: Vec<u64> = f["wires"]
             .as_array()
@@ -145,7 +145,7 @@ fn random_boards_place() {
             let (p, log) = place::place_best(&d, &b, &PlaceOptions::default());
             let p =
                 p.unwrap_or_else(|| panic!("{name}, board seed {seed}: {log:?}\n{}", b.render()));
-            p.to_json(&b.to_json(), &text, false).unwrap();
+            p.to_json(&b.to_json(), &text).unwrap();
         }
     }
 }
@@ -171,8 +171,8 @@ fn placement_is_deterministic() {
                         "{name} {}",
                         order.label()
                     );
-                    let ja = a.to_json(&b.to_json(), &text, false).unwrap();
-                    let jc = c.to_json(&b.to_json(), &text, false).unwrap();
+                    let ja = a.to_json(&b.to_json(), &text).unwrap();
+                    let jc = c.to_json(&b.to_json(), &text).unwrap();
                     assert_eq!(ja, jc);
                 }
                 (Err(a), Err(c)) => assert_eq!(a, c),
@@ -242,8 +242,10 @@ fn weighted_routing_places_soundly_and_deterministically() {
             .board()
             .clone();
         for w in [0.0, 0.5, 2.0] {
+            let mut th = vec![0.0; place::ROUTE_FEATURES.len()];
+            th[0] = w;
             let o = PlaceOptions {
-                height_weight: Some(w),
+                route_costs: Some(th),
                 ..PlaceOptions::default()
             };
             let (a, c) = (place::place(&d, &b, &o), place::place(&d, &b, &o));
@@ -255,7 +257,7 @@ fn weighted_routing_places_soundly_and_deterministically() {
                 (c.steps, c.cells_used),
                 "{name} {w}"
             );
-            let f = a.to_json(&b.to_json(), &text, false).unwrap();
+            let f = a.to_json(&b.to_json(), &text).unwrap();
             let mut wires: Vec<u64> = f["wires"]
                 .as_array()
                 .unwrap()
@@ -273,8 +275,7 @@ fn weighted_routing_places_soundly_and_deterministically() {
 }
 
 #[test]
-fn learned_route_costs_of_zero_match_uniform_costs() {
-    // All-zero weights price every built cell at 1, as height weight 0 does.
+fn learned_route_costs_give_whole_layouts() {
     for name in ["clifford-q4-s2", "fusion-q4-s1", "fusion-q6-s1"] {
         let text = fs::read_to_string(format!("tests/fixtures/diagrams/{name}.json")).unwrap();
         let d = Diagram::from_json(&text).unwrap();
@@ -282,27 +283,13 @@ fn learned_route_costs_of_zero_match_uniform_costs() {
             .unwrap()
             .board()
             .clone();
-        let uniform = PlaceOptions {
-            height_weight: Some(0.0),
-            ..PlaceOptions::default()
-        };
-        let zero = PlaceOptions {
-            route_costs: Some(vec![0.0; place::ROUTE_FEATURES.len()]),
-            ..PlaceOptions::default()
-        };
-        let json = |o: &PlaceOptions| {
-            place::place(&d, &b, o)
-                .ok()
-                .map(|p| p.to_json(&b.to_json(), &text, false).unwrap())
-        };
-        assert_eq!(json(&uniform), json(&zero), "{name}");
-        // Other weights, negative ones included, still give a whole layout.
+        // Any weights, negative ones included, give a whole layout.
         let tuned = PlaceOptions {
             route_costs: Some(vec![1.0, -0.5, 0.5, -2.0, 0.3, 0.8, -0.4]),
             ..PlaceOptions::default()
         };
         if let Ok(p) = place::place(&d, &b, &tuned) {
-            let f = p.to_json(&b.to_json(), &text, false).unwrap();
+            let f = p.to_json(&b.to_json(), &text).unwrap();
             assert_eq!(
                 f["wires"].as_array().unwrap().len(),
                 d.wires.len(),

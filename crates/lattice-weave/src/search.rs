@@ -31,8 +31,6 @@ pub struct SearchOptions {
     /// steps each takes per T state.
     pub t_factories: usize,
     pub period: u32,
-    /// Fixes done off the board (for comparison only).
-    pub external_fixes: bool,
     /// Size limit on the board (tiles), if any.
     pub max_width: Option<usize>,
     pub max_height: Option<usize>,
@@ -46,9 +44,6 @@ pub struct SearchOptions {
     /// board within the limits are skipped; if none is left, the built-in
     /// seeds are used.
     pub seeds: Vec<Key>,
-    /// The router's height weight for every pack (see
-    /// [`PlaceOptions::height_weight`]; `None`: breadth-first).
-    pub height_weight: Option<f64>,
     /// Learned router costs for every pack (see
     /// [`PlaceOptions::route_costs`]).
     pub route_costs: Option<Vec<f64>>,
@@ -59,13 +54,11 @@ impl Default for SearchOptions {
         SearchOptions {
             t_factories: 2,
             period: FACTORY_PERIOD,
-            external_fixes: false,
             max_width: None,
             max_height: None,
             finalists: 3,
             threads: 0,
             seeds: Vec::new(),
-            height_weight: None,
             route_costs: None,
         }
     }
@@ -262,10 +255,8 @@ fn screen(
                         let b = &boards[i].1;
                         let po = PlaceOptions {
                             order: Order::Greedy,
-                            external_fixes: o.external_fixes,
                             max_steps: 0,
                             beat: Some(beat.clone()),
-                            height_weight: o.height_weight,
                             route_costs: o.route_costs.clone(),
                         };
                         let r = place::place(d, b, &po).ok();
@@ -397,10 +388,8 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
                         let b = &candidates[i].board;
                         let po = PlaceOptions {
                             order: orders[j].clone(),
-                            external_fixes: o.external_fixes,
                             max_steps: 0,
                             beat: Some(beat.clone()),
-                            height_weight: o.height_weight,
                             route_costs: o.route_costs.clone(),
                         };
                         let r = place::place(d, b, &po);

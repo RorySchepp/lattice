@@ -41,7 +41,9 @@ either.
 | `board-fail.pt` | 3,778 | 1, 4 and 8 T factories, up to 1,200 gates, and learning from failed boards |
 | `board-cost.pt` | 4,307 | 2 and 16 T factories on more circuits, the same circuits at 2, 4, 8 and 16, and factories counted in the volume |
 
-A record is one circuit with one number of T factories. A fifth of the circuits
+Only `board-cost.pt` is still in `models/`; the earlier three were removed on
+2026-12-20 and their results are kept here. A record is one circuit with one
+number of T factories. A fifth of the circuits
 are held out of training each time, with all their records. The `scale`
 circuits were never trained on. The checkpoints are in `models/` and the data in
 `data/`.

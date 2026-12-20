@@ -18,7 +18,6 @@ from lattice_weave.schedule_replay import overlap, qasm_unitary, replay
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "crates/lattice-weave/tests/fixtures/diagrams"
-EXT = "clifford-q3-s1"  # also packed with external fixes
 HAS_CORE = importlib.util.find_spec("lattice_weave._core") is not None
 MAX_PATCHES = 22  # state vectors of 2^22 amplitudes: a second or two each
 needs_tool = pytest.mark.skipif(not HAS_CORE, reason="build the Rust core first: pip install -e .")
@@ -34,8 +33,6 @@ def volumes() -> dict[str, dict]:
         if d.stem.startswith("bench"):
             continue
         out[d.stem] = core.search(d.read_text(), instructions=False)["schedule"]
-    out[EXT + "-ext"] = core.search((FIXTURES / f"{EXT}.json").read_text(), instructions=False,
-                                    external_fixes=True)["schedule"]
     return out
 
 

@@ -1,7 +1,7 @@
 # Plan: placement that never jams and never undoes
 
 Status: plan, nothing built yet. It builds on the weighted router
-(`height_weight`, `docs/spider-packer.md` §4), which is on `main`.
+(`route_costs`, `docs/spider-packer.md` §4), which is on `main`.
 
 ## 1. What is asked
 
@@ -195,7 +195,7 @@ time, and keeps both independent checkers passing.
   volume. Each is measured on its own, and kept only if the cost is small.
 - **Speed.** The weighted search is already 2.5–3× slower than breadth-first.
   Offering new layers in every search makes the state space larger. A bucket
-  queue (Dial's algorithm, as suggested in `notes-routing.md`) with integer
+  queue (Dial's algorithm) with integer
   costs would win back some of that.
 - **Order effects.** With no undo, a bad order no longer fails, but it can be
   large. The portfolio stays useful, and a learned ordering policy becomes the

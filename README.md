@@ -175,7 +175,7 @@ and train on everything:
 
 ```bash
 weave-board-data -o data/dense.jsonl --circuits 100 --qubits 8-32 --depth 500-1200 --t-factories 4 \
-  --grid 0 --random-boards 10 --finalists 1 --propose models/board.pt
+  --grid 0 --random-boards 10 --finalists 1 --propose models/board-cost.pt
 weave-board-train data/boards.jsonl data/dense.jsonl -o models/board-2.pt
 ```
 
@@ -242,7 +242,7 @@ best. In the GUI, choose **Learned order** under Packing (or start with
 window, top layer, slot, port, beside a port, crowding in the layer and
 above/below), the router finds paths by Dijkstra, a cell of the built
 volume costing `max(0.05, 1 + Σ θᵢ·fᵢ)` and new layers only as a last
-resort (as with `--height-weight`). All zeros prices every cell alike.
+resort. All zeros prices every cell alike.
 There are only seven weights, and the packer is not differentiable, so
 CMA-ES tunes them on packed volumes (numpy, no PyTorch):
 
@@ -250,7 +250,7 @@ CMA-ES tunes them on packed volumes (numpy, no PyTorch):
 weave-order-data -o data/orders.jsonl --circuits 2000 --shuffles 0   # circuits and boards
 weave-route-tune -o models/route.json --data data/orders.jsonl --generations 60
 weave-route-eval models/route.json --data data/orders.jsonl          # its held-out circuits
-weave-route-eval models/route.json --set scale --orders portfolio --height-weight 0
+weave-route-eval models/route.json --set scale --orders portfolio
 weave place circuit.json --route-costs models/route.json
 ```
 

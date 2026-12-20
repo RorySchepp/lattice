@@ -133,8 +133,6 @@ impl Order {
 #[derive(Clone, Debug)]
 pub struct PlaceOptions {
     pub order: Order,
-    /// Fixes done off the board (no S contact after a T).
-    pub external_fixes: bool,
     /// Give up once more than this many layers are needed (0: no limit),
     /// so a board search can drop boards that cannot win.
     pub max_steps: u32,
@@ -143,18 +141,12 @@ pub struct PlaceOptions {
     /// far). A pack whose volume would tie or beat it is never stopped.
     pub beat: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     /// The router's cell costs (`None`: plain breadth-first search, every
-    /// cell alike). `Some(w)`: a weighted search (Dijkstra) where a cell
-    /// costs `1 + w·h`, `h` its height above the oldest layer the search
-    /// sees, so work sinks into the old layers below the frontier; and
-    /// where a spider's retry after the top rises first searches the
-    /// whole window, cells in the new layers priced above any path that
-    /// avoids them (see [`Vol::cell_cost`]).
-    pub height_weight: Option<f64>,
-    /// Learned router costs: one weight per [`ROUTE_FEATURES`] entry
-    /// (`θ`). `Some`: the weighted search of `height_weight` (which it
-    /// replaces), a cell of the built volume costing
-    /// `max(0.05, 1 + Σ θᵢ·fᵢ)` with its features `fᵢ` in `0..=1`. All
-    /// zeros prices every cell at 1, as `height_weight = 0` does.
+    /// cell alike): one weight per [`ROUTE_FEATURES`] entry (`θ`). `Some`:
+    /// a weighted search (Dijkstra), a cell of the built volume costing
+    /// `max(0.05, 1 + Σ θᵢ·fᵢ)` with its features `fᵢ` in `0..=1`, and a
+    /// spider's retry after the top rises first searching the whole
+    /// window, cells in the new layers priced above any path that avoids
+    /// them (see [`Vol::cell_cost`]). All zeros prices every built cell at 1.
     pub route_costs: Option<Vec<f64>>,
 }
 
@@ -180,7 +172,7 @@ pub const ROUTE_FEATURES: [&str; 7] = [
 impl PlaceOptions {
     /// Does the router price cells (Dijkstra) instead of counting them?
     pub fn weighted(&self) -> bool {
-        self.height_weight.is_some() || self.route_costs.is_some()
+        self.route_costs.is_some()
     }
 }
 
@@ -188,10 +180,8 @@ impl Default for PlaceOptions {
     fn default() -> Self {
         PlaceOptions {
             order: Order::Greedy,
-            external_fixes: false,
             max_steps: 0,
             beat: None,
-            height_weight: None,
             route_costs: None,
         }
     }
@@ -1121,8 +1111,7 @@ impl<'a> Vol<'a> {
             (all || s.tstamp[c as usize] == tg) && stop(s, c, inf, fr)
         };
         if self.o.weighted() {
-            let w = self.o.height_weight.unwrap_or(0.0);
-            return self.search_weighted(v, seeds, tmin, w, stop);
+            return self.search_weighted(v, seeds, tmin, stop);
         }
         self.gen += 1;
         let gen = self.gen;
@@ -1203,22 +1192,21 @@ impl<'a> Vol<'a> {
     /// The router's price for claiming cell `c` in a search over layers
     /// `tmin..=top` with height weight `w`.
     ///
-    /// A cell of the built volume costs `1 + w·(t − tmin)`. A cell in a new
+    /// A cell of the built volume costs `max(0.05, 1 + Σ θᵢ·fᵢ)` over its
+    /// [`ROUTE_FEATURES`] `fᵢ`. A cell in a new
     /// layer (`t ≥ fresh_from`) costs `fresh`: one more than the most any
     /// path through built cells alone can cost (every built cell of the
     /// window at the highest built price), so the search takes a path with
     /// fewer new cells over any path with more, whatever its length, and
     /// uses new layers only where the built volume has no way through.
-    fn cell_cost(&self, c: u32, tmin: u32, w: f64, fresh: f64) -> f64 {
+    fn cell_cost(&self, th: &[f64; 7], c: u32, tmin: u32, fresh: f64) -> f64 {
         let t = self.t_of(c);
         if t >= self.fresh_from {
             fresh
-        } else if let Some(th) = &self.o.route_costs {
+        } else {
             let f = self.route_features(c, tmin);
             let x: f64 = th.iter().zip(f).map(|(a, b)| a * b).sum();
             (1.0 + x).max(MIN_COST)
-        } else {
-            1.0 + w * f64::from(t - tmin)
         }
     }
 
@@ -1252,7 +1240,7 @@ impl<'a> Vol<'a> {
     }
 
     /// The price of one new-layer cell (see [`Self::cell_cost`]).
-    fn fresh_cost(&self, tmin: u32, w: f64) -> f64 {
+    fn fresh_cost(&self, th: &[f64; 7], tmin: u32) -> f64 {
         if self.fresh_from == NONE {
             return 0.0;
         }
@@ -1261,11 +1249,8 @@ impl<'a> Vol<'a> {
             return 1.0;
         }
         let cells = f64::from(built_top - tmin + 1) * self.a as f64;
-        let max_cost = match &self.o.route_costs {
-            // Features are at most 1: only positive weights can add.
-            Some(th) => (1.0 + th.iter().map(|x| x.max(0.0)).sum::<f64>()).max(MIN_COST),
-            None => 1.0 + w * f64::from(built_top - tmin),
-        };
+        // Features are at most 1: only positive weights can add.
+        let max_cost = (1.0 + th.iter().map(|x| x.max(0.0)).sum::<f64>()).max(MIN_COST);
         cells * max_cost + 1.0
     }
 
@@ -1277,14 +1262,18 @@ impl<'a> Vol<'a> {
         v: u32,
         seeds: &[(u32, u8, u8)],
         tmin: u32,
-        w: f64,
         mut stop: impl FnMut(&Self, u32, u8, u8) -> bool,
     ) -> Option<u32> {
         use std::cmp::Reverse;
         use std::collections::BinaryHeap;
         self.gen += 1;
         let gen = self.gen;
-        let fresh = self.fresh_cost(tmin, w);
+        let mut th = [0.0; ROUTE_FEATURES.len()];
+        if let Some(c) = &self.o.route_costs {
+            th.copy_from_slice(c);
+        }
+        let th = &th;
+        let fresh = self.fresh_cost(th, tmin);
         // Costs are finite and non-negative, so their bits order like them.
         let mut q: BinaryHeap<(Reverse<u64>, Reverse<u64>, u32)> = BinaryHeap::new();
         let mut seq = 0u64;
@@ -1320,7 +1309,7 @@ impl<'a> Vol<'a> {
                         continue;
                     }
                     if let Some(s) = self.add_leg(c, f) {
-                        let d = self.cell_cost(n, tmin, w, fresh);
+                        let d = self.cell_cost(th, n, tmin, fresh);
                         let st = n * 9 + u32::from(f / 2) * 3 + u32::from(s);
                         relax(self, st, NONE, c, d, &mut q);
                     }
@@ -1328,7 +1317,7 @@ impl<'a> Vol<'a> {
             }
         } else {
             for &(c, f, s) in seeds {
-                let d = self.cell_cost(c, tmin, w, fresh);
+                let d = self.cell_cost(th, c, tmin, fresh);
                 let st = c * 9 + u32::from(f / 2) * 3 + u32::from(s);
                 relax(self, st, NONE, SEED + u32::from(f), d, &mut q);
             }
@@ -1354,7 +1343,7 @@ impl<'a> Vol<'a> {
                     continue;
                 }
                 let s2 = flip(s, tc(a_in, f / 2));
-                let d = dist + self.cell_cost(n, tmin, w, fresh);
+                let d = dist + self.cell_cost(th, n, tmin, fresh);
                 let st2 = n * 9 + u32::from(f / 2) * 3 + u32::from(s2);
                 relax(self, st2, st, NONE, d, &mut q);
             }
@@ -1592,7 +1581,7 @@ impl<'a> Vol<'a> {
     fn owes_besides_wires(&self, v: u32) -> bool {
         let sp = &self.sp[v as usize];
         (self.d.needs_t(v) && sp.t_done.is_none())
-            || (self.d.needs_t(v) && !self.o.external_fixes && !sp.fix_done)
+            || (self.d.needs_t(v) && !sp.fix_done)
             || (self.d.needs_s(v) && !sp.s_done)
             || self.out_tile[v as usize].is_some()
             || !self.r13_ok(v)
@@ -1609,7 +1598,7 @@ impl<'a> Vol<'a> {
         let sp = &self.sp[v as usize];
         !sp.pending.is_empty()
             || (self.d.needs_t(v) && sp.t_done.is_none())
-            || (self.d.needs_t(v) && !self.o.external_fixes && !sp.fix_done)
+            || (self.d.needs_t(v) && !sp.fix_done)
             || (self.d.needs_s(v) && !sp.s_done)
             || self.out_tile[v as usize].is_some()
             || !self.r13_ok(v)
@@ -1663,7 +1652,7 @@ impl<'a> Vol<'a> {
         }
         let mut fix_lb = 0;
         if let Some(tt) = self.sp[v as usize].t_done {
-            if !self.o.external_fixes && !self.sp[v as usize].fix_done {
+            if !self.sp[v as usize].fix_done {
                 goals.push(Goal::Fix);
                 fix_lb = tt + 1;
             }
@@ -1776,7 +1765,7 @@ impl<'a> Vol<'a> {
                 let g = goals.remove(gi);
                 self.realise(v, g, c, f, p, &mut m);
                 done += 1;
-                if g == Goal::T && !self.o.external_fixes {
+                if g == Goal::T {
                     goals.push(Goal::Fix);
                     fix_lb = self.t_of(c) + 1;
                 }
@@ -2146,7 +2135,7 @@ impl<'a> Vol<'a> {
         }
         !self.ready_wires(v).is_empty()
             || (self.d.needs_t(v) && sp.t_done.is_none() && self.t_bound(v).is_some())
-            || (sp.t_done.is_some() && !self.o.external_fixes && !sp.fix_done)
+            || (sp.t_done.is_some() && !sp.fix_done)
             || (self.d.needs_s(v) && !sp.s_done)
             || self.sp[v as usize]
                 .col
@@ -2406,7 +2395,7 @@ impl<'a> Vol<'a> {
         let sp = &self.sp[v as usize];
         !sp.pending.is_empty()
             || (self.d.needs_t(v) && sp.t_done.is_none())
-            || (self.d.needs_t(v) && !self.o.external_fixes && !sp.fix_done)
+            || (self.d.needs_t(v) && !sp.fix_done)
             || (self.d.needs_s(v) && !sp.s_done)
             || sp
                 .col
@@ -2721,12 +2710,7 @@ impl Placed {
     /// The packed volume as a `lattice-schedule` file without its instructions
     /// (the Python schedule writer adds them): board, diagram, every spider's cells and
     /// pipes, the Hadamard pipe of each wire, the injections.
-    pub fn to_json(
-        &self,
-        board_json: &str,
-        diagram_json: &str,
-        fixes_external: bool,
-    ) -> Result<Value, String> {
+    pub fn to_json(&self, board_json: &str, diagram_json: &str) -> Result<Value, String> {
         let board: Value = serde_json::from_str(board_json).map_err(|e| e.to_string())?;
         let diagram: Value = serde_json::from_str(diagram_json).map_err(|e| e.to_string())?;
         let spiders: Vec<Value> = self
@@ -2776,7 +2760,6 @@ impl Placed {
         Ok(json!({
             "format": "lattice-schedule",
             "version": 5,
-            "fixes": if fixes_external { "external" } else { "reserved" },
             "blocks": "letters per cell for its x, y, t boundaries; qubit patches at inputs and outputs have X boundaries on their x faces",
             "order": self.order,
             "steps": self.steps,

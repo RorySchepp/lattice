@@ -46,8 +46,7 @@ def _init(items: list[Json]) -> None:
 
 def pack(job: tuple) -> tuple[int | None, int | None, float]:
     """One circuit, one routing: ``(volume, steps, seconds)``; ``None`` when it
-    does not fit. ``costs``: None (breadth-first), "uniform", ``("height",
-    w)``, or weights."""
+    does not fit. ``costs``: None (breadth-first), "uniform", or weights."""
     from .. import core
 
     i, costs, orders, cap = job
@@ -55,8 +54,6 @@ def pack(job: tuple) -> tuple[int | None, int | None, float]:
     opts: Json = {}
     if costs == "uniform":
         opts["route_costs"] = [0.0] * len(core.route_features())
-    elif isinstance(costs, tuple):  # ("height", w): the plain height weight
-        opts["height_weight"] = costs[1]
     elif costs is not None:
         opts["route_costs"] = list(costs)
     best = None
