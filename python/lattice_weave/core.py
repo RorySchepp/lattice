@@ -219,18 +219,20 @@ def safe_boards(diagram: Json | str, slots: int, t_factories: int, period: int =
 def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: int = 10,
                  order: list[int] | None = None, t_last: bool = True, threads: int = 0,
                  route_costs: list[float] | None = None, instructions: bool = True,
-                 sizes: tuple[float, ...] = SAFE_SIZES) -> Json:
+                 sizes: tuple[float, ...] = SAFE_SIZES, progress: Any = None) -> Json:
     """The pass that always finishes: one spider order fixed first
     (``greedy_order`` unless given), boards just big enough for its width
     (``order_width``'s slots plus ``SAFE_SPARE``), one per slot pattern
     pair, each packed once in that order with the packer's safe rules
     (``PlaceOptions::safe``); the smallest volume is kept. ``t_last``: each
     spider takes its T and S states once all its wires are made.
+    ``progress``: a ``_core.Progress``, for live counts of the packs.
 
     Returns ``{"board", "schedule", "summary"}``; the summary holds the
     order's width and the boards tried."""
     text = _text(diagram)
     d = json.loads(text)
+    name = "greedy" if order is None else "given"
     order = greedy_order(text) if order is None else [int(x) for x in order]
     w = order_width(text, order)
     if not needs_t(d):
@@ -252,12 +254,13 @@ def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: i
     if not boards:
         raise ValueError("no family board holds this diagram's inputs and outputs")
     r = pack(text, boards, [order], instructions=instructions, route_costs=route_costs,
-             threads=threads, safe=True, t_last=t_last)
+             threads=threads, progress=progress, safe=True, t_last=t_last)
     b = boards[r["board"]]
     sch = r["schedule"]
-    sch["orders"] = [{"order": j["order"], "volume": j["volume"], "error": j["error"]} for j in r["jobs"]]
+    sch["order"] = name
+    sch["orders"] = [{"order": name, "volume": j["volume"], "error": j["error"]} for j in r["jobs"]]
     summary = {"label": f"safe pass, width {w['slots']}, {len(boards)} boards", "volume": sch["volume"],
-               "steps": sch["steps"], "order": "greedy (fixed)", "width": w,
+               "steps": sch["steps"], "order": f"{name} (fixed)", "width": w,
                "t_factories": len(b["t_ports"]), "boards": [{"width": x["width"], "height": x["height"],
                                              "volume": j["volume"], "error": j["error"]}
                                             for x, j in zip(boards, r["jobs"])]}

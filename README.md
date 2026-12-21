@@ -134,7 +134,8 @@ weave place diagram.json --given 4,0,2,1,3 -o schedule.json
 
 `--safe` packs with the pass that always finishes (one fixed order on boards
 sized to its width; see `docs/spider-packer.md` §6a). A compile whose board
-search finds no board falls back to it by itself.
+search finds no board falls back to it by itself. In the GUI, pick **Safe pass
+(always finishes)** under Pick boards to compile this way straight away.
 
 ```bash
 weave place diagram.json --safe -o schedule.json --check

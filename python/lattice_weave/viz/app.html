@@ -175,6 +175,7 @@ h q[2];
       <option value="search" selected>Board search (smallest packed volume)</option>
       <option value="model">Learned board picker (trained model)</option>
       <option value="family">Fixed board</option>
+      <option value="safe">Safe pass (always finishes)</option>
     </select>
     <details id="b-more"><summary>More options</summary>
       <div class="pane" id="b-search">
@@ -183,6 +184,9 @@ h q[2];
           <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
           <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
         </div>
+      </div>
+      <div class="pane" id="b-safe">
+        <div class="info">Skips the board search. The spider order is fixed first (greedy, or your priority list), the most spiders it ever has open at once sets the slots a board needs, and boards just that big (each slot pattern, a few sizes, and 1, 2, 4 or 8 T factories on Auto) are each packed once with rules that always finish. The smallest volume is kept. Expect about a tenth more volume than the search, on every circuit.</div>
       </div>
       <div class="pane" id="b-model">
         <div class="info">A trained model (<code>models/board/board-cost.pt</code>, or the graph network that reads the whole diagram, <code>models/board/board-graph.pt</code>) scores every board and proposes the best few; the board search starts from those, then walks and packs as usual. Needs PyTorch on this machine.</div>
@@ -196,7 +200,7 @@ h q[2];
         <label class="check"><input type="checkbox" id="m-nowalk"> Pack only the proposed boards (skip the walk; each gets every order)</label>
       </div>
       <div class="row" id="b-search-opts">
-        <div><label>Finalists</label><input type="number" id="s-fin" value="3" min="1" title="Boards packed with every order at the end of the walk."></div>
+        <div id="s-fin-box"><label>Finalists</label><input type="number" id="s-fin" value="3" min="1" title="Boards packed with every order at the end of the walk."></div>
         <div><label>Threads</label><input type="number" id="s-thr" value="0" min="0" title="0: one per core. One thread makes the search exactly repeatable."></div>
       </div>
       <div class="pane" id="b-family">
@@ -231,6 +235,7 @@ h q[2];
       <option value="model">Learned order (order model or step network)</option>
       <option value="learned">Learned step-by-step order (tuned weights)</option>
     </select>
+    <div class="info" id="o-safe" hidden>The safe pass packs one order, fixed before packing: greedy, or your priority list if you pick that. The other choices here are not used.</div>
     <details id="o-more"><summary>More options</summary>
       <div id="seed-row" hidden><label>Seed</label><div class="seed"><input type="number" id="seed" value="1" min="1"><button type="button" class="dice" data-seed="seed" title="Pick a new random seed">New seed</button></div></div>
       <div id="given-row" hidden><label>Spider ids, first placed first</label><input type="text" id="given" placeholder="4,0,2,1,3" title="Spiders not listed come after, by id."></div>
@@ -257,9 +262,10 @@ h q[2];
       <li>Place it on the board</li>
       <li>Route its wires</li>
     </ol>
-    <div class="info">Every board is packed with every order, in parallel.</div>
+    <div class="info" id="pack-all">Every board is packed with every order, in parallel.</div>
+    <div class="info" id="pack-safe" hidden>Each board is packed once, in the one order, in parallel. A spider is placed only when a slot is free, put-off wires rise through fresh layers, and T and S states come once a spider's wires are made.</div>
     <label>Routing</label><select id="routing">
-      <option value="shortest">Shortest paths</option>
+      <option value="shortest">Default router weights</option>
       <option value="learned">Learned router weights</option>
     </select>
     <details id="r-more"><summary>More options</summary>
@@ -267,7 +273,7 @@ h q[2];
         <div class="info">Seven tuned weights (<code>weave-route-tune</code>) price the cells a path crosses, such as high layers and crowded spots, and the router takes the cheapest path. Used for the board search and the packing.</div>
         <div><label for="rt-path">Weights file</label><select id="rt-path" title="The files in models/route (weave serve --models DIR for another models folder)."></select><input type="text" id="rt-path-other" hidden style="margin-top:6px" placeholder="/path/to/route-big.json" aria-label="Path of another file" title="A weights file on the machine running weave serve."></div>
       </div>
-      <div class="info" id="r-none">Shortest paths have no more options.</div>
+      <div class="info" id="r-none">The default router weights have no more options.</div>
     </details>
     <div class="prog" id="prog-pack"></div>
   </section>
@@ -419,10 +425,8 @@ function boardArgs() {
     if ($("s-w").value !== "") b.max_width = +$("s-w").value;
     if ($("s-h").value !== "") b.max_height = +$("s-h").value;
   }
-  if (kind !== "family") {
-    b.finalists = Math.max(1, +$("s-fin").value || 3);
-    b.threads = Math.max(0, +$("s-thr").value || 0);
-  }
+  if (kind !== "family") b.threads = Math.max(0, +$("s-thr").value || 0);
+  if (kind === "search" || kind === "model") b.finalists = Math.max(1, +$("s-fin").value || 3);
   if (kind === "model") {
     b.model = modelPath("m-path");
     b.top_k = Math.max(1, +$("m-k").value || 3);
@@ -436,8 +440,11 @@ function boardArgs() {
 }
 function showKind() {
   const k = $("b-kind").value;
-  ["family", "search", "model"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
+  ["family", "search", "model", "safe"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
   $("b-search-opts").hidden = k === "family";
+  $("s-fin-box").hidden = k === "safe";
+  $("o-safe").hidden = k !== "safe";
+  $("pack-all").hidden = k === "safe"; $("pack-safe").hidden = k !== "safe";
 }
 $("b-kind").onchange = showKind; showKind();
 function showTMode() {

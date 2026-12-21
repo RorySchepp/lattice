@@ -200,6 +200,9 @@ def test_gui_finds_the_repository_models():
       "name": "bell-t", "level": "clifford"}, {"kind": "search", "t_factories": 2, "finalists": 1}, "greedy"),
     ({"kind": "fixture", "name": "fusion-q4-s1"},
      {"kind": "family", "cols": "single", "rows": "single", "c": 6, "r": 3, "t_factories": 2}, "shuffled-7"),
+    ({"kind": "qasm", "qasm": 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\nh q[0];\nt q[0];\ncx q[0],q[1];\nt q[1];\n',
+      "name": "walk", "level": "fusion"}, {"kind": "safe", "t_factories": "auto"}, "all"),
+    ({"kind": "fixture", "name": "fusion-q4-s1"}, {"kind": "safe", "t_factories": 2}, [3, 0, 1]),
 ])
 def test_gui_compile_job_reports_every_step(source, board, order):
     import time
@@ -221,6 +224,20 @@ def test_gui_compile_job_reports_every_step(source, board, order):
     assert v["run"]["check"]["findings"] == 0
     assert v["run"]["replay"]["status"] in ("equal", "too large")
     assert v["board"] and v["diagram"]
+
+
+def test_gui_safe_mode_runs_the_safe_pass():
+    """The GUI's safe mode packs as ``weave place --safe`` does: no board
+    search, the same volume, and the run says it was the safe pass."""
+    from lattice_weave import core, serve
+    app = serve.App(FIXTURES)
+    d = app.fixture({"name": "fusion-q4-s1"})
+    r = app.run({"diagram": d["id"], "board": {"kind": "safe", "t_factories": 2}, "order": "all"})
+    want = core.safe_compile(json.loads((FIXTURES / "fusion-q4-s1.json").read_text()), t_factories=2)
+    assert r["volume"] == want["schedule"]["volume"]
+    assert "safe pass" in r["name"]
+    b = app.board({"diagram": d["id"], "board": {"kind": "safe", "t_factories": 2}, "order": "all"})
+    assert b["label"].startswith("safe pass") and not b["problems"]
 
 
 def test_gui_compile_job_error_marks_the_step():

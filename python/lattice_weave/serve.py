@@ -284,7 +284,7 @@ class App:
 
     def route(self, a: dict) -> dict:
         """The router options of a request: learned cell costs
-        (``routing: "learned"``), or none (breadth-first)."""
+        (``routing: "learned"``), or none (the default router weights)."""
         if a.get("routing", "shortest") != "learned":
             return {}
         from .route_model.costs import load
@@ -328,6 +328,39 @@ class App:
             self.searched[key] = r
         return r, time.time() - t0
 
+    @staticmethod
+    def safe_order(a: dict) -> list[int] | None:
+        """The safe pass's one order: the priority list if one is given,
+        otherwise None (the greedy order, fixed from the graph)."""
+        order = a.get("order")
+        if isinstance(order, list):
+            try:
+                return [int(x) for x in order]
+            except (TypeError, ValueError):
+                raise ApiError("a priority list is spider ids, comma-separated") from None
+        return None
+
+    def safe_board(self, a: dict, progress: Any = None) -> tuple[dict, float]:
+        """The safe pass (``core.safe_compile``, as ``weave place --safe``):
+        one fixed order on boards sized to its width, each packed once."""
+        e = self.get_diagram(a)
+        b = a.get("board") or {}
+        route = self.route(a)
+        order = self.safe_order(a)
+        opts = {k: b[k] for k in ("t_factories", "period", "threads") if k in b}
+        key = json.dumps(["safe", e["id"], opts, order, route], sort_keys=True)
+        with self.lock:
+            if key in self.searched:
+                return self.searched[key], 0.0
+        t0 = time.time()
+        try:
+            r = core.safe_compile(e["json"], order=order, progress=progress, **route, **opts)
+        except ValueError as err:
+            raise ApiError(str(err)) from None
+        with self.lock:
+            self.searched[key] = r
+        return r, time.time() - t0
+
     def fixed_board(self, a: dict) -> dict:
         e = self.get_diagram(a)
         b = a.get("board") or {}
@@ -353,6 +386,11 @@ class App:
         (``search``) or from a learned picker's (``model``)."""
         return (a.get("board") or {}).get("kind", "search") in ("search", "model")
 
+    @staticmethod
+    def is_safe(a: dict) -> bool:
+        """The safe pass picks the board and packs it (``kind: "safe"``)."""
+        return (a.get("board") or {}).get("kind") == "safe"
+
     def board(self, a: dict) -> dict:
         extra: dict[str, Any] = {}
         if self.is_search(a):
@@ -361,6 +399,10 @@ class App:
             extra = {"search": r["summary"], "label": r["summary"]["label"], "seconds": secs}
             if "picker" in r:
                 extra["picker"] = r["picker"]
+        elif self.is_safe(a):
+            r, secs = self.safe_board(a)
+            b = r["board"]
+            extra = {"search": r["summary"], "label": r["summary"]["label"], "seconds": secs}
         else:
             b = self.fixed_board(a)
         text = json.dumps(b)
@@ -382,6 +424,9 @@ class App:
     @staticmethod
     def orders_detail(a: dict, order: Any) -> str:
         """The spider orders a request packs with, in words."""
+        if App.is_safe(a):
+            return ("your priority list, fixed" if isinstance(order, list)
+                    else "one order, fixed before packing: greedy (the fewest columns open at each step)")
         if order == "all":
             where = " on each of the best boards" if App.is_search(a) else ""
             return "the six built-in orders (greedy, frontier, index and 3 shuffled)" + where
@@ -403,14 +448,38 @@ class App:
                 order = [int(x) for x in order]
             except (TypeError, ValueError):
                 raise ApiError("a priority list is spider ids, comma-separated") from None
-        step = {"step_weights": self.step_weights(a)} if order == "learned" else {}
+        step = {"step_weights": self.step_weights(a)} if order == "learned" and not self.is_safe(a) else {}
         route = self.route(a)
-        routing = "learned router weights" if route else "shortest paths"
+        routing = "learned router weights" if route else "the default router weights"
         t0 = time.time()
         label = learned = None
         J.orders_detail = self.orders_detail(a, order)
         bk = a.get("board") or {}
-        if self.is_search(a):
+        if self.is_safe(a):
+            text = e["text"]
+            so = self.safe_order(a)
+            fixed = core.greedy_order(text) if so is None else so
+            try:
+                w = core.order_width(text, fixed)
+            except ValueError as err:
+                raise ApiError(str(err)) from None
+            outs = len({o["spider"] for o in e["json"]["outputs"]})
+            need = w["slots"] + outs + core.SAFE_SPARE
+            J.done("boards", f"{'your priority list' if so else 'the greedy order'} has at most {w['slots']} "
+                   f"spiders open at once: boards with "
+                   f"{need}+ slots ({w['slots']} + {outs} output{'s' if outs != 1 else ''} + {core.SAFE_SPARE} spare)")
+            J.done("orders", J.orders_detail)
+            J.set("pack", "running", f"safe rules, routing by {routing}")
+            J.live = "pack"
+            try:
+                r, _ = self.safe_board(a, J.progress)
+            finally:
+                J.live = None
+            sch, b, label = r["schedule"], r["board"], r["summary"]["label"]
+            n = len(r["summary"]["boards"])
+            J.done("boards", J.steps["boards"]["detail"] + f" · {n} boards, one per pattern, size and T count")
+            J.done("pack", f"{n} boards × 1 order = {n} packs with the safe rules, routing by {routing}")
+        elif self.is_search(a):
             no_walk = bk.get("kind") == "model" and bk.get("no_walk")
             J.set("boards", "running", "the model scores every board" if bk.get("kind") == "model"
                   else "board search: packing boards with the greedy order")
@@ -427,8 +496,11 @@ class App:
             J.set("boards", "running", "building the board")
             b = self.fixed_board(a)
             J.done("boards", f"fixed board {b['width']}×{b['height']} tiles, {len(b['t_ports'])} T factories")
-        J.done("orders", J.orders_detail)
-        if self.is_search(a) and order == "all":
+        if not self.is_safe(a):
+            J.done("orders", J.orders_detail)
+        if self.is_safe(a):
+            pass
+        elif self.is_search(a) and order == "all":
             sch = r["schedule"]
             fin = sum(1 for c in r["summary"]["candidates"] if c.get("finalist"))
             n = len(core.portfolio())
@@ -462,12 +534,17 @@ class App:
                 "orders": sch.get("orders", []), "learned": learned, "routing": "learned" if route else None}
         tag = {"model": "learned order", "learned": "step-by-step order"}.get(order, order) \
             if isinstance(order, str) else "given order"
-        name = a.get("name") or (e["name"] if order == "all" else f"{e['name']} · {tag}")
+        if self.is_safe(a):
+            tag = "safe pass" + (", given order" if isinstance(order, list) else "")
+        name = a.get("name") or (e["name"] if order == "all" and not self.is_safe(a)
+                                 else f"{e['name']} · {tag}")
         if route and not a.get("name"):
             name += " · learned routing"
         out = self.add_run(name, sch, info)
         won = (("the learned order's best guess won" if p["chosen"] == 0 else f"the learned order's draw {p['chosen']} won")
                if learned else f"the {sch.get('order')} order won" if sch.get("order") else "")
+        if self.is_safe(a):
+            won = f"the smallest of {len(r['summary']['boards'])} boards"
         J.done("keep", f"volume {out['volume']} ({out['width']}×{out['height']} tiles, {out['steps']} steps)"
                + (f", {won}" if won else ""))
         return out
