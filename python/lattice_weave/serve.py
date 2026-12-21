@@ -5,6 +5,7 @@ this process. State (diagrams, runs) lives in memory."""
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 import webbrowser
@@ -25,6 +26,8 @@ REPO_FIXTURES = Path(__file__).resolve().parents[2] / "crates/lattice-weave/test
 BOARD_MODELS = ("board", ".npz", "board-graph.npz")
 # The same for the learned spider order (``order_model.nporder``).
 ORDER_MODELS = ("order", ".npz", "order.npz")
+# And for the router's learned weights (``route_model.costs``).
+ROUTE_MODELS = ("route", ".json", "route-big.json")
 
 
 class ApiError(Exception):
@@ -45,7 +48,7 @@ class Job:
 
     def __init__(self, jid: int):
         self.id = jid
-        self.steps = {k: {"key": k, "label": label, "state": "pending", "detail": ""} for k, label in STEPS}
+        self.steps = {k: {"key": k, "label": label, "state": "pending", "detail": "", "note": ""} for k, label in STEPS}
         self.run: dict | None = None
         self.diagram: dict | None = None
         self.board: dict | None = None
@@ -58,9 +61,11 @@ class Job:
         if detail is not None:
             self.steps[key]["detail"] = detail
 
-    def done(self, key: str, detail: str = "") -> None:
-        """Step ``key`` is done; the next pending step is running."""
+    def done(self, key: str, detail: str = "", note: str = "") -> None:
+        """Step ``key`` is done (``note``: a warning about it); the next
+        pending step is running."""
         self.set(key, "done", detail)
+        self.steps[key]["note"] = note
         keys = [k for k, _ in STEPS]
         for k in keys[keys.index(key) + 1:]:
             if self.steps[k]["state"] == "pending":
@@ -88,6 +93,7 @@ class App:
         self.models = Path(models).expanduser().resolve() if models else REPO_MODELS
         self.model = self.default_model(model, self.model_files())
         self.order_model = self.default_model(order_model, self.model_files(ORDER_MODELS), ORDER_MODELS)
+        self.route_model = self.default_model(None, self.model_files(ROUTE_MODELS), ROUTE_MODELS)
         self.scorers: dict[tuple, Any] = {}
         self.lock = threading.Lock()
         self.diagrams: list[dict] = []   # {id, name, text, json}
@@ -141,6 +147,8 @@ class App:
         with self.lock:
             return {"model_files": self.model_files(), "model": self.model,
                     "order_files": self.model_files(ORDER_MODELS), "order_model": self.order_model,
+                    "route_files": self.model_files(ROUTE_MODELS), "route_model": self.route_model,
+                    "route_features": core.route_features(), "route_weights": self.route_weights(),
                     "orders": single.ORDERS, "fixtures": names,
                     "diagrams": [self.diagram_info(e) for e in self.diagrams],
                     "runs": [self.run_info(r) for r in self.runs]}
@@ -239,14 +247,48 @@ class App:
             self.scorers[key] = m
         return m
 
+    def route_weights(self, path: str | None = None) -> list[float] | None:
+        """The router's learned weights in a file (the default one if none
+        is given; None, the packer's built-in ones, if there is no file)."""
+        from .route_model import costs
+        p = path or self.route_model
+        if not p:
+            return None
+        try:
+            return costs.load(Path(p).expanduser())
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            raise ApiError(f"cannot load the router weights {p}: {e}") from None
+
+    def routing(self, a: dict) -> tuple[list[float] | None, str]:
+        """The router's cell weights a request asks for (``routing``:
+        "learned", with a file in ``route_model``; "set", the numbers in
+        ``route_costs``; "constant", every built cell alike) and their name."""
+        kind = a.get("routing") or "learned"
+        n = len(core.route_features())
+        if kind == "learned":
+            return self.route_weights(a.get("route_model")), "learned weights"
+        if kind == "constant":
+            return [0.0] * n, "constant weight"
+        if kind != "set":
+            raise ApiError("routing is learned, set or constant")
+        try:
+            w = [float(x) for x in a.get("route_costs") or []]
+        except (TypeError, ValueError):
+            w = []
+        if len(w) != n or not all(math.isfinite(x) for x in w):
+            raise ApiError(f"set weights are {n} numbers")
+        return w, "set weights"
+
     def run(self, a: dict, job: Job | None = None) -> dict:
         """The safe single pass on a diagram: order, width, safe board, one
         pack (``single.compile_safe``)."""
         from . import single
         J = job or _NoJob()
         e = self.get_diagram(a)
-        scorer = self.scorer(str(a.get("model") or self.model or ""))
-        kind = a.get("order") or "greedy"
+        spec = a.get("board")
+        scorer = None if spec else self.scorer(str(a.get("model") or self.model or ""))
+        costs, routing = self.routing(a)
+        kind = a.get("order") or "learned"
         if kind not in single.ORDERS:
             raise ApiError(f"the spider order is one of {', '.join(single.ORDERS)}")
         given = None
@@ -260,16 +302,19 @@ class App:
         t0 = time.time()
         J.set("order", "running")
         try:
-            r = single.compile_safe(e["json"], scorer, report=J.done, order=kind,
+            board = single.user_board(e["json"], spec) if spec else None
+            r = single.compile_safe(e["json"], scorer, report=J.done, order=kind, board=board, route_costs=costs,
                                     seed=int(a.get("seed") or 1), given=given, order_model=om)
         except ValueError as err:
             raise ApiError(str(err)) from None
         sch, b, sm = r["schedule"], r["board"], r["summary"]
-        J.done("pack", f"one pack with the safe rules and the weighted router: volume {sch['volume']} "
-                       f"({b['width']}×{b['height']} tiles, {sch['steps']} steps)")
+        J.done("pack", f"{routing}: volume {sch['volume']}, {sch['steps']} steps")
         J.board = {"board": b, "label": sm["label"]}
         info = {"mode": "placement", "diagram": e["name"], "board": sm["label"], "seconds": time.time() - t0}
-        name = e["name"] if kind == "greedy" else f"{e['name']} · {sm['order'].replace(' (fixed)', '')}"
+        extra = [] if kind == "learned" else [sm["order"].replace(" (fixed)", "")]
+        extra += ["your board"] if spec else []
+        extra += [] if routing == "learned weights" else [routing]
+        name = " · ".join([e["name"], *extra])
         return self.add_run(a.get("name") or name, sch, info)
 
     # ------------------------------------------------------------ jobs
@@ -293,9 +338,9 @@ class App:
             src = a["source"]
             if src["kind"] in ("fixture", "file"):
                 info = self.fixture(src) if src["kind"] == "fixture" else self.diagram(src)
-                job.done("input", f"diagram file {info['name']}: {info['spiders']} spiders")
-                job.done("zx", "already simplified in the diagram file")
-                job.done("flow", "already in the diagram file")
+                job.done("input", f"{info['name']}: {info['spiders']} spiders")
+                job.done("zx", "from the file")
+                job.done("flow", "from the file")
             else:
                 info = self.compile(src, report=job.done)
                 job.done("flow", job.steps["flow"]["detail"] + " · " + info.get("message", "").split(": ", 1)[-1])

@@ -65,7 +65,14 @@ async function compile(page, label, setup) {
     if (await page.locator(`#${id}`).count()) { console.log(`FAIL the page still has #${id}`); bad++; }
   }
   await page.click('[data-pane="c-example"]');
-  bad += await compile(page, "example", async () => {});
+  // White, not off-white, and the learned choices first.
+  const bg = await page.evaluate(() => ["body", "aside"].map((q) => getComputedStyle(document.querySelector(q)).backgroundColor));
+  if (bg.some((c) => c !== "rgb(255, 255, 255)")) { console.log(`FAIL the page is not white: ${bg.join(", ")}`); bad++; }
+  for (const id of ["order", "board-kind", "route-kind"]) {
+    const v = await page.inputValue(`#${id}`);
+    if (v !== "learned") { console.log(`FAIL #${id} starts at ${v}, not learned`); bad++; }
+  }
+  bad += await compile(page, "example, everything learned", async () => {});
   bad += await compile(page, "random circuit, new seed", async (p) => {
     await p.click('[data-pane="c-random"]');
     const s0 = await p.inputValue("#r-s");
@@ -80,10 +87,25 @@ async function compile(page, label, setup) {
     await p.click('[data-pane="c-example"]');
     await p.selectOption("#order", "frontier");
   });
-  bad += await compile(page, "example, learned order", async (p) => {
+  bad += await compile(page, "example, learned order, constant weight", async (p) => {
     await p.selectOption("#order", "learned");
     if (!(await p.locator("#o-path").isVisible())) errors.push("learned order: the model file is not shown");
+    await p.selectOption("#route-kind", "constant");
   });
+  bad += await compile(page, "example, a safe board of my own, set weights", async (p) => {
+    await p.selectOption("#board-kind", "size");
+    await p.fill("#b-c", "8"); await p.fill("#b-r", "8");
+    await p.selectOption("#route-kind", "set");
+    await p.fill("#w-0", "2.5");
+  });
+  if (await page.locator("#note-board").textContent()) { console.log("FAIL a safe board got a note"); bad++; }
+  bad += await compile(page, "example, a board of my own that is not safe", async (p) => {
+    await p.fill("#b-c", "2"); await p.fill("#b-r", "3");
+    await p.selectOption("#route-kind", "learned");
+  });
+  const note = await page.locator("#note-board").textContent();
+  if (!/not a safe board/i.test(note)) { console.log(`FAIL an unsafe board's note reads "${note}"`); bad++; }
+  await page.selectOption("#board-kind", "learned");
   bad += await compile(page, "random circuit, greedy with random ties, new seed", async (p) => {
     await p.click('[data-pane="c-random"]');
     await p.selectOption("#order", "greedy-random");
@@ -93,7 +115,7 @@ async function compile(page, label, setup) {
   });
   const named = await page.locator("#runs li").first().textContent();
   if (!/random ties/.test(named)) { console.log(`FAIL the newest schedule does not name its order: "${named.trim().slice(0, 80)}"`); bad++; }
-  for (const [k, re] of [["width", /open at once/], ["board", /safe boards/], ["pack", /safe rules/]]) {
+  for (const [k, re] of [["width", /open at once/], ["board", /safe boards/], ["pack", /learned weights/]]) {
     const t = await page.locator(`#prog-${k}`).textContent();
     if (!re.test(t)) { console.log(`FAIL the ${k} step reads "${t}"`); bad++; }
   }

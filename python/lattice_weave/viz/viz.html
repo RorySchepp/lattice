@@ -7,12 +7,12 @@
 <style>
 .viz-root {
   color-scheme: light;
-  --surface-0: #f5f3ee;
-  --surface-1: #fffdf9;
+  --surface-0: #ffffff;
+  --surface-1: #ffffff;
   --text-primary: #1c1b22;
   --text-secondary: #5f5d68;
-  --grid: #e4e4e0;
-  --slot: #ecebe6;
+  --grid: #e4e4e8;
+  --slot: #ececf0;
   --lane: #ffffff;
   --dead: #8f8f8a;
   --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
@@ -21,7 +21,7 @@
   --fault: #dc3c3d;
   --closed: #a7a7a2;
   --open: #4338ca;
-  --border: #e3dfd6;
+  --border: #e2e2e7;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .viz-root {
@@ -633,7 +633,7 @@ function drawStepTable(r, view) {
       [...r.outTile].sort((a, b) => a[1] - b[1]).map(([t, q]) => `<tr><td>q${q}</td><td>(${t % r.W}, ${Math.floor(t / r.W)})</td></tr>`).join("") + "</tbody></table>";
     return;
   }
-  if (S.step === 0) { view.stepTable.innerHTML = `<p class="muted">Step 0 is the start: only the input qubits are on the board. Spider cells begin in step 1.</p>`; return; }
+  if (S.step === 0) { view.stepTable.innerHTML = `<p class="muted">Inputs only.</p>`; return; }
   const L = r.layers[S.step] || new Map(), by = new Map();
   for (const [t, c] of L) {
     if (!by.has(c.v)) by.set(c.v, { slots: 0, lanes: 0, wires: [], inj: [] });
@@ -657,7 +657,7 @@ function drawInstructions(r, view) {
   const lines = r.instr.get(S.step) || [];
   const ops = lines.filter((ln) => ln && !ln.startsWith("#") && !/^(Input|Output) /.test(ln));
   view.instrhead.textContent = `step ${S.step}: ${ops.length} operation${ops.length === 1 ? "" : "s"} · ${r.sch.operations ?? ""} in all`;
-  if (S.step === 0) { view.instr.innerHTML = `<p class="muted">Step 0 is the start; the schedule begins in step 1.</p>`; return; }
+  if (S.step === 0) { view.instr.innerHTML = `<p class="muted">Starts in step 1.</p>`; return; }
   if (atEnd()) { view.instr.innerHTML = `<p class="muted">End state: no operations.</p>`; return; }
   const sel = S.spider;
   const html = lines.map((ln) => {
@@ -898,10 +898,10 @@ function buildViews() {
     col.className = "run";
     const T = r.factories.length;
     col.innerHTML = `
-      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps, volume ${(r.sch.volume ?? 0).toLocaleString()}, ${T} T factor${T === 1 ? "y" : "ies"}${T ? ` (period ${r.factories[0].period})` : ""}, S states made on free lane cells</span></div>
+      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps, volume ${(r.sch.volume ?? 0).toLocaleString()}, ${T} T factor${T === 1 ? "y" : "ies"}${T ? ` (period ${r.factories[0].period})` : ""}</span></div>
       <div class="card wide" data-k="findings"></div>
       <div class="card wide"><h2>Board <span class="muted">step <span data-k="bstep"></span></span></h2><div style="overflow:auto"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>filled: a cell that carries on through time (bar at the top: into the next step; at the bottom: from the step before)</span><span><i class="sw" style="border:2px solid var(--series-1)"></i>outline: a cell only in this step</span><span>cells merged across an edge: joined in the step (a gap: not joined)</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--text-primary) 0 4px,transparent 4px 6px)"></i>Hadamard wire (bar across the shared edge)</span><span><i class="sw" style="background:var(--series-4)"></i>T port Tn on the board's edge, its factory beyond the thick bar (solid: full; outlined: handing a state over)</span><span><i class="sw" style="background:var(--series-3);border:1px solid var(--text-primary)"></i>S state, made on a free lane cell (bar: where it goes in)</span><span>dashed: an input or output tile · q0, q1, …: the qubits on their input tiles at step 0 and on their output tiles at the end</span></div>
+        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>carries on in time</span><span><i class="sw" style="border:2px solid var(--series-1)"></i>this step only</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--text-primary) 0 4px,transparent 4px 6px)"></i>Hadamard wire</span><span><i class="sw" style="background:var(--series-4)"></i>T port</span><span><i class="sw" style="background:var(--series-3);border:1px solid var(--text-primary)"></i>S state</span><span>dashed: input or output tile</span></div>
         <div data-k="steptable" style="margin-top:8px"></div></div>
       <div class="card wide"><h2>3D volume <span class="muted" data-k="v3head"></span></h2>
         <div class="bar3"><label>Colour <select data-k="colour"><option value="spider">by spider</option><option value="role">by role</option></select></label>

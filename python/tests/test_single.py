@@ -137,7 +137,9 @@ def test_gui_runs_the_safe_single_pass():
     app = serve.App(FIXTURES)
     d = app.fixture({"name": "clifford-q5-s1"})
     r = app.run({"diagram": d["id"]})
-    want = single.compile_safe(diagram("clifford-q5-s1"), single.load_scorer(PICKER), instructions=False)
+    # The learned order, picker and router weights are the defaults.
+    want = single.compile_safe(diagram("clifford-q5-s1"), single.load_scorer(PICKER), instructions=False, order="learned",
+                               order_model=single.load_order_model(ROOT / "models/order/order.npz"))
     assert r["volume"] == want["schedule"]["volume"]
     assert r["board"] == want["summary"]["label"]
     with pytest.raises(serve.ApiError, match="no board picker"):
@@ -207,10 +209,62 @@ def test_gui_order_choices():
     r = app.run({"diagram": d["id"], "order": "frontier"})
     assert "frontier" in r["name"]
     r = app.run({"diagram": d["id"], "order": "learned"})
-    assert "learned order" in r["name"]
+    assert r["name"] == "fusion-q4-s1"
     with pytest.raises(serve.ApiError, match="spider order is one of"):
         app.run({"diagram": d["id"], "order": "step"})
     with pytest.raises(serve.ApiError, match="no order model"):
         app.run({"diagram": d["id"], "order": "learned", "order_model": "/no/such.npz"})
     with pytest.raises(serve.ApiError, match="no spider"):
         app.run({"diagram": d["id"], "order": "given", "given": [999]})
+
+
+def test_every_picker_board_meets_the_safety_criterion():
+    from lattice_weave import core, single
+    from lattice_weave.board_model import space
+    d = diagram("fusion-q4-s1")
+    _, need = single.need_slots(d, core.greedy_order(json.dumps(d)))
+    for k in single.safe_keys(d, need, [1, 4]):
+        assert single.safety(d, space.board(d, k, k["t_factories"], 10, free_outputs=True), need) == []
+
+
+def test_user_boards_safe_and_not():
+    from lattice_weave import core, single
+    from lattice_weave.volume_check import check_volume
+    d = diagram("fusion-q4-s1")
+    big = single.user_board(d, {"kind": "size", "c": 8, "r": 8, "t_factories": 2})
+    r = single.compile_safe(d, None, board=big)
+    assert r["summary"]["unsafe"] == [] and check_volume(r["schedule"]) == []
+    # The same board from a file; its output tiles are not used.
+    f = core.board_family(cols="single", rows="single", c=8, r=8, inputs=4, outputs=4, t_factories=2)
+    assert single.user_board(d, {"kind": "file", "text": json.dumps(f)})["outputs"] == []
+    notes = {}
+    tight = single.user_board(d, {"kind": "size", "c": 2, "r": 3, "t_factories": 2})
+    om = single.load_order_model(ROOT / "models/order/order.npz")
+    r = single.compile_safe(d, None, board=tight, order="learned", order_model=om,
+                            report=lambda k, detail, note="": notes.update({k: note}))
+    assert "6 slots" in r["summary"]["unsafe"][0] and "Not a safe board" in notes["board"]
+    assert check_volume(r["schedule"]) == []
+    # Slots packed solid: no lanes beside the middle one.
+    solid = {**big, "tiles": [row for row in big["tiles"]]}
+    solid["tiles"][1] = "S" * big["width"]
+    assert any("without a lane" in x for x in single.safety(d, solid, 8))
+    with pytest.raises(ValueError, match="input"):
+        single.user_board(d, {"kind": "size", "c": 1, "r": 1})
+    with pytest.raises(ValueError, match="board file"):
+        single.user_board(d, {"kind": "file", "text": "nope"})
+
+
+def test_gui_router_weights():
+    from lattice_weave import core, serve
+    app = serve.App(FIXTURES)
+    n = len(core.route_features())
+    learned, name = app.routing({})
+    assert name == "learned weights" and learned == app.state({})["route_weights"] and len(learned) == n
+    assert app.routing({"routing": "constant"})[0] == [0.0] * n
+    assert app.routing({"routing": "set", "route_costs": list(range(n))})[0] == [float(x) for x in range(n)]
+    for bad in ([1, 2], ["x"] * n, [float("nan")] * n):
+        with pytest.raises(serve.ApiError, match="numbers"):
+            app.routing({"routing": "set", "route_costs": bad})
+    d = app.fixture({"name": "fusion-q4-s1"})
+    r = app.run({"diagram": d["id"], "routing": "constant", "board": {"kind": "size", "c": 5, "r": 5, "t_factories": 2}})
+    assert r["name"] == "fusion-q4-s1 · your board · constant weight"

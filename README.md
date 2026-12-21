@@ -51,23 +51,27 @@ uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
 
 ### Local GUI
 
-A browser page served on this machine (127.0.0.1 only). It compiles one way
-only, the **safe single pass**, laid out as eight steps: the circuit (an
-example, QASM, a random circuit or a diagram file), ZX simplification, the
-flow (gflow), the spider order (fixed from the graph before any board:
-greedy, greedy with random ties, frontier, the flow order, the learned order
-model or a priority list), the width (the most spiders other than outputs
-that order holds open; a board needs that many slots, plus one per output,
-whose tile is held for it from the first step, plus a spare), the safe board (the learned board picker's choice among every board
-with one to three times those slots, for 1, 2, 4, 8 or 16 T factories),
-one pack with the safe rules and the weighted router, and the check (the
-volume checker, and the schedule replayed against the circuit). There is no
-board search, no second board and no fallback: packing always finishes on a
-safe board. While **Compile** runs, each step shows whether it is working or
-done and what it found. The schedule is the only file: view it as a 3D
-block volume or layer by layer with each step's instructions (two side by
-side), download it (JSON, or its instructions as text) and open it again
-later.
+A browser page served on this machine (127.0.0.1 only). It compiles with
+the **safe single pass**, laid out as eight steps: circuit, ZX
+simplification, flow, spider order, width, board, pack and check. The order
+is fixed from the graph before any board; its width (the most spiders it
+holds open at once) plus one spare is the number of slots a board needs.
+Outputs have no tiles of their own: each ends on any slot, and the schedule
+says which. Three steps have choices, each starting on the learned one:
+
+* **Spider order:** learned, greedy, greedy with random ties, frontier, flow
+  or a priority list.
+* **Board:** the learned picker's choice among every board with one to three
+  times the needed slots; or your own, by size or from a board file. A note
+  says so when your board misses the safety criterion (enough slots, lanes on
+  both axes of every slot, a T factory if there are T spiders); it is then
+  packed with the ordinary rules, which may fail.
+* **Router weights:** learned, set by hand (one per cell feature) or constant
+  (every built cell costs the same).
+
+The schedule is the only file: view it as a 3D block volume or layer by
+layer (two side by side), download it (JSON, or its instructions as text)
+and open it again later.
 
 ```bash
 weave serve --open
@@ -75,16 +79,10 @@ weave serve --open
 
 Options: `--port 8765`, `--examples DIR` (default: the test fixtures).
 
-The board picker runs without PyTorch: it is the graph board scorer's
-weights exported to `models/board/board-graph.npz` (`board_model/npgraph.py`;
-training writes the `.npz` beside the `.pt`). The only setting, under **More
-options** in the board step, is which `.npz` file to use: the files in
-`models/board/`, or **Other file…** for any path. `--models DIR` uses
-another models folder, and `--model FILE` sets the file selected at the
-start. The learned order works the same way, from `models/order/order.npz`
-(`order_model/nporder.py`; `--order-model FILE`), reading the diagram with no
-board. The step-by-step orders choose as they pack, from the board's state,
-so the single pass cannot use them. In Python,
+The models run without PyTorch, from exported files (training writes the
+`.npz` beside the `.pt`): `models/board/*.npz`, `models/order/*.npz` and
+`models/route/*.json`. `--models DIR` uses another folder; `--model FILE` and
+`--order-model FILE` set the files selected at the start. In Python,
 `single.compile_safe(diagram, single.load_scorer(path), order="frontier")`
 runs the same pass.
 

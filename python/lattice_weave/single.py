@@ -161,29 +161,54 @@ def load_order_model(path: str | Path) -> Any:
     return OrderModel(path)
 
 
-def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs: list[float] | None = None,
-                 progress: Any = None, instructions: bool = True,
-                 report: Callable[[str, str], None] | None = None,
-                 order: str = "greedy", seed: int = 1, given: list[int] | None = None,
-                 order_model: Any = None) -> Json:
-    """Run the safe single pass. ``scorer`` is the board picker
-    (``load_scorer``); ``order`` is one of ``ORDERS`` (``seed`` for random
-    ties, ``given`` for a priority list, ``order_model`` for the learned
-    order); ``report(step, detail)`` hears each step finish (order, width,
-    board). Returns ``{"board", "schedule", "summary"}``."""
-    d = json.loads(diagram) if isinstance(diagram, str) else diagram
-    text = json.dumps(d)
-    say = report or (lambda step, detail: None)
+def user_board(d: Json, spec: Json, period: int = 10) -> Json:
+    """A board the user chose, its outputs free: ``{"kind": "size", "cols",
+    "rows", "c", "r", "t_factories"}`` (a family board) or ``{"kind":
+    "file", "text"}`` (a ``lattice-board`` file). Raises ``ValueError`` when
+    it is not a board at all or cannot take the diagram's inputs."""
+    if spec.get("kind") == "file":
+        try:
+            b = json.loads(spec["text"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("choose a board file (lattice-board JSON)") from None
+        if not isinstance(b, dict) or b.get("format") != "lattice-board":
+            raise ValueError("not a board (lattice-board) file")
+        b = {**b, "outputs": []}
+    else:
+        t = int(spec.get("t_factories", 4)) if core.needs_t(d) else 0
+        b = core.board_family(cols=spec.get("cols", "single"), rows=spec.get("rows", "single"),
+                              c=int(spec["c"]), r=int(spec["r"]), inputs=len(d["inputs"]), outputs=0,
+                              t_factories=t, period=period)
+    bad = core.board_check(b)
+    if bad:
+        raise ValueError(f"the board is not valid: {bad[0]}")
+    if len(b["inputs"]) < len(d["inputs"]):
+        raise ValueError(f"the board has {len(b['inputs'])} input tiles, the circuit needs {len(d['inputs'])}")
+    return b
 
-    kind = order
-    order = order_for(d, kind, seed, given, order_model)
-    name = {"greedy": "greedy", "greedy-random": f"greedy with random ties (seed {seed})", "frontier": "frontier",
-            "flow": "flow order", "given": "your priority list", "learned": "the learned order"}[kind]
-    say("order", f"{name}, fixed from the graph: {len(order)} spiders")
 
-    w, need = need_slots(d, order)
-    say("width", f"at most {w} spiders open at once: a board needs {need}+ slots ({w} + {core.SAFE_SPARE} spare)")
+def safety(d: Json, board: Json, need: int) -> list[str]:
+    """Why ``board`` misses the safety criterion for an order that needs
+    ``need`` slots; empty when it is safe. A safe board has enough slots,
+    lanes on both axes of every slot (so a path can reach it with either
+    orientation) and, for a diagram with T spiders, a T factory."""
+    tiles, w, h = board["tiles"], board["width"], board["height"]
+    slots = [(x, y) for y in range(h) for x in range(w) if tiles[y][x] == "S"]
+    lane = lambda x, y: 0 <= x < w and 0 <= y < h and tiles[y][x] == "."  # noqa: E731
+    out = []
+    if len(slots) < need:
+        out.append(f"{len(slots)} slots, needs {need}")
+    shut = sum(not ((lane(x - 1, y) or lane(x + 1, y)) and (lane(x, y - 1) or lane(x, y + 1))) for x, y in slots)
+    if shut:
+        out.append(f"{shut} slot{'s' if shut != 1 else ''} without a lane on both axes")
+    if core.needs_t(d) and not board["t_ports"]:
+        out.append("no T factory")
+    return out
 
+
+def _pick(d: Json, scorer: Any, need: int, period: int) -> tuple[Json, float, int]:
+    """The safe board the picker predicts the smallest volume for: its key,
+    its predicted log volume and how many it chose among."""
     if core.needs_t(d):
         seen = scorer.t_counts() or list(core.T_CHOICES)
         t_counts = [t for t in core.T_CHOICES if t in seen] or list(core.T_CHOICES)
@@ -194,18 +219,62 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
         raise ValueError("no family board holds this diagram's inputs")
     pred = scorer.predict(d, keys, period)
     best = min(range(len(keys)), key=lambda i: (pred[i], keys[i]["width"] * keys[i]["height"], i))
-    key = keys[best]
-    board = space.board(d, key, key["t_factories"], period, free_outputs=True)
-    n_t = key["t_factories"]
-    label = (f"{key['cols']}/{key['rows']} {key['c']}x{key['r']} slots, {n_t} T factor{'y' if n_t == 1 else 'ies'} "
-             f"({board['width']}x{board['height']} tiles)")
-    say("board", f"the picker's choice of {len(keys)} safe boards: {label}, "
-                 f"predicted volume {round(math.exp(pred[best]))}")
+    return keys[best], pred[best], len(keys)
 
-    r = core.pack(text, [board], [order], instructions=instructions, route_costs=route_costs,
-                  threads=1, progress=progress, safe=True, t_last=True)
+
+def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs: list[float] | None = None,
+                 progress: Any = None, instructions: bool = True,
+                 report: Callable[..., None] | None = None,
+                 order: str = "greedy", seed: int = 1, given: list[int] | None = None,
+                 order_model: Any = None, board: Json | None = None) -> Json:
+    """Run the safe single pass. ``scorer`` is the board picker
+    (``load_scorer``); ``order`` is one of ``ORDERS`` (``seed`` for random
+    ties, ``given`` for a priority list, ``order_model`` for the learned
+    order); ``route_costs`` the router's cell weights (the built-in learned
+    ones by default). ``board`` (``user_board``) is packed in place of the
+    picker's choice, ``scorer`` then unused; if it is not safe
+    (``safety``), ``summary["unsafe"]`` says why and it is packed with the
+    ordinary rules, which cope better with a tight board but may fail.
+    ``report(step, detail, note)`` hears each step finish (order, width,
+    board). Returns ``{"board", "schedule", "summary"}``."""
+    d = json.loads(diagram) if isinstance(diagram, str) else diagram
+    text = json.dumps(d)
+    say = report or (lambda step, detail, note="": None)
+
+    kind = order
+    order = order_for(d, kind, seed, given, order_model)
+    name = {"greedy": "greedy", "greedy-random": f"greedy with random ties (seed {seed})", "frontier": "frontier",
+            "flow": "flow order", "given": "your priority list", "learned": "learned order"}[kind]
+    say("order", f"{name}, {len(order)} spiders")
+
+    w, need = need_slots(d, order)
+    say("width", f"at most {w} open at once: {need}+ slots")
+
+    if board is not None:
+        unsafe, pred = safety(d, board, need), None
+        n_slots = sum(row.count("S") for row in board["tiles"])
+        key = {"width": board["width"], "height": board["height"], "t_factories": len(board["t_ports"])}
+        n_boards, head = 1, f"your board, {n_slots} slots"
+    else:
+        unsafe = []
+        key, pred, n_boards = _pick(d, scorer, need, period)
+        board = space.board(d, key, key["t_factories"], period, free_outputs=True)
+        head = f"{key['cols']}/{key['rows']} {key['c']}x{key['r']} slots"
+    n_t = key["t_factories"]
+    label = f"{head}, {n_t} T factor{'y' if n_t == 1 else 'ies'} ({board['width']}x{board['height']} tiles)"
+    note = f"Not a safe board, so packing may fail: {'; '.join(unsafe)}." if unsafe else ""
+    say("board", label if pred is None else f"{label}, best of {n_boards} safe boards", note)
+
+    try:
+        r = core.pack(text, [board], [order], instructions=instructions, route_costs=route_costs,
+                      threads=1, progress=progress, safe=not unsafe, t_last=not unsafe)
+    except ValueError as e:
+        if unsafe:
+            raise ValueError(f"packing failed on your board, which is not safe for this order "
+                             f"({'; '.join(unsafe)})") from e
+        raise
     sch = r["schedule"]
     summary = {"label": label, "volume": sch["volume"], "steps": sch["steps"], "order": f"{name} (fixed)",
-               "width": w, "need": need, "boards": len(keys), "board": key,
-               "predicted": math.exp(pred[best]), "t_factories": n_t}
+               "width": w, "need": need, "boards": n_boards, "board": key,
+               "predicted": None if pred is None else math.exp(pred), "t_factories": n_t, "unsafe": unsafe}
     return {"board": board, "schedule": sch, "summary": summary}
