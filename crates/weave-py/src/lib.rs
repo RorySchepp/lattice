@@ -161,6 +161,40 @@ fn trace(
     .to_string())
 }
 
+/// Live counts of a long `pack` or `search`, readable from another thread
+/// while it runs (for a GUI's progress).
+#[pyclass]
+#[derive(Default)]
+struct Progress {
+    inner: std::sync::Arc<packer::Progress>,
+}
+
+#[pymethods]
+impl Progress {
+    #[new]
+    fn new() -> Self {
+        Progress::default()
+    }
+
+    /// `{"queued", "done", "stage", "screened", "searches"}`: packs queued
+    /// and done; for a board search its stage (0: boards packed with the
+    /// greedy order, 1: the finalists with every order), the boards it
+    /// screened and the searches started.
+    fn snapshot(&self) -> std::collections::HashMap<&'static str, u64> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let p = &self.inner;
+        [
+            ("queued", p.queued.load(Relaxed)),
+            ("done", p.done.load(Relaxed)),
+            ("stage", p.stage.load(Relaxed)),
+            ("screened", p.screened.load(Relaxed)),
+            ("searches", p.searches.load(Relaxed)),
+        ]
+        .into_iter()
+        .collect()
+    }
+}
+
 /// The names of the features a learned step-by-step order weighs, in order.
 #[pyfunction]
 fn step_features() -> Vec<&'static str> {
@@ -331,8 +365,13 @@ fn seeds(v: &Value) -> PyResult<Vec<Key>> {
 /// each, in place of the built-in ones). Other keys are refused.
 /// Returns JSON: `{"board", "volume", "summary", "log"}`.
 #[pyfunction]
-#[pyo3(signature = (diagram, options="{}"))]
-fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
+#[pyo3(signature = (diagram, options="{}", progress=None))]
+fn search(
+    py: Python<'_>,
+    diagram: &str,
+    options: &str,
+    progress: Option<PyRef<'_, Progress>>,
+) -> PyResult<String> {
     let d = Diagram::from_json(diagram).map_err(err)?;
     let v = parse(options)?;
     const KEYS: [&str; 8] = [
@@ -368,6 +407,7 @@ fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
                 check_costs(Some(c))?
             }
         },
+        progress: progress.map(|p| p.inner.clone()),
     };
     let r = py.detach(|| board_search::search(&d, &o)).map_err(err)?;
     let bj = r.board().to_json();
@@ -392,7 +432,7 @@ fn search(py: Python<'_>, diagram: &str, options: &str) -> PyResult<String> {
 /// pack as for `place` or null, "jobs": [{"board", "order", "volume",
 /// "steps", "error"}]}`.
 #[pyfunction]
-#[pyo3(signature = (diagram, boards, orders, max_steps=0, route_costs=None, threads=0, prune=true))]
+#[pyo3(signature = (diagram, boards, orders, max_steps=0, route_costs=None, threads=0, prune=true, progress=None))]
 #[allow(clippy::too_many_arguments)]
 fn pack(
     py: Python<'_>,
@@ -403,6 +443,7 @@ fn pack(
     route_costs: Option<Vec<f64>>,
     threads: usize,
     prune: bool,
+    progress: Option<PyRef<'_, Progress>>,
 ) -> PyResult<String> {
     let d = Diagram::from_json(diagram).map_err(err)?;
     let bs: Vec<Board> = boards
@@ -425,6 +466,7 @@ fn pack(
     let base = PlaceOptions {
         max_steps,
         route_costs: check_costs(route_costs)?,
+        progress: progress.map(|p| p.inner.clone()),
         ..PlaceOptions::default()
     };
     let jobs: Vec<(&Board, Order)> = bs
@@ -485,5 +527,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(route_features, m)?)?;
     m.add_function(wrap_pyfunction!(step_features, m)?)?;
     m.add_function(wrap_pyfunction!(trace, m)?)?;
+    m.add_class::<Progress>()?;
     Ok(())
 }

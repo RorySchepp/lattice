@@ -16,7 +16,7 @@
 //!    volume wins; ties go to fewer steps, then the earlier board tried.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::board::Board;
@@ -47,6 +47,8 @@ pub struct SearchOptions {
     /// Learned router costs for every pack (see
     /// [`PlaceOptions::route_costs`]).
     pub route_costs: Option<Vec<f64>>,
+    /// Live counts for a GUI (see [`place::Progress`]).
+    pub progress: Option<Arc<place::Progress>>,
 }
 
 impl SearchOptions {
@@ -55,6 +57,7 @@ impl SearchOptions {
     fn place_options(&self) -> PlaceOptions {
         PlaceOptions {
             route_costs: self.route_costs.clone(),
+            progress: self.progress.clone(),
             ..PlaceOptions::default()
         }
     }
@@ -71,6 +74,7 @@ impl Default for SearchOptions {
             threads: 0,
             seeds: Vec::new(),
             route_costs: None,
+            progress: None,
         }
     }
 }
@@ -291,6 +295,10 @@ fn screen(
 
 /// Run the whole search on a diagram.
 pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
+    if let Some(p) = &o.progress {
+        p.searches.fetch_add(1, Ordering::Relaxed);
+        p.stage.store(0, Ordering::Relaxed);
+    }
     let needs_t = (0..d.n() as u32).any(|v| d.needs_t(v));
     if needs_t && o.t_factories == 0 {
         return Err("the diagram needs T states but there are no T factories".into());
@@ -394,6 +402,12 @@ pub fn search(d: &Diagram, o: &SearchOptions) -> Result<SearchResult, String> {
     // Final: every order on the best boards, all packs in parallel. A pack
     // stops once it must exceed the best volume found so far, which cannot
     // change the winner (a pack that ties or wins is never stopped).
+    if let Some(p) = &o.progress {
+        p.screened.store(candidates.len() as u64, Ordering::Relaxed);
+        p.queued.store(0, Ordering::Relaxed);
+        p.done.store(0, Ordering::Relaxed);
+        p.stage.store(1, Ordering::Relaxed);
+    }
     let mut order: Vec<usize> = (0..candidates.len()).collect();
     order.sort_by_key(|&i| (candidates[i].screen_volume, candidates[i].screen_steps, i));
     order.truncate(o.finalists.max(1));

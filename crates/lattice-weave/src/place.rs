@@ -152,6 +152,19 @@ pub struct TraceStep {
     pub chosen: usize,
 }
 
+/// Live counts of a long run, read from another thread (a GUI's progress):
+/// packs queued and done, and for a board search which stage it is in
+/// (0: packing boards with the greedy order, 1: the finalists with every
+/// order), how many boards it screened and how many searches have started.
+#[derive(Debug, Default)]
+pub struct Progress {
+    pub queued: std::sync::atomic::AtomicU64,
+    pub done: std::sync::atomic::AtomicU64,
+    pub stage: std::sync::atomic::AtomicU64,
+    pub screened: std::sync::atomic::AtomicU64,
+    pub searches: std::sync::atomic::AtomicU64,
+}
+
 /// Spiders kept per [`TraceStep`].
 pub const TRACE_CANDIDATES: usize = 32;
 
@@ -224,6 +237,8 @@ pub struct PlaceOptions {
     /// Record every choice of the next spider ([`Placed::trace`]), for
     /// training a step-by-step policy.
     pub trace: bool,
+    /// Counts packs queued and done ([`pack_all`]).
+    pub progress: Option<std::sync::Arc<Progress>>,
 }
 
 /// The cell features the router's learned costs weigh
@@ -260,6 +275,7 @@ impl Default for PlaceOptions {
             beat: None,
             route_costs: None,
             trace: false,
+            progress: None,
         }
     }
 }
@@ -2879,6 +2895,9 @@ pub fn pack_all(
 ) -> Vec<Result<Placed, String>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let next = AtomicUsize::new(0);
+    if let Some(p) = &base.progress {
+        p.queued.fetch_add(jobs.len() as u64, Ordering::Relaxed);
+    }
     let mut out: Vec<Option<Result<Placed, String>>> = (0..jobs.len()).map(|_| None).collect();
     std::thread::scope(|sc| {
         let handles: Vec<_> = (0..threads.clamp(1, jobs.len().max(1)))
@@ -2894,6 +2913,9 @@ pub fn pack_all(
                             ..base.clone()
                         };
                         let r = place(d, b, &o);
+                        if let Some(p) = &base.progress {
+                            p.done.fetch_add(1, Ordering::Relaxed);
+                        }
                         if let (Some(bt), Ok(p)) = (beat, &r) {
                             bt.fetch_min(p.volume, Ordering::Relaxed);
                         }

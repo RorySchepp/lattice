@@ -83,7 +83,7 @@ def place(diagram: Json | str, board: Json | str, order: str = "all", given: lis
 
 def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[int]] | None = None,
          instructions: bool = True, max_steps: int = 0, route_costs: list[float] | None = None,
-         threads: int = 0, prune: bool = True) -> Json:
+         threads: int = 0, prune: bool = True, progress: Any = None) -> Json:
     """Pack the diagram on every board with every order (default: the
     portfolio), in parallel threads (0: one per core), and keep the
     smallest volume (ties: fewer steps, fewer cells, then the earlier board
@@ -96,7 +96,7 @@ def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[
     orders = portfolio() if orders is None else orders
     r = json.loads(_core.pack(_text(diagram), [_text(b) for b in boards], json.dumps(orders), max_steps,
                               None if route_costs is None else [float(x) for x in route_costs],
-                              threads, prune))
+                              threads, prune, progress))
     if r["volume"] is None:
         why = "; ".join(sorted({j["error"] for j in r["jobs"] if j["error"]})[:3])
         raise ValueError(f"no board and order fit ({why})")
@@ -132,8 +132,9 @@ def compile(diagram: Json | str, board: Json | None = None, order: str | list[in
     route = {k: options[k] for k in ("route_costs", "step_weights") if options.get(k) is not None}
     if policy is not None:
         from .order_model.order import place_with
+        prog = {"progress": options["progress"]} if options.get("progress") is not None else {}
         sch = place_with(diagram, board, policy, len(board["t_ports"]), options.get("period", 10),
-                         instructions, **route)
+                         instructions, **route, **prog)
     elif isinstance(order, list):
         sch = place(diagram, board, given=order, instructions=instructions, **route)
     else:
@@ -166,13 +167,16 @@ def search(diagram: Json | str, instructions: bool = True, **options: Any) -> Js
     max_width, max_height, finalists, threads, route_costs (as for
     ``place``), seeds (boards
     to start the walk from, ``[{"cols", "rows", "c", "r"}, ...]``, in place
-    of the built-in ones; see ``board_model.picker``).
+    of the built-in ones; see ``board_model.picker``), progress (a
+    ``_core.Progress``, for live counts).
     Returns {"board", "schedule", "summary"}."""
     text = _text(diagram)
+    options = dict(options)
+    progress = options.pop("progress", None)
     if options.get("t_factories") == "auto":
-        r = _search_auto(text, options)
+        r = _search_auto(text, options, progress)
     else:
-        r = json.loads(_core.search(text, json.dumps(options)))
+        r = json.loads(_core.search(text, json.dumps(options), progress))
     sch = schedule_file(r["volume"]) if instructions else r["volume"]
     sch["orders"] = r["log"]
     return {"board": r["board"], "schedule": sch, "summary": r["summary"]}
@@ -213,7 +217,7 @@ def nothing_fits(e: ValueError) -> bool:
     return any(x in str(e) for x in ("no board could be packed", "fits no board of the family"))
 
 
-def _search_auto(text: str, options: Json) -> Json:
+def _search_auto(text: str, options: Json, progress: Any = None) -> Json:
     """The board search at several T factory counts (``_walk_counts``), the
     smallest volume kept. The summary's ``auto_t`` holds each count's volume.
     A diagram with no T is searched once, with no factories."""
@@ -222,7 +226,7 @@ def _search_auto(text: str, options: Json) -> Json:
 
     def volume_at(t: int) -> int | None:
         try:
-            runs[t] = json.loads(_core.search(text, json.dumps({**options, "t_factories": t})))
+            runs[t] = json.loads(_core.search(text, json.dumps({**options, "t_factories": t}), progress))
         except ValueError as e:
             if not nothing_fits(e):
                 raise
@@ -231,7 +235,7 @@ def _search_auto(text: str, options: Json) -> Json:
         return runs[t]["summary"]["volume"]
 
     if not needs_t(text):
-        return json.loads(_core.search(text, json.dumps({**options, "t_factories": 0})))
+        return json.loads(_core.search(text, json.dumps({**options, "t_factories": 0}), progress))
     got = _walk_counts(volume_at)
     best = _best_count(got)
     if best is None:

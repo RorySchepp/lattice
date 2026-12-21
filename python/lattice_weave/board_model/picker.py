@@ -211,7 +211,7 @@ def pack_top(diagram: Json | str, picker: "ModelPicker", k: int, instructions: b
     boards = [space.board(d, key, key["t_factories"], period) for key in keys]
     valid = [i for i, b in enumerate(boards) if b is not None]
     orders = core.portfolio()
-    route = {x: options[x] for x in ("route_costs",) if options.get(x) is not None}
+    route = {x: options[x] for x in ("route_costs", "progress") if options.get(x) is not None}
     try:
         r = core.pack(d, [boards[i] for i in valid], orders, instructions=instructions,
                       threads=options.get("threads", 0), **route)

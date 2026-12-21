@@ -233,10 +233,15 @@ def extract(g: zx.Graph, flow: tuple[dict, dict]) -> dict[str, Any]:
     return diagram
 
 
-def circuit_to_diagram(circuit: zx.Circuit, level: str = "fusion", name: str | None = None) -> dict[str, Any]:
-    """Simplify, compute gflow, and return the verified diagram dict."""
+def circuit_to_diagram(circuit: zx.Circuit, level: str = "fusion", name: str | None = None,
+                       report: Any = None) -> dict[str, Any]:
+    """Simplify, compute gflow, and return the verified diagram dict.
+    ``report(step, detail)``, if given, is called as the ZX simplification
+    (``"zx"``) and the flow (``"flow"``) finish."""
     used, fallback = level, None
     g = simplify(circuit, level)
+    if report:
+        report("zx", f"{g.num_vertices()} vertices, {g.num_edges()} edges at {level} level")
     flow = _gflow(g)
     if flow is None and level == "clifford":
         fallback = "no XY-plane gflow at clifford level; fell back to fusion"
@@ -250,6 +255,8 @@ def circuit_to_diagram(circuit: zx.Circuit, level: str = "fusion", name: str | N
     fixed_flow = _gflow(fixed)
     if fixed_flow is not None:
         g, flow = fixed, fixed_flow
+    if report:
+        report("flow", "XY-plane gflow found" + (f" ({fallback})" if fallback else ""))
     d = extract(g, flow)
     d["level"] = used
     d["requested_level"] = level

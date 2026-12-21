@@ -192,3 +192,50 @@ def test_gui_finds_the_repository_models():
     s = serve.App(None).state({})
     assert all(s["model_files"].values())
     assert all(s[k] for k in ("model", "order_model", "step_weights", "route_costs"))
+
+
+@pytest.mark.parametrize("source,board,order", [
+    ({"kind": "random", "random": [3, 20, 5], "level": "fusion"}, {"kind": "search", "t_factories": "auto"}, "all"),
+    ({"kind": "qasm", "qasm": 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\nh q[0];\ncx q[0],q[1];\nt q[1];\n',
+      "name": "bell-t", "level": "clifford"}, {"kind": "search", "t_factories": 2, "finalists": 1}, "greedy"),
+    ({"kind": "fixture", "name": "fusion-q4-s1"},
+     {"kind": "family", "cols": "single", "rows": "single", "c": 6, "r": 3, "t_factories": 2}, "shuffled-7"),
+])
+def test_gui_compile_job_reports_every_step(source, board, order):
+    import time
+
+    from lattice_weave import serve
+    app = serve.App(FIXTURES)
+    j = app.start({"source": source, "board": board, "order": order, "check": True})["job"]
+    for _ in range(1200):
+        v = app.progress({"job": j})
+        if v["finished"]:
+            break
+        time.sleep(0.05)
+    assert v["finished"] and v["error"] is None, v["error"]
+    states = {s["key"]: s for s in v["steps"]}
+    assert list(states) == [k for k, _ in serve.STEPS]
+    for k, s in states.items():
+        assert s["state"] == "done", (k, s)
+        assert s["detail"], k
+    assert v["run"]["check"]["findings"] == 0
+    assert v["run"]["replay"]["status"] in ("equal", "too large")
+    assert v["board"] and v["diagram"]
+
+
+def test_gui_compile_job_error_marks_the_step():
+    import time
+
+    from lattice_weave import serve
+    app = serve.App(FIXTURES)
+    j = app.start({"source": {"kind": "qasm", "qasm": "not qasm", "level": "fusion"},
+                   "board": {"kind": "search"}, "order": "all"})["job"]
+    for _ in range(400):
+        v = app.progress({"job": j})
+        if v["finished"]:
+            break
+        time.sleep(0.05)
+    assert v["error"]
+    assert any(s["state"] == "error" for s in v["steps"])
+    with pytest.raises(serve.ApiError):
+        app.start({"source": {"kind": "bad"}})

@@ -85,6 +85,21 @@ main .bar .seg { margin: 0; flex: none; }
 main .bar .seg button { padding: 3px 12px; white-space: nowrap; }
 main .bar a { color: var(--accent); margin-left: auto; white-space: nowrap; }
 iframe { flex: 1; border: 0; width: 100%; background: var(--paper); }
+.chip { margin-left: auto; font-size: 10px; letter-spacing: .04em; border-radius: 9px; padding: 0 7px; text-transform: none; font-weight: 600; }
+.chip:empty { display: none; }
+.chip.running, .chip.waiting { color: var(--accent); background: var(--accent-soft); }
+.chip.done { color: var(--good); border: 1px solid currentColor; }
+.chip.skipped { color: var(--ink-3); border: 1px solid currentColor; }
+.chip.error { color: var(--bad); border: 1px solid currentColor; }
+section.step.active { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.prog { margin-top: 6px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.prog:empty { display: none; }
+details { margin-top: 8px; }
+details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; }
+details[open] summary { margin-bottom: 4px; }
+ol.sub { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 12px; }
+.seed { display: flex; gap: 4px; } .seed input { flex: 1; min-width: 0; }
+.seed button.dice { margin: 0; padding: 3px 7px; font-size: 11px; white-space: nowrap; flex: none; }
 #status { position: fixed; right: 16px; bottom: 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px;
           padding: 9px 13px; max-width: 460px; box-shadow: var(--shadow); display: none; white-space: pre-wrap; }
 #status.err { border-color: var(--bad); }
@@ -97,8 +112,8 @@ iframe { flex: 1; border: 0; width: 100%; background: var(--paper); }
     <div><h1>Lattice Weave</h1><p>ZX spiders woven into lattice-surgery spacetime</p></div>
   </div>
 
-  <section>
-    <h2><span class="n">1</span>Circuit</h2>
+  <section class="step" data-step="input">
+    <h2><span class="n">1</span>Circuit<span class="chip" id="chip-input"></span></h2>
     <div class="seg" data-tabs="circ">
       <button data-pane="c-example" class="on">Example</button>
       <button data-pane="c-qasm">QASM</button>
@@ -126,106 +141,151 @@ h q[2];
       <div class="row">
         <div><label>Qubits</label><input type="number" id="r-q" value="4" min="1" max="40"></div>
         <div><label>Depth</label><input type="number" id="r-d" value="30" min="1"></div>
-        <div><label>Seed</label><input type="number" id="r-s" value="1" min="0"></div>
+        <div><label>Seed</label><div class="seed"><input type="number" id="r-s" value="1" min="0"><button type="button" class="dice" data-seed="r-s" title="Pick a new random seed">New seed</button></div></div>
       </div>
     </div>
     <div class="pane" id="c-file">
       <input type="file" id="diagram-file" accept=".json">
     </div>
-    <div id="compile-opts">
+    <div class="prog" id="prog-input"></div>
+  </section>
+
+  <section class="step" data-step="zx">
+    <h2><span class="n">2</span>ZX simplification<span class="chip" id="chip-zx"></span></h2>
+    <div id="zx-opts">
       <label>Simplification</label><select id="level"><option value="fusion">fusion</option><option value="clifford">clifford</option></select>
-      <label class="check"><input type="checkbox" id="check-matrix"> Check the diagram against the circuit's matrix (8 qubits or fewer)</label>
+      <details><summary>More options</summary>
+        <label class="check"><input type="checkbox" id="check-matrix"> Check the diagram against the circuit's matrix (8 qubits or fewer)</label>
+      </details>
     </div>
+    <div class="info" id="zx-given" hidden>A diagram file is already simplified.</div>
+    <div class="prog" id="prog-zx"></div>
+  </section>
+
+  <section class="step" data-step="flow">
+    <h2><span class="n">3</span>Flow<span class="chip" id="chip-flow"></span></h2>
+    <div class="info">PyZX finds an XY-plane gflow, which sets the order spiders may be measured in. Qubits that only pass through are moved onto one tile when a gflow remains. Nothing to set here.</div>
+    <div class="prog" id="prog-flow"></div>
     <div class="info" id="diagram-info"></div>
   </section>
 
-  <section>
-    <h2><span class="n">2</span>Board</h2>
-    <select id="b-kind" aria-label="Board">
+  <section class="step" data-step="boards">
+    <h2><span class="n">4</span>Pick boards<span class="chip" id="chip-boards"></span></h2>
+    <select id="b-kind" aria-label="Board picker">
       <option value="search" selected>Board search (smallest packed volume)</option>
       <option value="model">Learned board picker (trained model)</option>
       <option value="family">Fixed board</option>
     </select>
-    <div class="pane" id="b-search">
-      <div class="info">Walks board sizes and patterns from small boards, packing each greedily, then gives the best few every order and keeps the smallest volume. Qubits that only pass through are tried both on one fixed tile and with separate input and output tiles.</div>
-      <div class="row">
-        <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
-        <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
+    <details id="b-more"><summary>More options</summary>
+      <div class="pane" id="b-search">
+        <div class="info">Walks board sizes and patterns from small boards, packing each greedily; the best few go on to every order. Qubits that only pass through are tried both on one fixed tile and with separate input and output tiles.</div>
+        <div class="row">
+          <div><label>Max width</label><input type="number" id="s-w" min="3" placeholder="none"></div>
+          <div><label>Max height</label><input type="number" id="s-h" min="3" placeholder="none"></div>
+        </div>
       </div>
-    </div>
-    <div class="pane" id="b-model">
-      <div class="info">A trained model (<code>weave-board-train</code>, <code>models/board/board-cost.pt</code>, or the graph network that reads the whole diagram, <code>weave-board-graph-train</code>, <code>models/board/board-graph.pt</code>) scores every board from the diagram and proposes the best few; the board search starts from those instead of its own small boards, then walks and packs as usual. Needs PyTorch on this machine.</div>
-      <div><label for="m-path">Model file</label><select id="m-path" title="The files in models/board (weave serve --models DIR for another models folder)."></select><input type="text" id="m-path-other" hidden style="margin-top:6px" placeholder="/path/to/board-cost.pt" aria-label="Path of another file" title="A checkpoint on the machine running weave serve."></div>
-      <div class="row">
-        <div><label>Boards proposed</label><input type="number" id="m-k" value="3" min="1" max="20"></div>
-        <div><label>Max width</label><input type="number" id="m-w" min="3" placeholder="none"></div>
-        <div><label>Max height</label><input type="number" id="m-h" min="3" placeholder="none"></div>
+      <div class="pane" id="b-model">
+        <div class="info">A trained model (<code>models/board/board-cost.pt</code>, or the graph network that reads the whole diagram, <code>models/board/board-graph.pt</code>) scores every board and proposes the best few; the board search starts from those, then walks and packs as usual. Needs PyTorch on this machine.</div>
+        <div><label for="m-path">Model file</label><select id="m-path" title="The files in models/board (weave serve --models DIR for another models folder)."></select><input type="text" id="m-path-other" hidden style="margin-top:6px" placeholder="/path/to/board-cost.pt" aria-label="Path of another file" title="A checkpoint on the machine running weave serve."></div>
+        <div class="row">
+          <div><label>Boards proposed</label><input type="number" id="m-k" value="3" min="1" max="20"></div>
+          <div><label>Max width</label><input type="number" id="m-w" min="3" placeholder="none"></div>
+          <div><label>Max height</label><input type="number" id="m-h" min="3" placeholder="none"></div>
+        </div>
+        <div><label>Auto T factories: choose from</label><input type="text" id="m-t" placeholder="1,2,4,8,16" title="With T factories on Auto, the model picks the count of its best board among these."></div>
+        <label class="check"><input type="checkbox" id="m-nowalk"> Pack only the proposed boards (skip the walk; each gets every order)</label>
       </div>
-      <div><label>Auto T factories: choose from</label><input type="text" id="m-t" placeholder="1,2,4,8,16" title="With T factories on Auto, the model picks the count of its best board among these."></div>
-      <label class="check"><input type="checkbox" id="m-nowalk"> Pack only the proposed boards (skip the walk; each gets every order)</label>
-    </div>
-    <div class="row" id="b-search-opts">
-      <div><label>Finalists</label><input type="number" id="s-fin" value="3" min="1" title="Boards packed with every order at the end of the walk."></div>
-      <div><label>Threads</label><input type="number" id="s-thr" value="0" min="0" title="0: one per core. One thread makes the search exactly repeatable."></div>
-    </div>
-    <div class="pane" id="b-family">
-      <div class="row">
-        <div><label>Columns</label><select id="b-cols"><option>single</option><option>paired</option></select></div>
-        <div><label>Rows</label><select id="b-rows"><option>single</option><option>paired</option></select></div>
+      <div class="row" id="b-search-opts">
+        <div><label>Finalists</label><input type="number" id="s-fin" value="3" min="1" title="Boards packed with every order at the end of the walk."></div>
+        <div><label>Threads</label><input type="number" id="s-thr" value="0" min="0" title="0: one per core. One thread makes the search exactly repeatable."></div>
       </div>
-      <div class="row">
-        <div><label>Slot columns</label><input type="number" id="b-c" value="8" min="1"></div>
-        <div><label>Slot rows</label><input type="number" id="b-r" value="4" min="1"></div>
+      <div class="pane" id="b-family">
+        <div class="row">
+          <div><label>Columns</label><select id="b-cols"><option>single</option><option>paired</option></select></div>
+          <div><label>Rows</label><select id="b-rows"><option>single</option><option>paired</option></select></div>
+        </div>
+        <div class="row">
+          <div><label>Slot columns</label><input type="number" id="b-c" value="8" min="1"></div>
+          <div><label>Slot rows</label><input type="number" id="b-r" value="4" min="1"></div>
+        </div>
       </div>
-    </div>
-    <div class="row" id="b-factory">
-      <div><label>T factories</label><select id="b-t-mode" title="Auto picks the count with the smallest volume; each factory counts as 15 tiles.">
-        <option value="auto" selected>Auto (smallest volume)</option><option value="set">Set the number</option></select></div>
-      <div id="b-t-set" hidden><label>Number</label><input type="number" id="b-t" value="8" min="0" title="Each feeds a port tile on the board's edge."></div>
-      <div><label>Steps per T state</label><input type="number" id="b-period" value="10" min="1" title="A T factory holds one state; it is full this many steps after it was last used."></div>
-    </div>
+      <div class="row" id="b-factory">
+        <div><label>T factories</label><select id="b-t-mode" title="Auto picks the count with the smallest volume; each factory counts as 15 tiles.">
+          <option value="auto" selected>Auto (smallest volume)</option><option value="set">Set the number</option></select></div>
+        <div id="b-t-set" hidden><label>Number</label><input type="number" id="b-t" value="8" min="0" title="Each feeds a port tile on the board's edge."></div>
+        <div><label>Steps per T state</label><input type="number" id="b-period" value="10" min="1" title="A T factory holds one state; it is full this many steps after it was last used."></div>
+      </div>
+    </details>
+    <div class="prog" id="prog-boards"></div>
     <div class="info" id="board-info"></div>
     <pre class="board" id="board-text" hidden></pre>
     <div id="search-table"></div>
   </section>
 
-  <section>
-    <h2><span class="n">3</span>Packing</h2>
-    <div class="row">
-      <div><label>Order</label><select id="order">
-        <option value="all">Every order, keep the best</option>
-        <option value="greedy">Greedy</option>
-        <option value="frontier">Frontier</option>
-        <option value="index">Index</option>
-        <option value="shuffled">Shuffled</option>
-        <option value="given">Priority list (spider ids)</option>
-        <option value="model">Learned order (trained model)</option>
-        <option value="learned">Learned step-by-step order (tuned weights)</option>
-      </select></div>
-      <div id="seed-row" style="flex:0 0 76px" hidden><label>Seed</label><input type="number" id="seed" value="1" min="1"></div>
-    </div>
-    <div id="given-row" hidden><label>Spider ids, first placed first</label><input type="text" id="given" placeholder="4,0,2,1,3" title="Spiders not listed come after, by id."></div>
-    <div id="step-model" hidden>
-      <div class="info">Before each placement, every waiting spider is scored from the packer's current state with tuned weights (<code>weave-route-tune --what step</code>), and the lowest goes first. Needs no PyTorch.</div>
-      <div><label for="st-path">Weights file</label><select id="st-path" title="The files in models/step (weave serve --models DIR for another models folder)."></select><input type="text" id="st-path-other" hidden style="margin-top:6px" placeholder="/path/to/step.json" aria-label="Path of another file" title="A weights file on the machine running weave serve."></div>
-    </div>
-    <div><label>Routing</label><select id="routing">
-      <option value="shortest">Shortest paths</option>
-      <option value="learned">Learned weights (tuned router)</option>
-    </select></div>
-    <div id="route-model" hidden>
-      <div class="info">Seven tuned weights (<code>weave-route-tune</code>) price the cells a path crosses, such as high layers and crowded spots, and the router takes the cheapest path. Used for the board search and the packing.</div>
-      <div><label for="rt-path">Weights file</label><select id="rt-path" title="The files in models/route (weave serve --models DIR for another models folder)."></select><input type="text" id="rt-path-other" hidden style="margin-top:6px" placeholder="/path/to/route.json" aria-label="Path of another file" title="A weights file on the machine running weave serve."></div>
-    </div>
-    <div id="order-model" hidden>
-      <div class="info">A trained order model (<code>weave-order-train</code>) or step network (<code>weave-step-train</code>, <code>models/order/step-net.pt</code>) orders the spiders; the board is packed with its most likely order and as many more drawn from it as asked, and the smallest volume is kept. Needs PyTorch on this machine.</div>
-      <div class="row">
-        <div><label for="o-path">Model file</label><select id="o-path" title="The files in models/order (weave serve --models DIR for another models folder)."></select><input type="text" id="o-path-other" hidden style="margin-top:6px" placeholder="/path/to/order.pt" aria-label="Path of another file" title="A checkpoint on the machine running weave serve."></div>
-        <div style="flex:0 0 110px"><label>Extra orders</label><input type="number" id="o-samples" value="0" min="0" max="64" title="Orders drawn from the model on top of its most likely one."></div>
+  <section class="step" data-step="orders">
+    <h2><span class="n">5</span>Pick spider orders<span class="chip" id="chip-orders"></span></h2>
+    <select id="order" aria-label="Spider orders">
+      <option value="all">Every built-in order, keep the best</option>
+      <option value="greedy">Greedy</option>
+      <option value="frontier">Frontier</option>
+      <option value="index">Index</option>
+      <option value="shuffled">Shuffled (random ties)</option>
+      <option value="given">Priority list (spider ids)</option>
+      <option value="model">Learned order (order model or step network)</option>
+      <option value="learned">Learned step-by-step order (tuned weights)</option>
+    </select>
+    <details id="o-more"><summary>More options</summary>
+      <div id="seed-row" hidden><label>Seed</label><div class="seed"><input type="number" id="seed" value="1" min="1"><button type="button" class="dice" data-seed="seed" title="Pick a new random seed">New seed</button></div></div>
+      <div id="given-row" hidden><label>Spider ids, first placed first</label><input type="text" id="given" placeholder="4,0,2,1,3" title="Spiders not listed come after, by id."></div>
+      <div id="step-model" hidden>
+        <div class="info">Before each placement, every waiting spider is scored from the packer's current state with tuned weights (<code>weave-route-tune --what step</code>), and the lowest goes first. Needs no PyTorch.</div>
+        <div><label for="st-path">Weights file</label><select id="st-path" title="The files in models/step (weave serve --models DIR for another models folder)."></select><input type="text" id="st-path-other" hidden style="margin-top:6px" placeholder="/path/to/step.json" aria-label="Path of another file" title="A weights file on the machine running weave serve."></div>
       </div>
-    </div>
-    <label class="check" style="margin-top:10px"><input type="checkbox" id="auto-check" checked> Check each schedule (volume checker and replay against the circuit)</label>
-    <button id="compile" class="primary" style="margin-top:10px;width:100%">Compile</button>
+      <div id="order-model" hidden>
+        <div class="info">A trained order model (<code>models/order/order.pt</code>) or step network (<code>models/order/step-net.pt</code>) orders the spiders; the board is packed with its best guess and as many more drawn from it as asked, and the smallest volume is kept. Needs PyTorch on this machine.</div>
+        <div class="row">
+          <div><label for="o-path">Model file</label><select id="o-path" title="The files in models/order (weave serve --models DIR for another models folder)."></select><input type="text" id="o-path-other" hidden style="margin-top:6px" placeholder="/path/to/order.pt" aria-label="Path of another file" title="A checkpoint on the machine running weave serve."></div>
+          <div style="flex:0 0 110px"><label>Extra orders</label><input type="number" id="o-samples" value="0" min="0" max="64" title="Orders drawn from the model on top of its best guess."></div>
+        </div>
+      </div>
+      <div class="info" id="o-none">The chosen orders have no more options.</div>
+    </details>
+    <div class="prog" id="prog-orders"></div>
+  </section>
+
+  <section class="step" data-step="pack">
+    <h2><span class="n">6</span>Pack<span class="chip" id="chip-pack"></span></h2>
+    <ol class="sub">
+      <li>Choose the next spider, by the order or by the step scores</li>
+      <li>Place it on the board</li>
+      <li>Route its wires</li>
+    </ol>
+    <div class="info">Every board is packed with every order, in parallel.</div>
+    <label>Routing</label><select id="routing">
+      <option value="shortest">Shortest paths</option>
+      <option value="learned">Learned router weights</option>
+    </select>
+    <details id="r-more"><summary>More options</summary>
+      <div id="route-model">
+        <div class="info">Seven tuned weights (<code>weave-route-tune</code>) price the cells a path crosses, such as high layers and crowded spots, and the router takes the cheapest path. Used for the board search and the packing.</div>
+        <div><label for="rt-path">Weights file</label><select id="rt-path" title="The files in models/route (weave serve --models DIR for another models folder)."></select><input type="text" id="rt-path-other" hidden style="margin-top:6px" placeholder="/path/to/route.json" aria-label="Path of another file" title="A weights file on the machine running weave serve."></div>
+      </div>
+      <div class="info" id="r-none">Shortest paths have no more options.</div>
+    </details>
+    <div class="prog" id="prog-pack"></div>
+  </section>
+
+  <section class="step" data-step="keep">
+    <h2><span class="n">7</span>Keep the smallest<span class="chip" id="chip-keep"></span></h2>
+    <div class="info">Of every pack, the smallest volume is kept (ties: fewer steps, then fewer cells).</div>
+    <div class="prog" id="prog-keep"></div>
+  </section>
+
+  <section class="step" data-step="check">
+    <h2><span class="n">8</span>Check<span class="chip" id="chip-check"></span></h2>
+    <label class="check"><input type="checkbox" id="auto-check" checked> Check the schedule (volume checker and replay against the circuit)</label>
+    <div class="prog" id="prog-check"></div>
+    <button id="compile" class="primary" style="margin-top:12px;width:100%">Compile</button>
   </section>
 
   <section>
@@ -271,15 +331,24 @@ async function busy(btn, label, fn) {
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 
 // ---------------------------------------------------------------- tabs
+const circPane = () => document.querySelector('[data-tabs="circ"] button.on').dataset.pane;
+function showCircuitKind() {
+  const given = circPane() === "c-example" || circPane() === "c-file";
+  $("zx-opts").hidden = given; $("zx-given").hidden = !given;
+}
 document.querySelectorAll("[data-tabs]").forEach((t) => {
   t.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     t.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
     t.parentElement.querySelectorAll(":scope > .pane").forEach((p) => p.classList.toggle("on", p.id === b.dataset.pane));
-    $("compile-opts").style.display = b.dataset.pane === "c-qasm" || b.dataset.pane === "c-random" ? "" : "none";
+    showCircuitKind();
   });
 });
-$("compile-opts").style.display = "none";
+showCircuitKind();
+// A new random seed in the field a "New seed" button names.
+document.querySelectorAll("button[data-seed]").forEach((b) => {
+  b.onclick = () => { const el = $(b.dataset.seed); el.value = 1 + Math.floor(Math.random() * 2147483646); el.dispatchEvent(new Event("change")); };
+});
 
 // ---------------------------------------------------------------- state
 // A model dropdown: the folder's files, the startup default if it is from
@@ -331,20 +400,17 @@ $("diagram-file").onchange = async (e) => {
   const f = e.target.files[0];
   diagramFile = f ? { name: f.name.replace(/\.json$/, ""), text: await f.text() } : null;
 };
-/// The circuit's diagram, from the settings of step 1 (compiled if it is QASM or random).
-async function circuitDiagram() {
-  const pane = document.querySelector('[data-tabs="circ"] button.on').dataset.pane;
-  if (pane === "c-example") return api("fixture", { name: $("fixture").value });
+/// Where the diagram comes from, as steps 1 and 2 set it.
+function circuitSource() {
+  const pane = circPane();
+  if (pane === "c-example") return { kind: "fixture", name: $("fixture").value };
   if (pane === "c-file") {
     if (!diagramFile) throw new Error("Choose a diagram file first.");
-    return api("diagram", diagramFile);
+    return { kind: "file", ...diagramFile };
   }
-  const args = { level: $("level").value, check_matrix: $("check-matrix").checked };
-  if (pane === "c-random") args.random = [+$("r-q").value, +$("r-d").value, +$("r-s").value];
-  else { args.qasm = $("qasm").value; args.name = $("qasm-name").value; }
-  const d = await api("compile", args);
-  if (d.message) status(d.message);
-  return d;
+  const src = { level: $("level").value, check_matrix: $("check-matrix").checked };
+  if (pane === "c-random") return { kind: "random", random: [+$("r-q").value, +$("r-d").value, +$("r-s").value], ...src };
+  return { kind: "qasm", qasm: $("qasm").value, name: $("qasm-name").value, ...src };
 }
 
 // ---------------------------------------------------------------- board
@@ -385,7 +451,7 @@ function showTMode() {
 }
 $("b-t-mode").onchange = showTMode; showTMode();
 function showBoard(r) {
-  let msg = (r.label ? `Board search: <b>${esc(r.label)}</b>` : `<b>${r.width}×${r.height}</b>`) + ` · ${r.slots} slots`;
+  let msg = (r.label ? `Board: <b>${esc(r.label)}</b>` : `<b>${r.width}×${r.height}</b>`) + ` · ${r.slots} slots`;
   if (r.picker) {
     const keys = r.picker.proposed.map((k) => `${k.cols[0]}/${k.rows[0]} ${k.c}×${k.r}`).join(", ") || "none";
     msg += `<br>Learned picker proposed: <b>${esc(keys)}</b>` +
@@ -396,7 +462,6 @@ function showBoard(r) {
     Object.entries(r.search.auto_t.volumes).map(([t, v]) => `${t}: ${v ?? "did not fit"}`).join(", ") + ")";
   else if (!r.search && autoT()) msg += ` · auto chose <b>${r.board.t_ports.length}</b> T factories`;
   if (r.problems.length) msg += ` · <span class="err">invalid: ${esc(r.problems[0])}</span>`;
-  if (r.search) msg += ` · best packing <b>${r.search.steps}</b> layers, volume <b>${r.search.volume}</b>` + (r.seconds ? ` (${r.seconds.toFixed(1)} s)` : "");
   $("board-info").innerHTML = msg;
   $("board-text").textContent = r.text; $("board-text").hidden = false;
   if (!r.search) { $("search-table").innerHTML = ""; return; }
@@ -408,37 +473,63 @@ function showBoard(r) {
     `</table><div class="info">${sm.candidates.length} boards packed; the 8 smallest by volume. Finalists got every order; the chosen board is highlighted.</div>`;
 }
 
-// ---------------------------------------------------------------- compile
-$("order").onchange = () => {
-  $("seed-row").hidden = $("order").value !== "shuffled";
-  $("order-model").hidden = $("order").value !== "model";
-  $("given-row").hidden = $("order").value !== "given";
-  $("step-model").hidden = $("order").value !== "learned";
+// ---------------------------------------------------------------- orders and routing
+function showOrder() {
+  const v = $("order").value;
+  $("seed-row").hidden = v !== "shuffled";
+  $("order-model").hidden = v !== "model";
+  $("given-row").hidden = v !== "given";
+  $("step-model").hidden = v !== "learned";
+  $("o-none").hidden = ["shuffled", "model", "given", "learned"].includes(v);
+  if (!$("o-none").hidden) $("o-more").open = false; else $("o-more").open = true;
+}
+$("order").onchange = showOrder; showOrder();
+const showRouting = () => {
+  const l = $("routing").value === "learned";
+  $("route-model").hidden = !l; $("r-none").hidden = l;
 };
-const showRouting = () => { $("route-model").hidden = $("routing").value !== "learned"; };
 $("routing").onchange = showRouting; showRouting();
+
+// ---------------------------------------------------------------- progress
+const STATE_TEXT = { pending: "", running: "working", waiting: "waiting", done: "done", skipped: "skipped", error: "failed" };
+function showProgress(steps) {
+  for (const s of steps) {
+    const chip = $(`chip-${s.key}`);
+    chip.className = `chip ${s.state}`; chip.textContent = STATE_TEXT[s.state] ?? s.state;
+    $(`prog-${s.key}`).textContent = s.detail || "";
+    document.querySelector(`section[data-step="${s.key}"]`).classList.toggle("active", s.state === "running");
+  }
+}
+function resetProgress() {
+  showProgress(["input", "zx", "flow", "boards", "orders", "pack", "keep", "check"].map((key) => ({ key, state: "pending", detail: "" })));
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------------------------------------------------------------- compile
 $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
-  clearBoard();
-  status("Compiling the circuit…", false, true);
-  const d = await circuitDiagram();
-  showDiagram(d);
-  status(($("order").value === "model" ? "Packing with the learned order… " : "") +
-    ({ search: "Searching boards and packing…", model: "Proposing boards with the model, then searching and packing…" }[$("b-kind").value] || "Packing…"), false, true);
+  clearBoard(); resetProgress(); $("diagram-info").textContent = "";
   const ov = $("order").value;
   let order = ov === "shuffled" ? `shuffled-${Math.max(1, +$("seed").value)}` : ov;
   if (ov === "given") {
     order = $("given").value.split(",").map((x) => x.trim()).filter((x) => x !== "").map(Number);
     if (!order.length || order.some((x) => !Number.isInteger(x) || x < 0)) throw new Error("Give the priority list as spider ids, comma-separated.");
   }
-  const args = { diagram: d.id, board: boardArgs(), routing: $("routing").value };
+  const args = { source: circuitSource(), board: boardArgs(), routing: $("routing").value, order, check: $("auto-check").checked };
   if (args.routing === "learned") args.route_costs = modelPath("rt-path");
-  const extra = order === "model" ? { order_model: modelPath("o-path"), samples: Math.max(0, +$("o-samples").value || 0) }
-    : order === "learned" ? { step_weights: modelPath("st-path") } : {};
-  const r = await api("run", { ...args, order, ...extra });
-  S.selected = [r.id];
-  await refresh(); view();
-  api("board", args).then(showBoard).catch(() => {});
-  if ($("auto-check").checked) await check(r.id);
+  if (ov === "model") Object.assign(args, { order_model: modelPath("o-path"), samples: Math.max(0, +$("o-samples").value || 0) });
+  if (ov === "learned") args.step_weights = modelPath("st-path");
+  const { job } = await api("start", args);
+  let p;
+  for (;;) {
+    p = await api("progress", { job });
+    showProgress(p.steps);
+    if (p.diagram) showDiagram(p.diagram);
+    if (p.finished) break;
+    await sleep(250);
+  }
+  if (p.board) showBoard(p.board);
+  if (p.run) { S.selected = [p.run.id]; await refresh(); view(); }
+  if (p.error) throw new Error(p.error);
 });
 async function check(id) {
   status("Checking: block rules, order, meaning, and replaying the schedule against the circuit…", false, true);
@@ -469,7 +560,7 @@ function checkBadge(r) {
 }
 function drawRuns() {
   const ul = $("runs");
-  if (!S.runs.length) { ul.innerHTML = `<li class="empty-runs" style="display:block">No schedules yet. Set steps 1 to 3 and press Compile. Select a schedule to view it; in Layers, two are shown side by side.</li>`; return; }
+  if (!S.runs.length) { ul.innerHTML = `<li class="empty-runs" style="display:block">No schedules yet. Set steps 1 to 8 and press Compile. Select a schedule to view it; in Layers, two are shown side by side.</li>`; return; }
   ul.innerHTML = S.runs.slice().reverse().map((r) => {
     const sel = S.selected.includes(r.id);
     const used = r.volume && r.cells_used != null ? Math.round((100 * r.cells_used) / (r.width * r.height * r.steps)) : null;

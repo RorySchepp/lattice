@@ -39,3 +39,13 @@ weave place "$F/fusion-q4-s0.json" --board "$out/square-board.json" --order gree
 weave viz "$out/fusion-q4-s0.json" "$out/cmp-b.json" -o "$out/compare.html" >/dev/null
 pages+=("$out/compare.html")
 node "$root/tools/check.js" "${pages[@]}"
+# The GUI: a few compiles through all eight steps, with live progress.
+port=8799
+weave serve --port "$port" >"$out/serve.log" 2>&1 &
+serve_pid=$!
+trap 'kill "$serve_pid" 2>/dev/null || true' EXIT
+for _ in $(seq 50); do
+  curl -sf "http://127.0.0.1:$port/" >/dev/null && break
+  sleep 0.2
+done
+node "$root/tools/check-gui.js" "http://127.0.0.1:$port/"

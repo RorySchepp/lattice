@@ -51,12 +51,16 @@ uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
 
 ### Local GUI
 
-A browser page served on this machine (127.0.0.1 only). Set the circuit (an
-example, QASM, a random circuit or a diagram file), the board (the board
-search by default, or a fixed board) and the packing order, then press
-**Compile**: it compiles the circuit, picks the board, packs the spiders and
-writes the schedule, then checks it (the volume checker, and the schedule
-replayed against the circuit). The schedule is the only file: view it as a
+A browser page served on this machine (127.0.0.1 only). It follows the
+compile's eight steps: the circuit (an example, QASM, a random circuit or a
+diagram file), ZX simplification, the flow (gflow), picking boards (the board
+search, the learned picker or a fixed board), picking spider orders, packing
+(the next spider, its placement, its routing), keeping the smallest and the
+check (the volume checker, and the schedule replayed against the circuit).
+Each step shows its main choice, with the rest under **More options**, and
+**New seed** draws a seed for a random circuit or a shuffled order. While
+**Compile** runs, each step shows whether it is working or done, and the
+packing shows its packs done so far. The schedule is the only file: view it as a
 3D block volume or layer by layer with each step's instructions (two side
 by side), download it (JSON, or its instructions as text) and open it again
 later.
@@ -234,8 +238,8 @@ chose the best one:
 weave-board-eval models/board/board-cost.pt --set scale --t-choices 1,2,4,8 --oracle --no-walk 3
 ```
 
-In the GUI, pick **Learned board picker** under Board and choose the
-model file (`weave serve --model FILE` sets the one selected at the start);
+In the GUI, pick **Learned board picker** under Pick boards and choose the
+model file under More options (`weave serve --model FILE` sets the one selected at the start);
 with **T factories** on **Auto** the model also picks the count, from 1, 2,
 4, 8 and 16 unless you list others. The
 board panel shows the boards the model proposed.
@@ -261,7 +265,7 @@ placed spiders in; the best ones are the imitation targets. Training then
 draws orders from the policy, packs them in parallel threads, and rewards
 `-log(volume / best known)`. `order_model.order.place_with(diagram, board,
 ModelOrder(path, samples=8))` packs with the policy's orders and keeps the
-best. In the GUI, choose **Learned order** under Packing (`weave serve
+best. In the GUI, choose **Learned order** under Pick spider orders (`weave serve
 --order-model FILE` sets the model selected at the start).
 
 ### Learned router costs
@@ -289,7 +293,7 @@ candidates. `--orders portfolio` tunes for the best of every order (slower
 than the default, greedy). The router still checks every rule, so the
 weights can cost volume but never give a wrong layout.
 
-In the GUI, pick **Learned weights** under Routing. It uses
+In the GUI, pick **Learned router weights** under Pack. It uses
 `models/route/route.json` unless you choose another file (there, or with
 `weave serve --route-costs FILE`).
 

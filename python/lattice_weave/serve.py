@@ -30,6 +30,79 @@ class ApiError(Exception):
     pass
 
 
+# The compile's steps, in order, as the page shows them.
+STEPS = [("input", "Circuit"), ("zx", "ZX simplification"), ("flow", "Flow (gflow)"),
+         ("boards", "Pick boards"), ("orders", "Pick spider orders"),
+         ("pack", "Pack: next spider, place, route"), ("keep", "Keep the smallest"), ("check", "Check")]
+
+
+class Job:
+    """One compile run in the background (``start``): each step's state
+    (pending, running, waiting, done, skipped or error) and detail, the live
+    packing counts and, at the end, the run or the error."""
+
+    def __init__(self, jid: int):
+        self.id = jid
+        self.steps = {k: {"key": k, "label": label, "state": "pending", "detail": ""} for k, label in STEPS}
+        self.progress = core._core.Progress()
+        self.live: str | None = None   # "search" or "pack" while the Rust core runs
+        self.whole = False             # the search's finalists are the packing step
+        self.orders_detail = ""
+        self.run: dict | None = None
+        self.diagram: dict | None = None
+        self.board: dict | None = None
+        self.error: str | None = None
+        self.finished = False
+        self.t0 = time.time()
+
+    def set(self, key: str, state: str, detail: str | None = None) -> None:
+        self.steps[key]["state"] = state
+        if detail is not None:
+            self.steps[key]["detail"] = detail
+
+    def done(self, key: str, detail: str = "") -> None:
+        """Step ``key`` is done; the next pending step is running."""
+        self.set(key, "done", detail)
+        keys = [k for k, _ in STEPS]
+        for k in keys[keys.index(key) + 1:]:
+            if self.steps[k]["state"] == "pending":
+                self.set(k, "running")
+            break
+
+    def view(self) -> dict:
+        """The steps as the page shows them now, live counts filled in."""
+        steps = {k: dict(v) for k, v in self.steps.items()}
+        snap = self.progress.snapshot()
+        if self.live == "search":
+            n = snap["searches"]
+            pre = f"T factory try {n}: " if n > 1 else ""
+            if snap["stage"] == 0:
+                steps["boards"]["detail"] = f"{pre}{snap['done']} boards packed with the greedy order"
+                if self.whole and n > 1:
+                    steps["pack"].update(state="waiting", detail="waiting for the next factory count")
+            else:
+                steps["boards"]["detail"] = (f"{pre}{snap['screened']} boards packed with the greedy order; "
+                                             "the best go on to every order")
+                if self.whole:
+                    steps["orders"].update(state="done", detail=self.orders_detail)
+                    steps["pack"].update(state="running", detail=f"{pre}{snap['done']} of {snap['queued']} packs")
+        elif self.live == "pack" and snap["queued"]:
+            if steps["boards"]["state"] == "running":
+                steps["boards"].update(state="done", detail="the model's best boards")
+                steps["orders"].update(state="done", detail=self.orders_detail)
+            steps["pack"].update(state="running", detail=f"{snap['done']} of {snap['queued']} packs")
+        return {"job": self.id, "steps": [steps[k] for k, _ in STEPS], "finished": self.finished,
+                "error": self.error, "run": self.run, "diagram": self.diagram, "board": self.board,
+                "seconds": time.time() - self.t0}
+
+
+class _NoJob(Job):
+    """A job nobody watches (the plain ``run`` request)."""
+
+    def __init__(self) -> None:
+        super().__init__(-1)
+
+
 class App:
     def __init__(self, fixtures: Path | None, model: str | None = None,
                  order_model: str | None = None, route_costs: str | None = None,
@@ -47,6 +120,7 @@ class App:
         self.diagrams: list[dict] = []   # {id, name, text, json}
         self.runs: list[dict] = []       # {id, name, file, check, replay, info}
         self.searched: dict[str, dict] = {}
+        self.jobs: dict[int, Job] = {}
 
     # ------------------------------------------------------------ state
     @staticmethod
@@ -137,7 +211,7 @@ class App:
     def diagram(self, a: dict) -> dict:
         return self.add_diagram(a.get("name") or "uploaded", a["text"])
 
-    def compile(self, a: dict) -> dict:
+    def compile(self, a: dict, report: Any = None) -> dict:
         from . import frontend
         level = a.get("level", "fusion")
         if level not in ("fusion", "clifford"):
@@ -148,9 +222,14 @@ class App:
             circ = frontend.random_clifford_t(q, depth, seed)
         else:
             name = a.get("name") or "circuit"
-            circ = frontend.circuit_from_qasm(a["qasm"])
+            try:
+                circ = frontend.circuit_from_qasm(a["qasm"])
+            except Exception as e:  # noqa: BLE001 - PyZX raises many kinds on bad QASM
+                raise ApiError(f"cannot read the QASM: {e}") from None
+        if report:
+            report("input", f"{name}: {circ.qubits} qubits, {len(circ.gates)} gates")
         try:
-            d = frontend.circuit_to_diagram(circ, level, name)
+            d = frontend.circuit_to_diagram(circ, level, name, report=report)
         except frontend.FrontendError as e:
             raise ApiError(f"front end failed: {e}") from None
         st = d["stats"]
@@ -217,7 +296,7 @@ class App:
         except (ValueError, KeyError, TypeError) as e:
             raise ApiError(f"cannot load the router weights {p}: {e}") from None
 
-    def searched_board(self, a: dict) -> tuple[dict, float]:
+    def searched_board(self, a: dict, progress: Any = None) -> tuple[dict, float]:
         e = self.get_diagram(a)
         b = a.get("board") or {}
         route = self.route(a)
@@ -228,6 +307,8 @@ class App:
                 return self.searched[key], 0.0
         opts = {k: b[k] for k in ("t_factories", "period", "max_width", "max_height", "finalists", "threads")
                 if k in b}
+        if progress is not None:
+            opts["progress"] = progress
         t0 = time.time()
         if b.get("kind") == "model":
             from .board_model.picker import pack_top, search_with
@@ -298,7 +379,23 @@ class App:
         except (ValueError, KeyError, TypeError) as e:
             raise ApiError(f"cannot load the step-order weights {p}: {e}") from None
 
-    def run(self, a: dict) -> dict:
+    @staticmethod
+    def orders_detail(a: dict, order: Any) -> str:
+        """The spider orders a request packs with, in words."""
+        if order == "all":
+            where = " on each of the best boards" if App.is_search(a) else ""
+            return "the six built-in orders (greedy, frontier, index and 3 shuffled)" + where
+        if order == "model":
+            k = max(0, int(a.get("samples", 0)))
+            return f"the learned order's best guess" + (f" and {k} more drawn from it" if k else "")
+        if order == "learned":
+            return "the step-by-step order (tuned weights)"
+        if isinstance(order, list):
+            return f"your priority list of {len(order)} spiders"
+        return f"the {order} order"
+
+    def run(self, a: dict, job: Job | None = None) -> dict:
+        J = job or _NoJob()
         e = self.get_diagram(a)
         order = a.get("order", "all")
         if isinstance(order, list):
@@ -308,15 +405,34 @@ class App:
                 raise ApiError("a priority list is spider ids, comma-separated") from None
         step = {"step_weights": self.step_weights(a)} if order == "learned" else {}
         route = self.route(a)
+        routing = "learned router weights" if route else "shortest paths"
         t0 = time.time()
         label = learned = None
+        J.orders_detail = self.orders_detail(a, order)
+        bk = a.get("board") or {}
         if self.is_search(a):
-            r, _ = self.searched_board(a)
+            no_walk = bk.get("kind") == "model" and bk.get("no_walk")
+            J.set("boards", "running", "the model scores every board" if bk.get("kind") == "model"
+                  else "board search: packing boards with the greedy order")
+            J.whole = order == "all"
+            J.live = "pack" if no_walk else "search"
+            try:
+                r, _ = self.searched_board(a, J.progress)
+            finally:
+                J.live = None
             b, label = r["board"], r["summary"]["label"]
+            n = len(r["summary"]["candidates"])
+            J.done("boards", f"{label}" + ("" if no_walk else f" · {n} boards packed with the greedy order"))
         else:
+            J.set("boards", "running", "building the board")
             b = self.fixed_board(a)
+            J.done("boards", f"fixed board {b['width']}×{b['height']} tiles, {len(b['t_ports'])} T factories")
+        J.done("orders", J.orders_detail)
         if self.is_search(a) and order == "all":
             sch = r["schedule"]
+            fin = sum(1 for c in r["summary"]["candidates"] if c.get("finalist"))
+            n = len(core.portfolio())
+            J.done("pack", f"{fin} board{'s' if fin != 1 else ''} × {n} orders = {fin * n} packs, routing by {routing}")
         else:
             problems = core.board_check(b)
             if problems:
@@ -325,11 +441,19 @@ class App:
             if order == "model":
                 policy = self.orderer(str(a.get("order_model") or self.order_model or ""),
                                       max(0, int(a.get("samples", 0))))
-            period = int((a.get("board") or {}).get("period", 10))
+            period = int(bk.get("period", 10))
+            J.set("pack", "running", f"routing by {routing}")
+            J.progress = core._core.Progress()
+            J.live = "pack"
             try:
-                sch = core.compile(e["json"], b, order, policy=policy, period=period, **route, **step)["schedule"]
+                sch = core.compile(e["json"], b, order, policy=policy, period=period, **route, **step,
+                                   **({"progress": J.progress} if policy is not None else {}))["schedule"]
             except ValueError as err:
                 raise ApiError(str(err)) from None
+            finally:
+                J.live = None
+            n = sch["policy"]["tried"] if policy is not None else (len(sch.get("orders", [])) or 1)
+            J.done("pack", f"{n} pack{'s' if n != 1 else ''}, routing by {routing}")
             if policy is not None:
                 p = sch["policy"]
                 learned = (f"learned (its order {p['chosen'] + 1} of {p['tried']} won"
@@ -341,7 +465,74 @@ class App:
         name = a.get("name") or (e["name"] if order == "all" else f"{e['name']} · {tag}")
         if route and not a.get("name"):
             name += " · learned routing"
-        return self.add_run(name, sch, info)
+        out = self.add_run(name, sch, info)
+        won = (("the learned order's best guess won" if p["chosen"] == 0 else f"the learned order's draw {p['chosen']} won")
+               if learned else f"the {sch.get('order')} order won" if sch.get("order") else "")
+        J.done("keep", f"volume {out['volume']} ({out['width']}×{out['height']} tiles, {out['steps']} steps)"
+               + (f", {won}" if won else ""))
+        return out
+
+    # ------------------------------------------------------------ jobs
+    def start(self, a: dict) -> dict:
+        """Start a whole compile in the background: ``source`` (``{"kind":
+        "fixture", "name"}``, ``{"kind": "file", "name", "text"}``, or a
+        circuit as for ``compile`` with ``"kind": "qasm"`` or ``"random"``),
+        then the ``run`` options and ``check``. ``progress`` follows it."""
+        src = a.get("source") or {}
+        if src.get("kind") not in ("fixture", "file", "qasm", "random"):
+            raise ApiError("source kind is fixture, file, qasm or random")
+        with self.lock:
+            jid = max(self.jobs, default=-1) + 1
+            job = self.jobs[jid] = Job(jid)
+        job.set("input", "running")
+        threading.Thread(target=self._pipeline, args=(job, a), daemon=True).start()
+        return {"job": jid}
+
+    def _pipeline(self, job: Job, a: dict) -> None:
+        try:
+            src = a["source"]
+            if src["kind"] in ("fixture", "file"):
+                info = self.fixture(src) if src["kind"] == "fixture" else self.diagram(src)
+                job.done("input", f"diagram file {info['name']}: {info['spiders']} spiders")
+                job.done("zx", "already simplified in the diagram file")
+                job.done("flow", "already in the diagram file")
+            else:
+                info = self.compile(src, report=job.done)
+                job.done("flow", job.steps["flow"]["detail"] + " · " + info.get("message", "").split(": ", 1)[-1])
+            job.diagram = info
+            args = {k: v for k, v in a.items() if k not in ("source", "check")}
+            args["diagram"] = info["id"]
+            r = self.run(args, job)
+            job.run = r
+            if a.get("check"):
+                job.set("check", "running", "volume checker and replay")
+                c = self.check({"run": r["id"]})
+                f = c["check"]["findings"]
+                rep = c["replay"] or {}
+                job.set("check", "done" if not f and rep.get("status") in ("equal", "too large") else "error",
+                        ("volume checker: no findings" if not f else f"volume checker: {f} findings")
+                        + f" · replay: {rep.get('status', '?')}")
+                job.run = c
+            else:
+                job.set("check", "skipped", "off")
+            try:
+                job.board = self.board(args)
+            except (ApiError, ValueError):
+                pass
+        except Exception as e:  # noqa: BLE001 - shown in the page, whatever went wrong
+            job.error = str(e) if not isinstance(e, KeyError) else f"missing {e}"
+            for s in job.steps.values():
+                if s["state"] in ("running", "waiting"):
+                    s.update(state="error", detail=job.error)
+        finally:
+            job.finished = True
+
+    def progress(self, a: dict) -> dict:
+        with self.lock:
+            job = self.jobs.get(int(a.get("job", -1)))
+        if job is None:
+            raise ApiError("no such job")
+        return job.view()
 
     def open(self, a: dict) -> dict:
         f = json.loads(a["text"])
@@ -387,7 +578,7 @@ class App:
         raise ApiError("bad download")
 
 
-API = {"state", "fixture", "diagram", "compile", "board", "run", "open", "check", "delete"}
+API = {"state", "fixture", "diagram", "compile", "board", "run", "open", "check", "delete", "start", "progress"}
 
 
 def handler(app: App):
