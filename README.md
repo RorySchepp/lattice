@@ -51,18 +51,20 @@ uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
 
 ### Local GUI
 
-A browser page served on this machine (127.0.0.1 only). It follows the
-compile's eight steps: the circuit (an example, QASM, a random circuit or a
-diagram file), ZX simplification, the flow (gflow), picking boards (the board
-search, the learned picker or a fixed board), picking spider orders, packing
-(the next spider, its placement, its routing), keeping the smallest and the
-check (the volume checker, and the schedule replayed against the circuit).
-Each step shows its main choice, with the rest under **More options**, and
-**New seed** draws a seed for a random circuit or a shuffled order. While
-**Compile** runs, each step shows whether it is working or done, and the
-packing shows its packs done so far. The schedule is the only file: view it as a
-3D block volume or layer by layer with each step's instructions (two side
-by side), download it (JSON, or its instructions as text) and open it again
+A browser page served on this machine (127.0.0.1 only). It compiles one way
+only, the **safe single pass**, laid out as eight steps: the circuit (an
+example, QASM, a random circuit or a diagram file), ZX simplification, the
+flow (gflow), the spider order (greedy, fixed from the graph), the width
+(the most spiders that order holds open, which sets the slots a board
+needs), the safe board (the learned board picker's choice among every board
+with one to three times those slots, for 1, 2, 4, 8 or 16 T factories),
+one pack with the safe rules and the weighted router, and the check (the
+volume checker, and the schedule replayed against the circuit). There is no
+board search, no second board and no fallback: packing always finishes on a
+safe board. While **Compile** runs, each step shows whether it is working or
+done and what it found. The schedule is the only file: view it as a 3D
+block volume or layer by layer with each step's instructions (two side by
+side), download it (JSON, or its instructions as text) and open it again
 later.
 
 ```bash
@@ -71,24 +73,14 @@ weave serve --open
 
 Options: `--port 8765`, `--examples DIR` (default: the test fixtures).
 
-Each learned option has a dropdown of the files in its own folder; put a
-new model there and it is listed the next time the page loads or compiles:
-
-| Folder | Files | Used by |
-|---|---|---|
-| `models/board/` | `.pt` | Learned board picker |
-| `models/order/` | `.pt` | Learned order (order models and step networks) |
-| `models/step/` | `.json` | Learned step-by-step order |
-| `models/route/` | `.json` | Learned routing weights |
-
-`--models DIR` uses another folder laid out the same way, and **Other
-file…** takes any path. Set what is selected at the start with `--model`,
-`--order-model`, `--step-weights` and `--route-costs`, each a path or a
-file name in its folder:
-
-```bash
-weave serve --open --model board-graph.pt --order-model step-net.pt
-```
+The board picker runs without PyTorch: it is the graph board scorer's
+weights exported to `models/board/board-graph.npz` (`board_model/npgraph.py`;
+training writes the `.npz` beside the `.pt`). The only setting, under **More
+options** in the board step, is which `.npz` file to use: the files in
+`models/board/`, or **Other file…** for any path. `--models DIR` uses
+another models folder, and `--model FILE` sets the file selected at the
+start. In Python, `single.compile_safe(diagram, single.load_scorer(path))`
+runs the same pass.
 
 ### Command line
 
@@ -134,8 +126,8 @@ weave place diagram.json --given 4,0,2,1,3 -o schedule.json
 
 `--safe` packs with the pass that always finishes (one fixed order on boards
 sized to its width; see `docs/spider-packer.md` §6a). A compile whose board
-search finds no board falls back to it by itself. In the GUI, pick **Safe pass
-(always finishes)** under Pick boards to compile this way straight away.
+search finds no board falls back to it by itself. The GUI compiles with the
+safe single pass (see Local GUI).
 
 ```bash
 weave place diagram.json --safe -o schedule.json --check
@@ -247,11 +239,8 @@ chose the best one:
 weave-board-eval models/board/board-cost.pt --set scale --t-choices 1,2,4,8 --oracle --no-walk 3
 ```
 
-In the GUI, pick **Learned board picker** under Pick boards and choose the
-model file under More options (`weave serve --model FILE` sets the one selected at the start);
-with **T factories** on **Auto** the model also picks the count, from 1, 2,
-4, 8 and 16 unless you list others. The
-board panel shows the boards the model proposed.
+The GUI's safe single pass uses the graph scorer's exported `.npz` to pick
+its one safe board (see Local GUI).
 
 ### Learned placement order
 
@@ -274,8 +263,7 @@ placed spiders in; the best ones are the imitation targets. Training then
 draws orders from the policy, packs them in parallel threads, and rewards
 `-log(volume / best known)`. `order_model.order.place_with(diagram, board,
 ModelOrder(path, samples=8))` packs with the policy's orders and keeps the
-best. In the GUI, choose **Learned order** under Pick spider orders (`weave serve
---order-model FILE` sets the model selected at the start).
+best.
 
 ### Learned router costs
 
@@ -303,9 +291,7 @@ than the default, greedy). The router still checks every rule, so the
 weights can cost volume but never give a wrong layout.
 
 The packer uses `models/route/route-big.json`'s weights by default (built in
-as `DEFAULT_ROUTE_COSTS`; the breadth-first router is gone). In the GUI,
-**Learned router weights** under Pack picks another file (there, or with
-`weave serve --route-costs FILE`).
+as `DEFAULT_ROUTE_COSTS`; the breadth-first router is gone).
 
 `models/route/route-big.json` is the newer set of weights, tuned on bigger
 circuits (`--orders portfolio --init models/route/route.json --popsize 12

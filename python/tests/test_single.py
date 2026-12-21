@@ -1,0 +1,149 @@
+"""The safe single pass (``single``), its torch-free board picker
+(``board_model.npgraph``) and the GUI that runs it (``serve``)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(importlib.util.find_spec("lattice_weave._core") is None,
+                                reason="the Rust core is not built")
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / "crates/lattice-weave/tests/fixtures/diagrams"
+PICKER = ROOT / "models/board/board-graph.npz"
+
+
+def diagram(name: str) -> dict:
+    return json.loads((FIXTURES / f"{name}.json").read_text())
+
+
+def wait(app, job: int) -> dict:
+    for _ in range(2400):
+        v = app.progress({"job": job})
+        if v["finished"]:
+            return v
+        time.sleep(0.05)
+    raise AssertionError("the job did not finish")
+
+
+def test_numpy_picker_matches_pytorch():
+    """The shipped .npz is the shipped .pt, and both give the same scores."""
+    pytest.importorskip("torch")
+    from lattice_weave import core, single
+    from lattice_weave.board_model import graph_model
+    net = graph_model.load(ROOT / "models/board/board-graph.pt")
+    sc = single.load_scorer(PICKER)
+    for name in ("fusion-q4-s1", "clifford-q6-s2", "bench20-fusion"):
+        d = diagram(name)
+        _, need = single.need_slots(d, core.greedy_order(json.dumps(d)))
+        keys = single.safe_keys(d, need, [1, 2, 8])
+        mine = sc.predict(d, keys)
+        theirs, _ = graph_model.predict(net, d, keys, 0, 10, [k["t_factories"] for k in keys])
+        assert max(abs(a - b) for a, b in zip(mine, theirs)) < 1e-4
+        assert min(range(len(mine)), key=mine.__getitem__) == min(range(len(theirs)), key=theirs.__getitem__)
+
+
+def test_save_writes_the_numpy_picker(tmp_path):
+    pytest.importorskip("torch")
+    from lattice_weave.board_model import graph_model, npgraph
+    net = graph_model.BoardGraphNet(hidden=8, layers=1, heads=2)
+    graph_model.save(net, tmp_path / "g.pt", meta={"t_factories_seen": [2, 4]})
+    sc = npgraph.Scorer(tmp_path / "g.npz")
+    assert sc.t_counts() == [2, 4]
+    d = diagram("fusion-q3-s0")
+    key = {"cols": "single", "rows": "single", "c": 4, "r": 4, "width": 8, "height": 9, "t_factories": 2}
+    got = sc.predict(d, [key])
+    want, _ = graph_model.predict(net, d, [key], 0, 10, [2])
+    assert abs(got[0] - want[0]) < 1e-4
+
+
+@pytest.mark.parametrize("name", ["fusion-q2-s0", "clifford-q4-s1", "fusion-q5-s2", "bench20-clifford"])
+def test_safe_single_pass_finishes_on_a_safe_board(name):
+    from lattice_weave import core, single
+    from lattice_weave.schedule_replay import check as replay
+    from lattice_weave.volume_check import check_volume
+    d = diagram(name)
+    r = single.compile_safe(d, single.load_scorer(PICKER))
+    sm, b = r["summary"], r["board"]
+    slots = sum(row.count("S") for row in b["tiles"])
+    assert sm["need"] <= slots <= single.MAX_SIZE * sm["need"]
+    assert core.board_check(b) == []
+    assert check_volume(r["schedule"]) == []
+    assert replay(r["schedule"])[0] in ("equal", "too large")
+    again = single.compile_safe(d, single.load_scorer(PICKER), instructions=False)
+    assert again["schedule"]["volume"] == r["schedule"]["volume"]
+
+
+def test_safe_keys_are_valid_and_in_range():
+    from lattice_weave import core, single
+    from lattice_weave.board_model import space
+    d = diagram("fusion-q4-s1")
+    _, need = single.need_slots(d, core.greedy_order(json.dumps(d)))
+    keys = single.safe_keys(d, need, [2, 4])
+    assert keys and {k["t_factories"] for k in keys} == {2, 4}
+    for k in keys[::7]:
+        assert need <= k["c"] * k["r"] <= 3 * need
+        assert space.board(d, k, k["t_factories"], 10) is not None
+
+
+def test_gui_lists_picker_files(tmp_path):
+    from lattice_weave import serve
+    for f in ("board/a.npz", "board/b.npz", "board/old.pt", "board/notes.txt"):
+        (tmp_path / f).parent.mkdir(exist_ok=True)
+        (tmp_path / f).write_text("")
+    folder = tmp_path.resolve()
+    app = serve.App(None, model="b.npz", models=tmp_path)
+    s = app.state({})
+    assert [p.rsplit("/", 1)[-1] for p in s["model_files"]] == ["a.npz", "b.npz"]
+    assert s["model"] == str(folder / "board/b.npz")
+    assert serve.App(None, models=tmp_path).model == str(folder / "board/a.npz")
+    assert serve.App(None, models=tmp_path / "none").model is None
+    assert serve.App(None).model == str(PICKER)
+
+
+@pytest.mark.parametrize("source", [
+    {"kind": "fixture", "name": "fusion-q4-s1"},
+    {"kind": "random", "random": [3, 20, 5], "level": "fusion"},
+    {"kind": "qasm", "qasm": 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\nh q[0];\ncx q[0],q[1];\nt q[1];\n',
+     "name": "bell-t", "level": "clifford"},
+])
+def test_gui_compile_job_reports_every_step(source):
+    from lattice_weave import serve
+    app = serve.App(FIXTURES)
+    v = wait(app, app.start({"source": source, "check": True})["job"])
+    assert v["error"] is None, v["error"]
+    states = {s["key"]: s for s in v["steps"]}
+    assert list(states) == [k for k, _ in serve.STEPS]
+    for k, s in states.items():
+        assert s["state"] == "done", (k, s)
+        assert s["detail"], k
+    assert v["run"]["check"]["findings"] == 0
+    assert v["run"]["replay"]["status"] in ("equal", "too large")
+    assert v["board"] and v["diagram"]
+
+
+def test_gui_runs_the_safe_single_pass():
+    from lattice_weave import serve, single
+    app = serve.App(FIXTURES)
+    d = app.fixture({"name": "clifford-q5-s1"})
+    r = app.run({"diagram": d["id"]})
+    want = single.compile_safe(diagram("clifford-q5-s1"), single.load_scorer(PICKER), instructions=False)
+    assert r["volume"] == want["schedule"]["volume"]
+    assert r["board"] == want["summary"]["label"]
+    with pytest.raises(serve.ApiError, match="no board picker"):
+        app.run({"diagram": d["id"], "model": "/no/such/picker.npz"})
+
+
+def test_gui_compile_job_error_marks_the_step():
+    from lattice_weave import serve
+    app = serve.App(FIXTURES)
+    v = wait(app, app.start({"source": {"kind": "qasm", "qasm": "not qasm", "level": "fusion"}})["job"])
+    assert v["error"]
+    assert any(s["state"] == "error" for s in v["steps"])
+    with pytest.raises(serve.ApiError):
+        app.start({"source": {"kind": "bad"}})

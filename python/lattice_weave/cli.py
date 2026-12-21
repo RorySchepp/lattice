@@ -6,7 +6,7 @@
     weave viz SCHEDULE [SCHEDULE] -o PAGE
     weave board check FILE...
     weave board show FILE
-    weave serve [--port 8765] [--open] [--model board.pt] [--order-model order.pt]
+    weave serve [--port 8765] [--open] [--model board-graph.npz]
     weave bench [--set fixtures|scale|all] [-o RESULTS]
 
 Without ``--board`` the board search picks the board (its size, patterns,
@@ -145,7 +145,7 @@ def cmd_board(a: argparse.Namespace) -> int:
 
 def cmd_serve(a: argparse.Namespace) -> int:
     from .serve import serve
-    serve(a.port, a.examples, a.open, a.model, a.order_model, a.route_costs, a.step_weights, a.models)
+    serve(a.port, a.examples, a.open, a.model, a.models)
     return 0
 
 
@@ -210,14 +210,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--examples", help="directory of example diagrams (default: the repository's fixtures)")
     p.add_argument("--open", action="store_true", help="open the page in the default browser")
     p.add_argument("--models", metavar="DIR",
-                   help="folder whose board, order, step and route folders hold the model "
-                   "files the page lists (default: the repository's models)")
-    p.add_argument("--model", metavar="FILE", help="the board model selected at the start: a path, or a "
-                   "file name in the models folder's board folder (default: board-cost.pt)")
-    p.add_argument("--order-model", metavar="FILE", help="the same for the learned order (default: order.pt)")
-    p.add_argument("--step-weights", metavar="FILE",
-                   help="the same for the step-by-step order's weights (default: step.json)")
-    p.add_argument("--route-costs", metavar="FILE", help="the same for the router weights (default: route-big.json)")
+                   help="folder whose board folder holds the board picker files (.npz) the page lists "
+                   "(default: the repository's models)")
+    p.add_argument("--model", metavar="FILE", help="the board picker selected at the start: a path, or a "
+                   "file name in the models folder's board folder (default: board-graph.npz)")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("bench", help="place the benchmark diagrams, check them and report")

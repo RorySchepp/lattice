@@ -156,13 +156,6 @@ def test_picker_chooses_the_t_factory_count(tmp_path):
         assert check_volume(top["schedule"]) == []
     with pytest.warns(UserWarning, match="not \\[8\\]"):
         p.scores_over(d, [2, 8], 10)
-    # The GUI passes the choices through.
-    from lattice_weave import serve
-    app = serve.App(FIXTURES)
-    e = app.fixture({"name": "clifford-q4-s1"})
-    board = {"kind": "model", "model": str(tmp_path / "m.pt"), "top_k": 2, "t_factories": 2,
-             "period": 10, "t_choices": [1, 2, 4]}
-    assert app.board({"diagram": e["id"], "board": board})["picker"]["t_factories"] == t
 
 
 def test_failed_boards_are_learned_and_ranked_last(tmp_path):
@@ -193,59 +186,3 @@ def test_failed_boards_are_learned_and_ranked_last(tmp_path):
     assert data.main(["-o", str(got), "--circuits", "1", "--qubits", "3-3", "--depth", "20-20", "--grid", "0",
                       "--random-boards", "0", "--workers", "1", "--propose", str(out), "--propose-k", "4"]) == 0
     assert any(g.get("proposed") for g in data.load(got)[0]["grid"])
-
-
-def test_gui_board_from_a_picker(monkeypatch, tmp_path):
-    from lattice_weave import serve
-
-    class Fixed:
-        def propose(self, d, t, period):
-            return [{"cols": "single", "rows": "single", "c": 5, "r": 5}]
-
-    app = serve.App(FIXTURES, model=str(tmp_path / "board.pt"))
-    assert app.state({})["model"] == str(tmp_path / "board.pt")
-    d = app.fixture({"name": "clifford-q4-s1"})
-    board = {"kind": "model", "model": "", "top_k": 2, "t_factories": 2, "period": 10}
-    # No file at the default path: a clear error, not a crash.
-    with pytest.raises(serve.ApiError, match="no board model"):
-        app.board({"diagram": d["id"], "board": board})
-    monkeypatch.setattr(serve.App, "picker", lambda self, path, k: Fixed())
-    r = app.board({"diagram": d["id"], "board": board})
-    assert r["picker"]["proposed"] == Fixed().propose(None, 2, 10) and not r["picker"]["fell_back"]
-    first = r["search"]["candidates"][0]
-    assert (first["cols"], first["rows"], first["c"], first["r"]) == ("single", "single", 5, 5)
-    run = app.run({"diagram": d["id"], "board": board, "order": "all"})
-    assert run["volume"] == r["search"]["volume"]
-
-
-def test_gui_model_needs_torch_message(tmp_path):
-    from lattice_weave import serve
-    if importlib.util.find_spec("torch") is not None:
-        pytest.skip("PyTorch is installed: the missing-PyTorch message cannot show")
-    (tmp_path / "m.pt").write_bytes(b"not a model")
-    app = serve.App(FIXTURES)
-    with pytest.raises(serve.ApiError, match="PyTorch"):
-        app.picker(str(tmp_path / "m.pt"), 3)
-
-
-def test_gui_picker_without_the_walk(tmp_path):
-    pytest.importorskip("torch")
-    import torch
-
-    from lattice_weave import serve
-    from lattice_weave.board_model import features, model
-    from lattice_weave.volume_check import check_volume
-    n = len(features.DIAGRAM_FEATURES) + len(features.BOARD_FEATURES)
-    m = model.BoardScorer(n, hidden=8, layers=1)
-    m.set_scaling(torch.randn(16, n))
-    model.save(m, tmp_path / "m.pt", meta={"held_out": [], "t_factories_seen": [2, 4], "factory_tiles": 15})
-    app = serve.App(FIXTURES, model=str(tmp_path / "m.pt"))
-    d = app.fixture({"name": "fusion-q4-s1"})
-    for t in (2, "auto"):
-        board = {"kind": "model", "top_k": 2, "t_factories": t, "period": 10, "no_walk": True, "threads": 2}
-        info = app.board({"diagram": d["id"], "board": board})
-        assert info["problems"] == [] and info["search"]["candidates"]
-        if not info["picker"]["fell_back"]:
-            assert "the model's board" in info["label"]
-        r = app.run({"diagram": d["id"], "board": board})
-        assert check_volume(app.get_run(r["id"])["file"]) == []

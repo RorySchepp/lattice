@@ -99,6 +99,9 @@ def save(m: BoardGraphNet, path: str | Path, meta: Json | None = None) -> None:
                 "spider_features": gfeat.SPIDER_FEATURES, "global_features": gfeat.GLOBAL_FEATURES,
                 "diagram_features": features.DIAGRAM_FEATURES, "board_features": features.BOARD_FEATURES,
                 "meta": meta or {}}, path)
+    # The same weights for picking without PyTorch (the GUI's safe single pass).
+    from .npgraph import export
+    export(path)
 
 
 def is_graph(path: str | Path) -> bool:
