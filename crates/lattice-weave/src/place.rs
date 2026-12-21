@@ -479,6 +479,40 @@ struct Mark {
     touched: Vec<u32>,
 }
 
+/// What a spider still owes, one bit per obligation ([`Vol::owed`]).
+/// Its column closes once it owes nothing; every other question the
+/// packer asks of a spider (does it need a column, has it work it can do
+/// now, may its last wire let it close) is read off this one record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Owed(u8);
+
+impl Owed {
+    /// Wires whose other end is placed (routable now), or not yet placed.
+    const WIRE_PLACED: u8 = 1;
+    const WIRE_UNPLACED: u8 = 2;
+    /// Its T, the fix after its T and its S state, not taken.
+    const T: u8 = 4;
+    const FIX: u8 = 8;
+    const S: u8 = 16;
+    /// An output spider: it keeps its column (on its output tile) to the end.
+    const OUTPUT: u8 = 32;
+    /// An R13 predecessor still open; its cells below the closed ones' end.
+    const R13: u8 = 64;
+    const FLOOR: u8 = 128;
+    /// What a neighbour must not owe for its last wire to let it close.
+    const BESIDES_WIRES: u8 = Self::T | Self::FIX | Self::S | Self::OUTPUT | Self::R13;
+    /// What a spider placed now still owes after its first job, as far as
+    /// the order can tell before routing, so it keeps a column.
+    const KEEPS_COLUMN: u8 = Self::WIRE_UNPLACED | Self::T | Self::OUTPUT | Self::R13;
+
+    fn has(self, m: u8) -> bool {
+        self.0 & m != 0
+    }
+    fn nothing(self) -> bool {
+        self.0 == 0
+    }
+}
+
 #[derive(Debug)]
 enum Fail {
     /// The block rules failed (a cycle the search did not see).
@@ -1698,29 +1732,29 @@ impl<'a> Vol<'a> {
             .collect()
     }
 
-    /// A T, its fix or an S state not yet taken.
-    fn owes_phase(&self, v: u32) -> bool {
-        let sp = &self.sp[v as usize];
-        (self.d.needs_t(v) && (sp.t_done.is_none() || !sp.fix_done))
-            || (self.d.needs_s(v) && !sp.s_done)
-    }
-
-    /// Obligations other than wires (phases, output, R13).
-    fn owes_besides_wires(&self, v: u32) -> bool {
-        self.owes_phase(v) || self.out_tile[v as usize].is_some() || !self.r13_ok(v)
-    }
-
-    fn r13_ok(&self, v: u32) -> bool {
-        self.d.r13_preds[v as usize]
-            .iter()
-            .all(|&s| self.sp[s as usize].closed)
-    }
-
-    /// Does `v` still owe anything after this job?
-    fn owes(&self, v: u32) -> bool {
-        !self.sp[v as usize].pending.is_empty()
-            || self.owes_besides_wires(v)
-            || self.max_t(v) < self.r13_floor(v)
+    /// What `v` still owes ([`Owed`]).
+    fn owed(&self, v: u32) -> Owed {
+        let (sp, d) = (&self.sp[v as usize], self.d);
+        let bit = |on: bool, m: u8| if on { m } else { 0 };
+        let mut o = bit(d.needs_t(v) && sp.t_done.is_none(), Owed::T)
+            | bit(
+                d.needs_t(v) && sp.t_done.is_some() && !sp.fix_done,
+                Owed::FIX,
+            )
+            | bit(d.needs_s(v) && !sp.s_done, Owed::S)
+            | bit(self.out_tile[v as usize].is_some(), Owed::OUTPUT)
+            | bit(
+                d.r13_preds[v as usize]
+                    .iter()
+                    .any(|&s| !self.sp[s as usize].closed),
+                Owed::R13,
+            )
+            | bit(self.max_t(v) < self.r13_floor(v), Owed::FLOOR);
+        for &wi in &sp.pending {
+            let placed = self.sp[d.other(wi, v) as usize].placed;
+            o |= bit(placed, Owed::WIRE_PLACED) | bit(!placed, Owed::WIRE_UNPLACED);
+        }
+        Owed(o)
     }
 
     /// Grow `v` towards everything it can do now, in layers `tmin..=top`.
@@ -1758,7 +1792,7 @@ impl<'a> Vol<'a> {
             }
         }
         let mut goals: Vec<Goal> = self.ready_wires(v).into_iter().map(Goal::Wire).collect();
-        let wired = !self.o.t_last || self.sp[v as usize].pending.is_empty();
+        let wired = self.phases_now(v);
         let t_lb = if wired && d.needs_t(v) && self.sp[v as usize].t_done.is_none() {
             self.t_bound(v)
         } else {
@@ -1785,11 +1819,7 @@ impl<'a> Vol<'a> {
         let mut done = 0usize;
         // Seed: with no cells yet, start from every cell that meets one goal.
         if self.sp[v as usize].cells.is_empty() && !goals.is_empty() {
-            let need_col = self.owes_besides_wires(v)
-                || self.sp[v as usize]
-                    .pending
-                    .iter()
-                    .any(|&wi| !self.sp[self.d.other(wi, v) as usize].placed);
+            let need_col = self.owed(v).has(Owed::BESIDES_WIRES | Owed::WIRE_UNPLACED);
             self.fresh();
             for g in goals.clone() {
                 let lb = lb_of(g, fix_lb);
@@ -1932,7 +1962,7 @@ impl<'a> Vol<'a> {
             }
         }
         // Column.
-        if self.owes(v) {
+        if !self.owed(v).nothing() {
             let top = self.top;
             self.fresh();
             let keep = col_before.filter(|&xy| {
@@ -2011,7 +2041,7 @@ impl<'a> Vol<'a> {
         let bad = bad
             || {
                 let mut done: Vec<u32> = m.closed.iter().map(|x| x.0).collect();
-                if !self.owes(v) {
+                if self.owed(v).nothing() {
                     done.push(v);
                 }
                 done.into_iter().any(|u| {
@@ -2222,9 +2252,10 @@ impl<'a> Vol<'a> {
             .unwrap_or(0)
     }
 
+    /// Placed, open and owing nothing.
     fn closable(&self, v: u32) -> bool {
         let sp = &self.sp[v as usize];
-        sp.placed && !sp.closed && !self.owes(v)
+        sp.placed && !sp.closed && self.owed(v).nothing()
     }
 
     /// Close `v`: drop its column and fix its end (at least its R13
@@ -2252,22 +2283,18 @@ impl<'a> Vol<'a> {
         !self.o.t_last || self.sp[v as usize].pending.is_empty()
     }
 
-    /// Does `v` have work it could try now?
+    /// Does `v` have work it could try now (a wire, a phase it may take,
+    /// a column to move)?
     fn has_ready(&self, v: u32) -> bool {
         let sp = &self.sp[v as usize];
         if !sp.placed || sp.closed {
             return false;
         }
-        !self.ready_wires(v).is_empty()
+        let o = self.owed(v);
+        o.has(Owed::WIRE_PLACED | Owed::FIX)
             || (self.phases_now(v)
-                && self.d.needs_t(v)
-                && sp.t_done.is_none()
-                && self.t_bound(v).is_some())
-            || (sp.t_done.is_some() && !sp.fix_done)
-            || (self.phases_now(v) && self.d.needs_s(v) && !sp.s_done)
-            || self.sp[v as usize]
-                .col
-                .is_some_and(|xy| !self.column_ok(v, xy))
+                && (o.has(Owed::S) || (o.has(Owed::T) && self.t_bound(v).is_some())))
+            || sp.col.is_some_and(|xy| !self.column_ok(v, xy))
     }
 
     fn log(&mut self, v: u32, what: &str) {
@@ -2349,7 +2376,7 @@ impl<'a> Vol<'a> {
         }
         let k = res?;
         self.sp[v as usize].placed = true;
-        if !self.ready_wires(v).is_empty() {
+        if self.owed(v).has(Owed::WIRE_PLACED) {
             self.splits += 1;
         }
         self.log(v, if force { "link" } else { "place" });
@@ -2451,10 +2478,7 @@ impl<'a> Vol<'a> {
                 return Err(format!("over the limit of {} steps", self.o.max_steps));
             }
             self.settle();
-            if (0..self.sp.len()).all(|v| {
-                self.sp[v].closed
-                    || (self.out_tile[v].is_some() && self.sp[v].placed && !self.has_work(v as u32))
-            }) {
+            if (0..self.sp.len()).all(|v| self.sp[v].closed || self.only_output(v as u32)) {
                 return Ok(());
             }
             // Checked once the pack is known unfinished: a finished pack
@@ -2570,27 +2594,30 @@ impl<'a> Vol<'a> {
         false
     }
 
-    /// Live columns added by placing `v` now: its own (if it will need
-    /// one) minus the neighbours whose last wire it is.
-    fn col_delta(&self, v: u32) -> i64 {
-        let mut placed = 0;
-        let mut closes = 0i64;
-        let ws = &self.d.spider_wires[v as usize];
-        for &wi in ws {
+    /// Of unplaced `v`'s wires: how many reach placed neighbours, and how
+    /// many of those it would let close (their last wire, owing nothing
+    /// else but the floor).
+    fn placed_and_closes(&self, v: u32) -> (usize, usize) {
+        let (mut placed, mut closes) = (0, 0);
+        for &wi in &self.d.spider_wires[v as usize] {
             let u = self.d.other(wi, v);
             let su = &self.sp[u as usize];
             if su.placed {
                 placed += 1;
-                if su.pending.len() == 1 && !self.owes_besides_wires(u) {
+                if su.pending.len() == 1 && !self.owed(u).has(Owed::BESIDES_WIRES) {
                     closes += 1;
                 }
             }
         }
-        let needs_col = placed < ws.len()
-            || self.out_tile[v as usize].is_some()
-            || self.d.needs_t(v)
-            || !self.r13_ok(v);
-        i64::from(needs_col) - closes
+        (placed, closes)
+    }
+
+    /// Live columns added by placing `v` now: its own (if it will need
+    /// one, [`Owed::KEEPS_COLUMN`]) minus the neighbours whose last wire it
+    /// is.
+    fn col_delta(&self, v: u32) -> i64 {
+        let closes = self.placed_and_closes(v).1;
+        i64::from(self.owed(v).has(Owed::KEEPS_COLUMN)) - closes as i64
     }
 
     /// [`STEP_FEATURES`] of waiting spider `v`; `tight` is the share of
@@ -2598,18 +2625,7 @@ impl<'a> Vol<'a> {
     fn step_features(&self, v: u32, tight: f64) -> [f64; 13] {
         let ws = &self.d.spider_wires[v as usize];
         let deg = ws.len().max(1) as f64;
-        let mut placed = 0usize;
-        let mut closes = 0usize;
-        for &wi in ws {
-            let u = self.d.other(wi, v);
-            let su = &self.sp[u as usize];
-            if su.placed {
-                placed += 1;
-                if su.pending.len() == 1 && !self.owes_besides_wires(u) {
-                    closes += 1;
-                }
-            }
-        }
+        let (placed, closes) = self.placed_and_closes(v);
         let col_delta = self.col_delta(v) as f64;
         let t = self.d.needs_t(v);
         let b = |x: bool| if x { 1.0 } else { 0.0 };
@@ -2622,7 +2638,7 @@ impl<'a> Vol<'a> {
             b(t && self.t_bound(v).is_some()),
             b(t && self.t_bound(v).is_none()),
             b(self.d.needs_s(v)),
-            b(self.r13_ok(v)),
+            b(!self.owed(v).has(Owed::R13)),
             (self.d.r10_succ[v as usize].len() as f64 / 4.0).min(1.0),
             f64::from(v) / self.sp.len().max(1) as f64,
             b(self.out_tile[v as usize].is_some()),
@@ -2630,15 +2646,11 @@ impl<'a> Vol<'a> {
         ]
     }
 
-    /// Work left on an output spider other than keeping its column.
-    fn has_work(&self, v: u32) -> bool {
+    /// A placed output spider whose only work left is keeping its column,
+    /// which is on its output tile.
+    fn only_output(&self, v: u32) -> bool {
         let sp = &self.sp[v as usize];
-        !sp.pending.is_empty()
-            || self.owes_phase(v)
-            || sp
-                .col
-                .is_none_or(|xy| Some(xy) != self.out_tile[v as usize])
-            || !self.r13_ok(v)
+        sp.placed && self.owed(v).0 == Owed::OUTPUT && sp.col == self.out_tile[v as usize]
     }
 
     /// Block types for every owned cell: solve the frame bits of all links
