@@ -147,3 +147,65 @@ def test_gui_compile_job_error_marks_the_step():
     assert any(s["state"] == "error" for s in v["steps"])
     with pytest.raises(serve.ApiError):
         app.start({"source": {"kind": "bad"}})
+
+
+@pytest.mark.parametrize("kind", ["greedy", "greedy-random", "frontier", "flow", "learned", "given"])
+def test_every_order_finishes_on_its_safe_board(kind):
+    from lattice_weave import single
+    from lattice_weave.volume_check import check_volume
+    d = diagram("clifford-q4-s2")
+    om = single.load_order_model(ROOT / "models/order/order.npz")
+    o = single.order_for(d, kind, seed=3, given=[7, 5], model=om)
+    assert sorted(o) == list(range(len(d["spiders"])))
+    ins = sorted({b["spider"] for b in d["inputs"]})
+    assert o[:len(ins)] == ins
+    r = single.compile_safe(d, single.load_scorer(PICKER), order=kind, seed=3, given=[7, 5], order_model=om)
+    assert check_volume(r["schedule"]) == []
+    if kind == "given":
+        assert o[len(ins):len(ins) + 2] == [x for x in (7, 5) if x not in ins][:2]
+
+
+def test_order_choices_refuse_bad_input():
+    from lattice_weave import single
+    d = diagram("fusion-q2-s0")
+    with pytest.raises(ValueError, match="no spider"):
+        single.order_for(d, "given", given=[999])
+    with pytest.raises(ValueError, match="order model"):
+        single.order_for(d, "learned")
+    with pytest.raises(ValueError, match="unknown"):
+        single.order_for(d, "step")
+
+
+def test_numpy_order_model_matches_pytorch(tmp_path):
+    torch = pytest.importorskip("torch")
+    from lattice_weave.order_model import features, nporder, policy
+    net = policy.load(ROOT / "models/order/order.pt")
+    m = nporder.OrderModel(ROOT / "models/order/order.npz")
+    for name in ("fusion-q4-s1", "bench20-clifford"):
+        d = diagram(name)
+        g = features.graph(d, None, 0, 10)
+        with torch.no_grad():
+            want = net(policy.Batch([g])).numpy()
+        assert abs(want - m.scores(d)).max() < 1e-4
+    # Saving a model writes the .npz too.
+    small = policy.OrderNet(len(g.x[0]), hidden=8, layers=1)
+    policy.save(small, tmp_path / "o.pt")
+    assert nporder.OrderModel(tmp_path / "o.npz").order(diagram("fusion-q3-s0"))
+
+
+def test_gui_order_choices():
+    from lattice_weave import serve
+    app = serve.App(FIXTURES)
+    s = app.state({})
+    assert s["order_model"].endswith("order.npz") and set(s["orders"]) >= {"greedy", "learned", "given"}
+    d = app.fixture({"name": "fusion-q4-s1"})
+    r = app.run({"diagram": d["id"], "order": "frontier"})
+    assert "frontier" in r["name"]
+    r = app.run({"diagram": d["id"], "order": "learned"})
+    assert "learned order" in r["name"]
+    with pytest.raises(serve.ApiError, match="spider order is one of"):
+        app.run({"diagram": d["id"], "order": "step"})
+    with pytest.raises(serve.ApiError, match="no order model"):
+        app.run({"diagram": d["id"], "order": "learned", "order_model": "/no/such.npz"})
+    with pytest.raises(serve.ApiError, match="no spider"):
+        app.run({"diagram": d["id"], "order": "given", "given": [999]})

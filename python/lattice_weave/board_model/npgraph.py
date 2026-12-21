@@ -73,23 +73,7 @@ class Scorer:
         return y + b if b is not None else y
 
     def _embed(self, g: gfeat.Graph) -> np.ndarray:
-        x = np.asarray(g.x, np.float32)
-        n = len(x)
-        wires = np.asarray(g.wires, np.int64).reshape(-1, 2)
-        flow = np.asarray(g.flow, np.int64).reshape(-1, 2)
-        ws = np.concatenate([wires[:, 0], wires[:, 1]])
-        wd = np.concatenate([wires[:, 1], wires[:, 0]])
-        h = np.maximum(self._lin("inp", (x - self.w["node_mean"]) / self.w["node_std"]), 0)
-        for i in range(self.config["layers"]):
-            p = f"layers.{i}."
-            m = (self._lin(p + "self_", h) + self._lin(p + "wire", _mean(h, ws, wd, n))
-                 + self._lin(p + "pred", _mean(h, flow[:, 0], flow[:, 1], n))
-                 + self._lin(p + "succ", _mean(h, flow[:, 1], flow[:, 0], n)))
-            mu = m.mean(-1, keepdims=True)
-            var = m.var(-1, keepdims=True)
-            m = (m - mu) / np.sqrt(var + 1e-5) * self.w[p + "norm.weight"] + self.w[p + "norm.bias"]
-            h = h + np.maximum(m, 0)
-        return h
+        return embed(self.w, self.config["layers"], g, "node_mean", "node_std")
 
     def predict(self, d: Json, keys: list[Json], period: int = 10) -> list[float]:
         """Predicted log volume of each board ``key`` (cols, rows, c, r,
@@ -114,6 +98,34 @@ class Scorer:
         z = np.maximum(self._lin("out.0", z), 0)
         z = np.maximum(self._lin("out.2", z), 0)
         return [float(x) for x in self._lin("out.4", z)[:, 0]]
+
+
+def embed(w: dict, layers: int, g: gfeat.Graph, mean: str = "mean", std: str = "std") -> np.ndarray:
+    """The spiders' states after the message-passing layers that the board
+    scorer, the order model and the step network share
+    (``order_model.policy.Layer``), from weights ``w``."""
+    def lin(name: str, x: np.ndarray) -> np.ndarray:
+        y = x @ w[name + ".weight"].T
+        b = w.get(name + ".bias")
+        return y + b if b is not None else y
+
+    x = np.asarray(g.x, np.float32)
+    n = len(x)
+    wires = np.asarray(g.wires, np.int64).reshape(-1, 2)
+    flow = np.asarray(g.flow, np.int64).reshape(-1, 2)
+    ws = np.concatenate([wires[:, 0], wires[:, 1]])
+    wd = np.concatenate([wires[:, 1], wires[:, 0]])
+    h = np.maximum(lin("inp", (x - w[mean]) / w[std]), 0)
+    for i in range(layers):
+        p = f"layers.{i}."
+        m = (lin(p + "self_", h) + lin(p + "wire", _mean(h, ws, wd, n))
+             + lin(p + "pred", _mean(h, flow[:, 0], flow[:, 1], n))
+             + lin(p + "succ", _mean(h, flow[:, 1], flow[:, 0], n)))
+        mu = m.mean(-1, keepdims=True)
+        var = m.var(-1, keepdims=True)
+        m = (m - mu) / np.sqrt(var + 1e-5) * w[p + "norm.weight"] + w[p + "norm.bias"]
+        h = h + np.maximum(m, 0)
+    return h
 
 
 def _mean(h: np.ndarray, src: np.ndarray, dst: np.ndarray, n: int) -> np.ndarray:

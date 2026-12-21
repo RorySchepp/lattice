@@ -54,9 +54,11 @@ uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
 A browser page served on this machine (127.0.0.1 only). It compiles one way
 only, the **safe single pass**, laid out as eight steps: the circuit (an
 example, QASM, a random circuit or a diagram file), ZX simplification, the
-flow (gflow), the spider order (greedy, fixed from the graph), the width
-(the most spiders that order holds open, which sets the slots a board
-needs), the safe board (the learned board picker's choice among every board
+flow (gflow), the spider order (fixed from the graph before any board:
+greedy, greedy with random ties, frontier, the flow order, the learned order
+model or a priority list), the width (the most spiders other than outputs
+that order holds open; a board needs that many slots, plus one per output,
+whose tile is held for it from the first step, plus a spare), the safe board (the learned board picker's choice among every board
 with one to three times those slots, for 1, 2, 4, 8 or 16 T factories),
 one pack with the safe rules and the weighted router, and the check (the
 volume checker, and the schedule replayed against the circuit). There is no
@@ -79,7 +81,11 @@ training writes the `.npz` beside the `.pt`). The only setting, under **More
 options** in the board step, is which `.npz` file to use: the files in
 `models/board/`, or **Other file…** for any path. `--models DIR` uses
 another models folder, and `--model FILE` sets the file selected at the
-start. In Python, `single.compile_safe(diagram, single.load_scorer(path))`
+start. The learned order works the same way, from `models/order/order.npz`
+(`order_model/nporder.py`; `--order-model FILE`), reading the diagram with no
+board. The step-by-step orders choose as they pack, from the board's state,
+so the single pass cannot use them. In Python,
+`single.compile_safe(diagram, single.load_scorer(path), order="frontier")`
 runs the same pass.
 
 ### Command line

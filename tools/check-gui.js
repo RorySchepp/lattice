@@ -61,7 +61,7 @@ async function compile(page, label, setup) {
   await page.click('[data-pane="c-random"]');
   const seedW = (await page.locator("#r-s").boundingBox()).width;
   if (seedW < 80) { console.log(`FAIL the circuit's seed box is ${seedW} px wide`); bad++; }
-  for (const id of ["b-kind", "order", "routing", "s-fin", "b-t-mode", "o-path", "rt-path", "st-path"]) {
+  for (const id of ["b-kind", "routing", "s-fin", "b-t-mode", "rt-path", "st-path"]) {
     if (await page.locator(`#${id}`).count()) { console.log(`FAIL the page still has #${id}`); bad++; }
   }
   await page.click('[data-pane="c-example"]');
@@ -76,7 +76,24 @@ async function compile(page, label, setup) {
     await p.click('[data-pane="c-qasm"]');
     await p.selectOption("#level", "clifford");
   });
-  for (const [k, re] of [["width", /spiders open at once/], ["board", /safe boards/], ["pack", /safe rules/]]) {
+  bad += await compile(page, "example, frontier order", async (p) => {
+    await p.click('[data-pane="c-example"]');
+    await p.selectOption("#order", "frontier");
+  });
+  bad += await compile(page, "example, learned order", async (p) => {
+    await p.selectOption("#order", "learned");
+    if (!(await p.locator("#o-path").isVisible())) errors.push("learned order: the model file is not shown");
+  });
+  bad += await compile(page, "random circuit, greedy with random ties, new seed", async (p) => {
+    await p.click('[data-pane="c-random"]');
+    await p.selectOption("#order", "greedy-random");
+    const w = (await p.locator("#seed").boundingBox()).width;
+    if (w < 80) errors.push(`the order's seed box is ${w} px wide`);
+    await p.click('button[data-seed="seed"]');
+  });
+  const named = await page.locator("#runs li").first().textContent();
+  if (!/random ties/.test(named)) { console.log(`FAIL the newest schedule does not name its order: "${named.trim().slice(0, 80)}"`); bad++; }
+  for (const [k, re] of [["width", /open at once/], ["board", /safe boards/], ["pack", /safe rules/]]) {
     const t = await page.locator(`#prog-${k}`).textContent();
     if (!re.test(t)) { console.log(`FAIL the ${k} step reads "${t}"`); bad++; }
   }

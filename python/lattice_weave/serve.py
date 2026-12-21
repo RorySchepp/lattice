@@ -23,6 +23,8 @@ REPO_FIXTURES = Path(__file__).resolve().parents[2] / "crates/lattice-weave/test
 # The board picker's exported files (``.npz``, see ``board_model.npgraph``)
 # in the models folder, and the one selected by default.
 BOARD_MODELS = ("board", ".npz", "board-graph.npz")
+# The same for the learned spider order (``order_model.nporder``).
+ORDER_MODELS = ("order", ".npz", "order.npz")
 
 
 class ApiError(Exception):
@@ -80,10 +82,12 @@ class _NoJob(Job):
 
 
 class App:
-    def __init__(self, fixtures: Path | None, model: str | None = None, models: str | Path | None = None):
+    def __init__(self, fixtures: Path | None, model: str | None = None, models: str | Path | None = None,
+                 order_model: str | None = None):
         self.fixtures = fixtures
         self.models = Path(models).expanduser().resolve() if models else REPO_MODELS
         self.model = self.default_model(model, self.model_files())
+        self.order_model = self.default_model(order_model, self.model_files(ORDER_MODELS), ORDER_MODELS)
         self.scorers: dict[tuple, Any] = {}
         self.lock = threading.Lock()
         self.diagrams: list[dict] = []   # {id, name, text, json}
@@ -113,16 +117,15 @@ class App:
         v["replay"] = r["replay"]
         return v
 
-    def model_files(self) -> list[str]:
-        """The board picker files in the models folder."""
-        use, ext, _ = BOARD_MODELS
+    def model_files(self, kind: tuple = BOARD_MODELS) -> list[str]:
+        """The board picker's files (or ``kind``'s) in the models folder."""
+        use, ext, _ = kind
         return [str(p) for p in sorted((self.models / use).glob(f"*{ext}")) if p.is_file()]
 
-    def default_model(self, given: str | None, files: list[str]) -> str | None:
-        """The picker file a compile starts with: the one given (a path, or a
-        file name in the board folder), else the preferred file, else the
-        first."""
-        use, _, preferred = BOARD_MODELS
+    def default_model(self, given: str | None, files: list[str], kind: tuple = BOARD_MODELS) -> str | None:
+        """The model file a compile starts with: the one given (a path, or a
+        file name in its folder), else the preferred file, else the first."""
+        use, _, preferred = kind
         folder = self.models / use
         if given:
             p = Path(given).expanduser()
@@ -133,9 +136,12 @@ class App:
         return pref if pref in files else next(iter(files), None)
 
     def state(self, a: dict) -> dict:
+        from . import single
         names = sorted(p.stem for p in self.fixtures.glob("*.json")) if self.fixtures else []
         with self.lock:
-            return {"model_files": self.model_files(), "model": self.model, "fixtures": names,
+            return {"model_files": self.model_files(), "model": self.model,
+                    "order_files": self.model_files(ORDER_MODELS), "order_model": self.order_model,
+                    "orders": single.ORDERS, "fixtures": names,
                     "diagrams": [self.diagram_info(e) for e in self.diagrams],
                     "runs": [self.run_info(r) for r in self.runs]}
 
@@ -212,23 +218,23 @@ class App:
         info["message"] = msg
         return info
 
-    def scorer(self, path: str) -> Any:
-        """The board picker in an exported file, loaded once per file and
-        version on disk."""
+    def scorer(self, path: str, what: str = "board picker") -> Any:
+        """The board picker (or the order model) in an exported file, loaded
+        once per file and version on disk."""
         if not path:
-            raise ApiError("no board picker given: choose its .npz file")
+            raise ApiError(f"no {what} given: choose its .npz file")
         p = Path(path).expanduser()
         if not p.is_file():
-            raise ApiError(f"no board picker at {p}")
-        key = (str(p.resolve()), p.stat().st_mtime)
+            raise ApiError(f"no {what} at {p}")
+        key = (what, str(p.resolve()), p.stat().st_mtime)
         with self.lock:
             if key in self.scorers:
                 return self.scorers[key]
         from . import single
         try:
-            m = single.load_scorer(p)
+            m = single.load_scorer(p) if what == "board picker" else single.load_order_model(p)
         except Exception as e:  # noqa: BLE001 - a bad file is the user's to fix
-            raise ApiError(f"cannot load the board picker {p}: {e}") from None
+            raise ApiError(f"cannot load the {what} {p}: {e}") from None
         with self.lock:
             self.scorers[key] = m
         return m
@@ -240,10 +246,22 @@ class App:
         J = job or _NoJob()
         e = self.get_diagram(a)
         scorer = self.scorer(str(a.get("model") or self.model or ""))
+        kind = a.get("order") or "greedy"
+        if kind not in single.ORDERS:
+            raise ApiError(f"the spider order is one of {', '.join(single.ORDERS)}")
+        given = None
+        if kind == "given":
+            try:
+                given = [int(x) for x in a.get("given") or []]
+            except (TypeError, ValueError):
+                raise ApiError("a priority list is spider ids, comma-separated") from None
+        om = (self.scorer(str(a.get("order_model") or self.order_model or ""), "order model")
+              if kind == "learned" else None)
         t0 = time.time()
         J.set("order", "running")
         try:
-            r = single.compile_safe(e["json"], scorer, report=J.done)
+            r = single.compile_safe(e["json"], scorer, report=J.done, order=kind,
+                                    seed=int(a.get("seed") or 1), given=given, order_model=om)
         except ValueError as err:
             raise ApiError(str(err)) from None
         sch, b, sm = r["schedule"], r["board"], r["summary"]
@@ -251,7 +269,8 @@ class App:
                        f"({b['width']}×{b['height']} tiles, {sch['steps']} steps)")
         J.board = {"board": b, "label": sm["label"]}
         info = {"mode": "placement", "diagram": e["name"], "board": sm["label"], "seconds": time.time() - t0}
-        return self.add_run(a.get("name") or e["name"], sch, info)
+        name = e["name"] if kind == "greedy" else f"{e['name']} · {sm['order'].replace(' (fixed)', '')}"
+        return self.add_run(a.get("name") or name, sch, info)
 
     # ------------------------------------------------------------ jobs
     def start(self, a: dict) -> dict:
@@ -418,9 +437,9 @@ def handler(app: App):
 
 
 def serve(port: int = 8765, examples: str | None = None, open_browser: bool = False,
-          model: str | None = None, models: str | None = None) -> None:
+          model: str | None = None, models: str | None = None, order_model: str | None = None) -> None:
     fixtures = Path(examples) if examples else (REPO_FIXTURES if REPO_FIXTURES.is_dir() else None)
-    app = App(fixtures, model, models)
+    app = App(fixtures, model, models, order_model)
     srv = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
     url = f"http://127.0.0.1:{port}/"
     print(f"GUI at {url}  (Ctrl-C to stop)")
@@ -429,6 +448,8 @@ def serve(port: int = 8765, examples: str | None = None, open_browser: bool = Fa
     print(f"  models folder: {app.models}")
     if app.model:
         print(f"  board picker: {app.model}" + ("" if Path(app.model).is_file() else "  (not found)"))
+    if app.order_model:
+        print(f"  order model: {app.order_model}" + ("" if Path(app.order_model).is_file() else "  (not found)"))
     if open_browser:
         webbrowser.open(url)
     try:

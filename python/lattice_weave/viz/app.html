@@ -171,13 +171,30 @@ h q[2];
 
   <section class="step" data-step="order">
     <h2><span class="n">4</span>Spider order<span class="chip" id="chip-order"></span></h2>
-    <div class="info">One order, fixed from the graph before any board: inputs first, then the spider that adds the fewest open spiders. Nothing to set here.</div>
+    <select id="order" aria-label="Spider order">
+      <option value="greedy" selected>Greedy (fewest open spiders)</option>
+      <option value="greedy-random">Greedy with random ties</option>
+      <option value="frontier">Frontier (most placed neighbours)</option>
+      <option value="flow">Flow order (gflow)</option>
+      <option value="learned">Learned order (order model)</option>
+      <option value="given">Priority list (spider ids)</option>
+    </select>
+    <div class="info">One order, fixed from the graph before any board, so the board can be sized to it. Inputs always come first. The step-by-step orders choose as they pack, from the board, so they are not offered here.</div>
+    <details id="o-more"><summary>More options</summary>
+      <div id="seed-row" hidden><label>Seed</label><div class="seed"><input type="number" id="seed" value="1" min="1"><button type="button" class="dice" data-seed="seed" title="Pick a new random seed">New seed</button></div></div>
+      <div id="given-row" hidden><label>Spider ids, first placed first</label><input type="text" id="given" placeholder="4,0,2,1,3" title="Spiders not listed come after, by id."></div>
+      <div id="order-model" hidden>
+        <div class="info">The order model reads the diagram (no board yet) and ranks the spiders. Runs without PyTorch.</div>
+        <div><label for="o-path">Order model file</label><select id="o-path" title="The .npz files in models/order (weave serve --models DIR for another models folder)."></select><input type="text" id="o-path-other" hidden style="margin-top:6px" placeholder="/path/to/order.npz" aria-label="Path of another file" title="A model file on the machine running weave serve."></div>
+      </div>
+      <div class="info" id="o-none">This order has no more options.</div>
+    </details>
     <div class="prog" id="prog-order"></div>
   </section>
 
   <section class="step" data-step="width">
     <h2><span class="n">5</span>Width<span class="chip" id="chip-width"></span></h2>
-    <div class="info">The most spiders the order holds open at once sets the slots a board needs: that width, a slot per output, and one spare.</div>
+    <div class="info">The most spiders the order holds open at once, outputs aside, sets the slots a board needs: that width, plus a slot per output (an output's tile is held for it from the first step to the last), plus one spare.</div>
     <div class="prog" id="prog-width"></div>
   </section>
 
@@ -293,6 +310,7 @@ const modelPath = (id) => {
 async function refresh() {
   S = { ...S, ...(await api("state")) };
   fillModels("m-path", S.model_files, S.model);
+  fillModels("o-path", S.order_files, S.order_model);
   const f = $("fixture");
   if (!f.options.length) {
     f.innerHTML = S.fixtures.map((n) => `<option>${esc(n)}</option>`).join("");
@@ -329,6 +347,27 @@ function circuitSource() {
   return { kind: "qasm", qasm: $("qasm").value, name: $("qasm-name").value, ...src };
 }
 
+// ---------------------------------------------------------------- order
+function showOrder() {
+  const v = $("order").value;
+  $("seed-row").hidden = v !== "greedy-random";
+  $("given-row").hidden = v !== "given";
+  $("order-model").hidden = v !== "learned";
+  $("o-none").hidden = ["greedy-random", "given", "learned"].includes(v);
+  $("o-more").open = $("o-none").hidden;
+}
+$("order").onchange = showOrder; showOrder();
+function orderArgs() {
+  const v = $("order").value, a = { order: v };
+  if (v === "greedy-random") a.seed = Math.max(1, +$("seed").value || 1);
+  if (v === "learned") a.order_model = modelPath("o-path");
+  if (v === "given") {
+    a.given = $("given").value.split(",").map((x) => x.trim()).filter((x) => x !== "").map(Number);
+    if (!a.given.length || a.given.some((x) => !Number.isInteger(x) || x < 0)) throw new Error("Give the priority list as spider ids, comma-separated.");
+  }
+  return a;
+}
+
 // ---------------------------------------------------------------- progress
 const STATE_TEXT = { pending: "", running: "working", waiting: "waiting", done: "done", skipped: "skipped", error: "failed" };
 function showProgress(steps) {
@@ -347,7 +386,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---------------------------------------------------------------- compile
 $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   resetProgress(); $("diagram-info").textContent = "";
-  const args = { source: circuitSource(), model: modelPath("m-path"), check: $("auto-check").checked };
+  const args = { source: circuitSource(), model: modelPath("m-path"), ...orderArgs(), check: $("auto-check").checked };
   const { job } = await api("start", args);
   let p;
   for (;;) {

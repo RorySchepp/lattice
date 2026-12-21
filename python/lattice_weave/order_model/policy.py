@@ -130,6 +130,9 @@ def save(m: OrderNet, path: str | Path, meta: Json | None = None) -> None:
     torch.save({"config": m.config, "state": m.state_dict(),
                 "spider_features": features.SPIDER_FEATURES,
                 "global_features": features.GLOBAL_FEATURES, "meta": meta or {}}, path)
+    # The same weights for the safe single pass without PyTorch.
+    from .nporder import export
+    export(path)
 
 
 def checkpoint(path: str | Path) -> Json:
