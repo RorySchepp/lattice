@@ -112,6 +112,9 @@ pub fn width(d: &Diagram, order: &[u32]) -> Width {
     // The placement after which each spider can close (n: never, outputs).
     let mut end: Vec<usize> = (0..n)
         .map(|v| {
+            if d.is_output[v] {
+                return n;
+            }
             d.spider_wires[v]
                 .iter()
                 .map(|&wi| pos[d.other(wi, v as u32) as usize])
@@ -120,11 +123,6 @@ pub fn width(d: &Diagram, order: &[u32]) -> Width {
                 .unwrap()
         })
         .collect();
-    for v in 0..n {
-        if d.is_output[v] {
-            end[v] = n;
-        }
-    }
     // Closing order (R13) and T after its R10 predecessors: both point
     // from earlier spiders in the flow, so a few passes settle them.
     loop {
