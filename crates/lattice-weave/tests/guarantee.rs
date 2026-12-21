@@ -1,8 +1,8 @@
 //! The pass that always finishes: every fixture, in its fixed greedy order
 //! and in random orders, on the smallest family board of each slot pattern
 //! with enough slots for the order's width, taking T and S states last,
-//! with 1 to 8 T factories. Every case must pack on at least one of the
-//! boards the safe pass tries (`PlaceOptions::safe`).
+//! with 1 to 8 T factories. Every pack must finish on every one of those
+//! boards (`PlaceOptions::safe`): the GUI packs a single board.
 //!
 //! Taking T early (`t_last: false`) is not covered: in a random order an
 //! output spider placed before its neighbours can then fail to reach its
@@ -91,19 +91,18 @@ fn orders(d: &Diagram, random: usize, seed: u64) -> Vec<Vec<u32>> {
     out
 }
 
-/// Every (diagram, order, T count, t_last) must pack on at least one of
-/// the boards the safe pass tries: each slot pattern pair at each of
-/// `sizes` times the slots the order needs (the pass itself uses 1, 1.5, 2
-/// and 3). Returns (cases, single packs that
-/// failed, packs).
+/// Every (diagram, order, T count, t_last) must pack on every board the
+/// safe pass may use: each slot pattern pair at each of `sizes` times the
+/// slots the order needs (the pass itself uses 1, 1.5, 2 and 3). Returns
+/// (cases, packs).
 fn check(
     sets: &[(String, String)],
     random: usize,
     factories: &[usize],
     t_lasts: &[bool],
     sizes: &[f64],
-) -> (usize, usize, usize) {
-    let (mut cases, mut failed, mut packs) = (0, 0, 0);
+) -> (usize, usize) {
+    let (mut cases, mut packs) = (0, 0);
     for (name, text) in sets {
         if std::env::var("LW_ONLY").is_ok_and(|o| &o != name) {
             continue;
@@ -117,7 +116,6 @@ fn check(
             for &n_t in factories {
                 let n_t = if needs_t { n_t } else { 0 };
                 for &t_last in t_lasts {
-                    let mut ok = false;
                     let mut errs = Vec::new();
                     for &f in sizes {
                         let slots = ((need as f64) * f).ceil() as usize;
@@ -131,12 +129,8 @@ fn check(
                                     ..PlaceOptions::default()
                                 };
                                 packs += 1;
-                                match place::place(&d, &b, &o) {
-                                    Ok(_) => ok = true,
-                                    Err(e) => {
-                                        failed += 1;
-                                        errs.push(format!("{f}x {cols}/{rows}: {e}"));
-                                    }
+                                if let Err(e) = place::place(&d, &b, &o) {
+                                    errs.push(format!("{f}x {cols}/{rows}: {e}"));
                                 }
                             }
                         }
@@ -144,22 +138,25 @@ fn check(
                     cases += 1;
                     if std::env::var_os("LW_PROGRESS").is_some() {
                         eprintln!(
-                            "{name} order {k} {n_t} T t_last {t_last}: ok {ok}, {} boards failed",
+                            "{name} order {k} {n_t} T t_last {t_last}: {} boards failed",
                             errs.len()
                         );
                     }
-                    assert!(ok, "{name} order {k} (width {w:?}), {n_t} T, t_last {t_last}: every board failed: {errs:?}");
+                    assert!(
+                        errs.is_empty(),
+                        "{name} order {k} (width {w:?}), {n_t} T, t_last {t_last}: {errs:?}"
+                    );
                 }
             }
         }
     }
-    eprintln!("{cases} cases, {failed} of {packs} single packs failed");
-    (cases, failed, packs)
+    eprintln!("{cases} cases, {packs} packs");
+    (cases, packs)
 }
 
 #[test]
 fn safe_pass_always_finishes() {
-    let (cases, _, _) = check(&fixtures(false), 1, &[4], &[true], &[1.0, 2.0]);
+    let (cases, _) = check(&fixtures(false), 4, &[4], &[true], &[1.0, 2.0]);
     assert!(cases > 0);
 }
 

@@ -1574,6 +1574,14 @@ impl<'a> Vol<'a> {
         }
     }
 
+    /// The seed cell a found path starts at, and its face to the goal.
+    fn path_seed(&self, mut st: u32) -> (u32, u8) {
+        while self.spar[st as usize] != NONE {
+            st = self.spar[st as usize];
+        }
+        (st / 9, (self.ssrc[st as usize] - SEED) as u8)
+    }
+
     /// Claim the path to search state `st` for `v`.
     fn claim_path(&mut self, v: u32, mut st: u32, m: &mut Mark) {
         let mut prev: Option<u32> = None;
@@ -1814,7 +1822,21 @@ impl<'a> Vol<'a> {
                         st
                     }
                 };
+                // The goal is met where the path starts. Another of its cells
+                // may touch the goal too (the column tile beside a neighbour's
+                // column), and a link there could block the column.
+                let (c, f) = self.path_seed(end);
                 self.claim_path(v, end, &mut m);
+                if matches!(g, Goal::Wire(_)) {
+                    self.fresh();
+                    let (ps, k) = self.partners(v, c, g, lb);
+                    let met = ps[..k].iter().find(|x| x.0 == f).copied();
+                    if let Some((f, p)) = met.filter(|&(f, p)| self.meet_own(c, f, g, p)) {
+                        goals.retain(|&x| x != g);
+                        self.realise(v, g, c, f, p, &mut m);
+                        done += 1;
+                    }
+                }
                 break;
             }
         }
