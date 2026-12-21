@@ -55,12 +55,12 @@ const PERP: [[u8; 2]; 3] = [[1, 2], [0, 2], [0, 1]];
 const SEED: u32 = u32::MAX - 8;
 
 /// Frame bit of a link along `a` whose X boundary is normal to `chi`.
-fn enc(a: u8, chi: u8) -> u8 {
+pub(crate) fn enc(a: u8, chi: u8) -> u8 {
     u8::from(PERP[a as usize][0] != chi)
 }
 
 /// Frame change between the two links of a two-link cell.
-fn tc(a1: u8, a2: u8) -> u8 {
+pub(crate) fn tc(a1: u8, a2: u8) -> u8 {
     // Axis 3: no incoming link (the reachability pre-check, frames free).
     if a1 == a2 || a1 > 2 {
         0

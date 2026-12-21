@@ -195,6 +195,25 @@ def order_width(diagram: Json | str, order: list[int]) -> int:
     return _core.order_width(_text(diagram), [int(x) for x in order])
 
 
+def fresh_needs(board: Json | str, most: int = 6) -> Json:
+    """The route proof for one board: with a column on every slot, the empty
+    layers each kind of connection (``plain`` and ``hadamard`` wires, ``t``
+    and ``s`` states, an output's ``turn``) needs in the worst case. Raises
+    ValueError naming a case that has no route in ``most`` layers."""
+    return json.loads(_core.fresh_needs(_text(board), int(most)))
+
+
+def fresh_route(board: Json | str, start: tuple[int, int], frame: int, goal: Json, layers: int) -> Json | None:
+    """One route of that proof, from the column on slot ``start`` with
+    orientation ``frame``. ``goal``: ``{"kind": "wire", "to": [x, y],
+    "frame", "hadamard"}``, ``{"kind": "t"}``, ``{"kind": "s"}`` or
+    ``{"kind": "turn", "frame"}``."""
+    g = dict(goal)
+    if "to" in g:
+        g["to"] = {"x": g["to"][0], "y": g["to"][1]}
+    return json.loads(_core.fresh_route(_text(board), tuple(start), int(frame), json.dumps(g), int(layers)))
+
+
 def safe_boards(diagram: Json | str, slots: int, t_factories: int, period: int = 10) -> list[Json]:
     """Per slot pattern pair, the near-square family board with the fewest
     slots that has at least ``slots`` slots (and holds the inputs); its

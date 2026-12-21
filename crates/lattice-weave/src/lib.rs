@@ -6,6 +6,7 @@
 
 pub mod board;
 pub mod diagram;
+pub mod fresh;
 pub mod generate;
 pub mod guarantee;
 pub mod place;

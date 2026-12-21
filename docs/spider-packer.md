@@ -193,6 +193,29 @@ the volume by 9% (geometric mean, 387 single-board compiles) against outputs
 with tiles held from the first step. Taking T early (`t_last: false`, not
 used by the safe pass) can still get stuck.
 
+## 6b. The route proof
+
+`fresh.rs` settles the one step a pass without retries has to rely on: from
+an open spider's column, through empty layers above the board, **every
+connection has a route**. `fresh::needs` tries every case on a board with a
+column on every slot, the most crowded a layer can be: every ordered pair of
+slots, both orientations at each end, plain and Hadamard wires, and from
+every slot an S state, a T port and an output's turn. On every family board
+up to 7 x 7 slots (507 boards, 0 to 16 T factories) a plain wire, a T and an
+S need 1 empty layer, a Hadamard wire and a turn 3 (`tests/fresh.rs`).
+
+- A route found with every slot taken stays free when fewer are.
+- A side link of a column always has frame 0, so its orientation only picks
+  the sides it joins on; other links the column has do not matter.
+- `python/tests/test_fresh.py` makes a whole schedule of each case on 12
+  boards and passes it to the checker (section 7), which shares no code with
+  the router.
+- It is a proof per board, by trying every case, and takes under a second
+  for 256 slots, so it can run on the board to be packed whatever its size
+  (`core.fresh_needs`); one that fails names the case.
+
+The packer does not use it yet: section 6a still searches and retries.
+
 ## 7. The checker
 
 `weave-check` (Python, no code shared with the packer) checks a schedule's

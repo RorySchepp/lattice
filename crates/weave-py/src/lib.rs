@@ -345,6 +345,72 @@ fn order_width(diagram: &str, order: Vec<u32>) -> PyResult<usize> {
     Ok(lattice_weave::guarantee::width(&d, &order))
 }
 
+/// The empty layers each kind of connection needs in the worst case on a
+/// board (JSON), as `fresh::needs`. ValueError: a case with no route.
+#[pyfunction]
+fn fresh_needs(py: Python<'_>, board: &str, most: usize) -> PyResult<String> {
+    let b = Board::from_json(board).map_err(err)?;
+    let n = py
+        .detach(|| lattice_weave::fresh::needs(&b, most))
+        .map_err(err)?;
+    Ok(
+        json!({"plain": n.plain, "hadamard": n.hadamard, "t": n.t, "s": n.s, "turn": n.turn})
+            .to_string(),
+    )
+}
+
+/// One route through `layers` empty layers with a column on every slot
+/// (`fresh::route`): goal {"kind": wire|t|s|turn, "to", "frame", "hadamard"};
+/// null when there is none.
+#[pyfunction]
+fn fresh_route(
+    board: &str,
+    from: (usize, usize),
+    frame: u8,
+    goal: &str,
+    layers: usize,
+) -> PyResult<String> {
+    use lattice_weave::fresh::{route, Goal};
+    let b = Board::from_json(board).map_err(err)?;
+    let g = parse(goal)?;
+    let tile = |x: usize, y: usize| {
+        if x < b.width && y < b.height {
+            Ok(y * b.width + x)
+        } else {
+            Err(err(format!("({x}, {y}) is off the board")))
+        }
+    };
+    let bit = (uo(&g, "frame", 0) & 1) as u8;
+    let goal = match g["kind"].as_str().unwrap_or("") {
+        "wire" => Goal::Wire {
+            to: tile(
+                uo(&g["to"], "x", u64::from(u32::MAX)) as usize,
+                uo(&g["to"], "y", u64::from(u32::MAX)) as usize,
+            )?,
+            frame: bit,
+            hadamard: g["hadamard"].as_bool().unwrap_or(false),
+        },
+        "t" => Goal::T,
+        "s" => Goal::S,
+        "turn" => Goal::Turn { frame: bit },
+        k => return Err(err(format!("unknown goal {k:?}"))),
+    };
+    let live: Vec<bool> = b
+        .tiles
+        .iter()
+        .map(|&t| t == lattice_weave::Tile::Slot)
+        .collect();
+    let r = route(&b, &live, tile(from.0, from.1)?, frame & 1, goal, layers);
+    Ok(r.map_or(Value::Null, |r| {
+        json!({
+            "cells": r.cells.iter().map(|&(i, l)| [i % b.width, i / b.width, l]).collect::<Vec<_>>(),
+            "meets": [r.meets % b.width, r.meets / b.width],
+            "layer": r.layer,
+        })
+    })
+    .to_string())
+}
+
 /// The names of the cell features `route_costs` weighs, in order.
 #[pyfunction]
 fn route_features() -> Vec<&'static str> {
@@ -556,6 +622,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(trace, m)?)?;
     m.add_function(wrap_pyfunction!(greedy_order, m)?)?;
     m.add_function(wrap_pyfunction!(order_width, m)?)?;
+    m.add_function(wrap_pyfunction!(fresh_needs, m)?)?;
+    m.add_function(wrap_pyfunction!(fresh_route, m)?)?;
     m.add_class::<Progress>()?;
     Ok(())
 }
