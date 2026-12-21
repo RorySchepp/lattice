@@ -228,7 +228,8 @@ def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: i
         t = 0
     else:
         t = SAFE_T_FACTORIES if t_factories == "auto" else int(t_factories)
-    need = w["slots"] + SAFE_SPARE
+    # Output tiles are slots reserved for their outputs throughout.
+    need = w["slots"] + len({o["spider"] for o in d["outputs"]}) + SAFE_SPARE
     boards, seen = [], set()
     for f in sizes:
         for b in safe_boards(d, max(need, math.ceil(f * need)), t, period):

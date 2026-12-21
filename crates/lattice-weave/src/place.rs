@@ -259,6 +259,10 @@ pub struct PlaceOptions {
     pub t_last: bool,
 }
 
+/// Free slots the safe pass keeps before placing a spider that may
+/// leave wires waiting.
+const SAFE_RESERVE: usize = 1;
+
 /// The router's default cell costs, `models/route/route-big.json`.
 pub const DEFAULT_ROUTE_COSTS: [f64; 7] = [
     1.1114575730439646,
@@ -764,6 +768,11 @@ impl<'a> Vol<'a> {
     /// still exists in a fresh layer.
     fn set_lane_ok(&mut self, v: u32) {
         self.lane_ok.clear();
+        // The safe pass keeps every lane free for paths: its board has a
+        // slot for every column it needs.
+        if self.o.safe {
+            return;
+        }
         if self.out_tile[v as usize].is_some() {
             return;
         }
@@ -2353,6 +2362,116 @@ impl<'a> Vol<'a> {
 
     /// Place `v`, or (`force`) grow it until something is done; raise the
     /// top and route in the fresh layer when the built volume is not enough.
+    /// The safe pass, short of slots: make the waiting wires of the open
+    /// spider closest to closing (fewest wires left).
+    fn finish_some_wires(&mut self) -> bool {
+        let mut ready: Vec<u32> = (0..self.sp.len() as u32)
+            .filter(|&v| self.sp[v as usize].placed && self.owed(v).has(Owed::WIRE_PLACED))
+            .collect();
+        ready.sort_by_key(|&v| (self.sp[v as usize].pending.len(), v));
+        ready.into_iter().any(|v| self.finish_wires(v))
+    }
+
+    /// Slots free at the top (no column, not reserved).
+    fn free_slots(&self) -> usize {
+        (0..self.a as u32)
+            .filter(|&xy| {
+                self.cls[xy as usize] == Class::Slot
+                    && self.res[xy as usize] == NONE
+                    && self.owner[self.cell(xy, self.top) as usize] == NONE
+            })
+            .count()
+    }
+
+    /// The safe pass's escape route: make every wire from `v` to a placed
+    /// neighbour now, in fresh layers above the top where the built volume
+    /// cannot hold it (the lanes of an empty layer join every column top).
+    /// Returns whether it made any.
+    fn finish_wires(&mut self, v: u32) -> bool {
+        let mut made = false;
+        let mut extra = 0u32;
+        while self.owed(v).has(Owed::WIRE_PLACED) && extra < 64 {
+            if let Ok(n) = self.grow_in(v, self.tmin(), false) {
+                if n > 0 {
+                    made = true;
+                    continue;
+                }
+            }
+            extra += 1;
+            self.raise();
+            let tmin = (self.top + 1).saturating_sub(extra.min(6)).max(1);
+            let reroute = extra > 1 && self.free_slots() > 0;
+            let r = self.grow_in(v, tmin, reroute);
+            if std::env::var_os("LW_DEBUG").is_some() && extra < 4 {
+                let ws: Vec<(u32, Option<u32>, bool)> = self
+                    .ready_wires(v)
+                    .iter()
+                    .map(|&wi| {
+                        let u = self.d.other(wi, v);
+                        (u, self.sp[u as usize].col, self.d.wires[wi as usize].2)
+                    })
+                    .collect();
+                if extra == 3 {
+                    if let Some(&(u, _, _)) = ws.first() {
+                        let geo = self
+                            .search(v, &[], tmin, None, |s, c, _inf, _fr| {
+                                (0..4u8).any(|f| s.nb(c, f).is_some_and(|n| s.owner[n as usize] == u))
+                            })
+                            .is_some();
+                        let wi = self.ready_wires(v)[0];
+                        let frame = self
+                            .search(v, &[], tmin, None, |s, c, inf, fr| {
+                                let (ps, k) = s.partners(v, c, Goal::Wire(wi), 1);
+                                ps[..k].iter().any(|&(f, p)| s.meet_new(inf, fr, f, Goal::Wire(wi), p))
+                            })
+                            .is_some();
+                        let ucells: Vec<u32> = self.sp[u as usize].cells.iter().copied().filter(|&c| self.t_of(c) >= tmin).collect();
+                        let legs: Vec<(u32, u8)> = ucells.iter().map(|&c| (self.t_of(c), self.legmask(c))).collect();
+                        let around = |s: &Self, x: u32| -> Vec<(String, u32)> {
+                            let c = s.cell(x, s.top);
+                            (0..4u8)
+                                .filter_map(|f| s.nb(c, f))
+                                .map(|n| (format!("{:?}", s.cls[s.xy_of(n) as usize]), s.owner[n as usize]))
+                                .collect()
+                        };
+                        let (ux, vx) = (self.sp[u as usize].col.unwrap_or(0), self.sp[v as usize].col.unwrap_or(0));
+                        eprintln!("    diag u {u}: reach ignoring frames {geo}, with frames {frame}, u cells {legs:?} top {}; u tile {:?} res {} around {:?}; v tile {:?} res {} around {:?}", self.top,
+                            self.cls[ux as usize], self.res[ux as usize], around(self, ux), self.cls[vx as usize], self.res[vx as usize], around(self, vx));
+                    }
+                }
+                eprintln!(
+                    "  finish {v} try {extra}: {:?} col {:?} cells {} waiting {ws:?}",
+                    r.as_ref().map_err(|e| format!("{e:?}")),
+                    self.sp[v as usize].col,
+                    self.sp[v as usize].cells.len()
+                );
+            }
+            if let Ok(n) = r {
+                made |= n > 0;
+            }
+            // From the other end: a neighbour may reach v where v cannot
+            // reach it (its column's frame decides which sides it joins on).
+            if self.owed(v).has(Owed::WIRE_PLACED) && extra > 1 {
+                let others: Vec<u32> = self
+                    .ready_wires(v)
+                    .iter()
+                    .map(|&wi| self.d.other(wi, v))
+                    .collect();
+                for u in others {
+                    let reroute = self.free_slots() > 0;
+                    if let Ok(n) = self.grow_in(u, tmin, reroute) {
+                        made |= n > 0;
+                    }
+                }
+            }
+        }
+        if made && self.closable(v) {
+            self.close(v);
+            self.log(v, "close");
+        }
+        made
+    }
+
     fn place(&mut self, v: u32, force: bool) -> Result<usize, Fail> {
         let first = self.grow(v, self.tmin());
         let mut res = match first {
@@ -2392,24 +2511,10 @@ impl<'a> Vol<'a> {
                 _ => Err(Fail::NoColumn),
             };
         }
-        let mut k = res?;
+        let k = res?;
         self.sp[v as usize].placed = true;
-        if self.o.safe {
-            // Every wire to a placed neighbour now: what the built volume
-            // could not hold goes up through fresh layers above the top,
-            // where the lanes join every column top.
-            let mut extra = 0u32;
-            while !self.ready_wires(v).is_empty() {
-                extra += 1;
-                if extra > 64 {
-                    break;
-                }
-                self.raise();
-                let tmin = (self.top + 1).saturating_sub(extra.min(3)).max(1);
-                if let Ok(n) = self.grow_in(v, tmin, false) {
-                    k += n;
-                }
-            }
+        if self.o.safe && self.free_slots() <= SAFE_RESERVE {
+            self.finish_wires(v);
         }
         if self.owed(v).has(Owed::WIRE_PLACED) {
             self.splits += 1;
@@ -2512,6 +2617,7 @@ impl<'a> Vol<'a> {
             if self.o.max_steps > 0 && self.top > self.o.max_steps {
                 return Err(format!("over the limit of {} steps", self.o.max_steps));
             }
+            let jobs_before = self.jobs.len();
             self.settle();
             if (0..self.sp.len()).all(|v| self.sp[v].closed || self.only_output(v as u32)) {
                 return Ok(());
@@ -2531,9 +2637,7 @@ impl<'a> Vol<'a> {
             if self.o.safe {
                 // Strictly in order: the next spider, once it fits; links,
                 // T states and fixes whenever they can go.
-                let before = self.jobs.len();
-                self.settle();
-                let settled = self.jobs.len() > before;
+                let settled = self.jobs.len() > jobs_before;
                 let next: Vec<u32> = self.next_candidates(&mut rng).into_iter().take(1).collect();
                 if std::env::var_os("LW_DEBUG").is_some() {
                     let placed = self.sp.iter().filter(|s| s.placed).count();
@@ -2543,12 +2647,50 @@ impl<'a> Vol<'a> {
                         self.top
                     );
                 }
-                let progressed = self.try_in_order(&next) || settled;
+                let progressed = (self.free_slots() > SAFE_RESERVE && self.try_in_order(&next))
+                    || settled
+                    || self.finish_some_wires()
+                    || self.try_in_order(&next);
                 if progressed {
                     stuck = 0;
                     continue;
                 }
                 stuck += 1;
+                if std::env::var_os("LW_DEBUG").is_some() && stuck == 20 {
+                    if let Some(&n) = next.first() {
+                        let r = self.grow(n, self.tmin());
+                        let ow = self.owed(n);
+                        eprintln!("  stuck: next {n} grow {:?} owed {ow:?} free slots {} wires placed {} t {}",
+                            r.as_ref().map_err(|e| format!("{e:?}")), self.free_slots(),
+                            self.d.spider_wires[n as usize].iter().filter(|&&wi| self.sp[self.d.other(wi, n) as usize].placed).count(),
+                            self.d.needs_t(n));
+                        if let Ok(k) = r { let _ = k; }
+                    }
+                    let waiting: Vec<(u32, String, String, bool)> = (0..self.sp.len() as u32).filter(|&v| self.sp[v as usize].col.is_some() && !self.sp[v as usize].closed).map(|v| { let xy = self.sp[v as usize].col.unwrap() as usize; (v, format!("{:?}", self.owed(v)), format!("{:?}", self.cls[xy]), self.res[xy] == v) }).collect();
+                    let slots_all = (0..self.a).filter(|&xy| self.cls[xy] == Class::Slot).count();
+                    let by_col = (0..self.a as u32).filter(|&xy| self.cls[xy as usize] == Class::Slot && { let o = self.owner[self.cell(xy, self.top) as usize]; o != NONE && self.sp[o as usize].col == Some(xy) }).count();
+                    let by_other = (0..self.a as u32).filter(|&xy| self.cls[xy as usize] == Class::Slot && { let o = self.owner[self.cell(xy, self.top) as usize]; o != NONE && self.sp[o as usize].col != Some(xy) }).count();
+                    let reserved = (0..self.a).filter(|&xy| self.cls[xy] == Class::Slot && self.res[xy] != NONE).count();
+                    eprintln!("  slots {slots_all}: columns {by_col}, other cells {by_other}, reserved {reserved}, live {}", waiting.len());
+                }
+                if std::env::var_os("LW_DEBUG").is_some() && stuck == 150 {
+                    for v in 0..self.sp.len() as u32 {
+                        let sp = &self.sp[v as usize];
+                        if !sp.placed || sp.closed || self.out_tile[v as usize].is_some() && self.owed(v).0 == Owed::OUTPUT {
+                            continue;
+                        }
+                        let r10: Vec<(u32, bool)> = self.d.r10_preds[v as usize].iter().map(|&x| (x, self.sp[x as usize].closed)).collect();
+                        let r13: Vec<(u32, bool)> = self.d.r13_preds[v as usize].iter().map(|&x| (x, self.sp[x as usize].closed)).collect();
+                        let _ = (&r10, &r13);
+                        let lb = self.t_bound(v);
+                        let col = sp.col;
+                        let tmin = self.tmin();
+                        let reach = self.search(v, &[], tmin, None, |s, c, _i, _f| s.near[s.xy_of(c) as usize] & 1 != 0).is_some();
+                        let ports: Vec<(u32, Vec<u32>)> = (0..self.b.t_ports.len()).map(|p| (self.b.idx(self.b.t_ports[p].pos) as u32, self.port_uses[p].keys().rev().take(3).copied().collect())).collect();
+                        eprintln!("  open {v}: owed {:?} lb {lb:?} col {col:?} top {} tmin {tmin} reach-near-port {reach} ports {ports:?}", self.owed(v), self.top);
+                        break;
+                    }
+                }
                 let refill = self.b.t_ports.iter().map(|p| p.period).max().unwrap_or(0);
                 if stuck > 64 + 8 * (4 + refill) {
                     let live = self.sp.iter().filter(|s| s.col.is_some()).count();

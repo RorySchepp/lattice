@@ -5,8 +5,8 @@
 //! A spider is open from its placement until it can close: every
 //! neighbour placed, every R13 predecessor closed and, for a T spider,
 //! every R10 predecessor closed (its T comes after those end). Open spiders
-//! each need a column tile. Inputs and outputs keep their own tiles, so
-//! only the other open spiders need slots. With one slot more than the
+//! each need a column tile. Outputs keep their own (reserved) tiles; every
+//! other open spider needs a slot, input tiles being slots after step 1. With one slot more than the
 //! most of those at any placement, the next spider always finds a free
 //! column tile once the open spiders that wait only on time (a T factory
 //! refilling, an S fix in a later step) have closed; see
@@ -76,9 +76,9 @@ pub struct Width {
     /// The most spiders open at one placement (inputs and outputs
     /// included).
     pub open: usize,
-    /// The most open spiders at one placement that need a slot (neither
-    /// on their input tile nor on their output tile), the placed one
-    /// included.
+    /// The most open spiders at one placement that are not outputs (each
+    /// needs a slot; input tiles are slots), the placed one included. A
+    /// board needs this many slots beyond its output tiles.
     pub slots: usize,
 }
 
@@ -149,7 +149,9 @@ pub fn width(d: &Diagram, order: &[u32]) -> Width {
             break;
         }
     }
-    let own_tile = |v: usize| is_input[v] || d.is_output[v];
+    // Input tiles are slots too (free after the first step), so only
+    // outputs, on their output tiles, need no slot of their own here.
+    let own_tile = |v: usize| d.is_output[v];
     let (mut open, mut slots) = (0, 0);
     // At placement i: placed spiders still open after it, and the placed one.
     let mut start = vec![0i64; n + 2];
