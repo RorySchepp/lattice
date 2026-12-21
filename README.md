@@ -284,7 +284,7 @@ weave-order-data -o data/orders.jsonl --circuits 2000 --shuffles 0   # circuits 
 weave-route-tune -o models/route/route.json --data data/orders.jsonl --generations 60
 weave-route-eval models/route/route.json --data data/orders.jsonl          # its held-out circuits
 weave-route-eval models/route/route.json --set scale --orders portfolio
-weave place circuit.json --route-costs models/route/route.json
+weave place circuit.json --route-costs models/route/route-big.json
 ```
 
 Each generation packs `--batch` training circuits with every candidate
@@ -294,7 +294,7 @@ than the default, greedy). The router still checks every rule, so the
 weights can cost volume but never give a wrong layout.
 
 In the GUI, pick **Learned router weights** under Pack. It uses
-`models/route/route.json` unless you choose another file (there, or with
+`models/route/route-big.json` unless you choose another file (there, or with
 `weave serve --route-costs FILE`).
 
 `models/route/route-big.json` is the newer set of weights, tuned on bigger

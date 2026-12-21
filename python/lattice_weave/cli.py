@@ -211,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--order-model", metavar="FILE", help="the same for the learned order (default: order.pt)")
     p.add_argument("--step-weights", metavar="FILE",
                    help="the same for the step-by-step order's weights (default: step.json)")
-    p.add_argument("--route-costs", metavar="FILE", help="the same for the router weights (default: route.json)")
+    p.add_argument("--route-costs", metavar="FILE", help="the same for the router weights (default: route-big.json)")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("bench", help="place the benchmark diagrams, check them and report")

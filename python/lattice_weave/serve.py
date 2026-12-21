@@ -23,7 +23,7 @@ REPO_FIXTURES = Path(__file__).resolve().parents[2] / "crates/lattice-weave/test
 # The models folder has a folder per use, with its file types and the file
 # selected by default.
 MODEL_FOLDERS = {"board": (".pt", "board-cost.pt"), "order": (".pt", "order.pt"),
-                 "step": (".json", "step.json"), "route": (".json", "route.json")}
+                 "step": (".json", "step.json"), "route": (".json", "route-big.json")}
 
 
 class ApiError(Exception):

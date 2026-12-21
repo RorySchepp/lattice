@@ -49,6 +49,22 @@ async function compile(page, label, setup) {
   await page.goto(url);
   await page.waitForFunction(() => document.querySelectorAll("#fixture option").length > 0);
   let bad = 0;
+  // Layout: the circuit tabs keep one height whichever is chosen, and the
+  // seed boxes are wide enough to read and type in.
+  const heights = new Set();
+  for (const pane of ["c-example", "c-qasm", "c-random", "c-file"]) {
+    await page.click(`[data-pane="${pane}"]`);
+    heights.add(Math.round((await page.locator('[data-tabs="circ"]').boundingBox()).height));
+  }
+  if (heights.size !== 1) { console.log(`FAIL circuit tabs change height: ${[...heights].join(", ")} px`); bad++; }
+  await page.click('[data-pane="c-random"]');
+  const seedW = (await page.locator("#r-s").boundingBox()).width;
+  if (seedW < 80) { console.log(`FAIL the circuit's seed box is ${seedW} px wide`); bad++; }
+  await page.selectOption("#order", "shuffled");
+  const orderSeedW = (await page.locator("#seed").boundingBox()).width;
+  if (orderSeedW < 80) { console.log(`FAIL the order's seed box is ${orderSeedW} px wide`); bad++; }
+  await page.selectOption("#order", "all");
+  await page.click('[data-pane="c-example"]');
   bad += await compile(page, "example, board search, every order", async () => {});
   bad += await compile(page, "random circuit, new seed, fixed board, shuffled order", async (p) => {
     await p.click('[data-pane="c-random"]');

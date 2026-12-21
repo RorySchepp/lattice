@@ -53,7 +53,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.primary:hover { filter: brightness(1.08); }
 button:disabled { opacity: .55; cursor: default; }
 .seg { display: flex; background: var(--field); border: 1px solid var(--rule); border-radius: 8px; padding: 2px; gap: 2px; margin-bottom: 8px; }
-.seg button { margin: 0; flex: 1; padding: 3px 4px; font-size: 12px; border: 0; background: transparent; border-radius: 6px; color: var(--ink-2); }
+.seg button { margin: 0; flex: 1 1 auto; white-space: nowrap; padding: 3px 6px; font-size: 12px; border: 0; background: transparent; border-radius: 6px; color: var(--ink-2); }
 .seg button.on { background: var(--panel); color: var(--ink); box-shadow: var(--shadow); font-weight: 600; }
 .pane { display: none; } .pane.on { display: block; }
 .info { margin-top: 8px; font-size: 12px; color: var(--ink-2); }
@@ -98,7 +98,7 @@ details { margin-top: 8px; }
 details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; }
 details[open] summary { margin-bottom: 4px; }
 ol.sub { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 12px; }
-.seed { display: flex; gap: 4px; } .seed input { flex: 1; min-width: 0; }
+.seed { display: flex; gap: 6px; align-items: center; } .seed input { flex: 1; min-width: 90px; }
 .seed button.dice { margin: 0; padding: 3px 7px; font-size: 11px; white-space: nowrap; flex: none; }
 #status { position: fixed; right: 16px; bottom: 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px;
           padding: 9px 13px; max-width: 460px; box-shadow: var(--shadow); display: none; white-space: pre-wrap; }
@@ -141,8 +141,8 @@ h q[2];
       <div class="row">
         <div><label>Qubits</label><input type="number" id="r-q" value="4" min="1" max="40"></div>
         <div><label>Depth</label><input type="number" id="r-d" value="30" min="1"></div>
-        <div><label>Seed</label><div class="seed"><input type="number" id="r-s" value="1" min="0"><button type="button" class="dice" data-seed="r-s" title="Pick a new random seed">New seed</button></div></div>
       </div>
+      <div><label>Seed</label><div class="seed"><input type="number" id="r-s" value="1" min="0"><button type="button" class="dice" data-seed="r-s" title="Pick a new random seed">New seed</button></div></div>
     </div>
     <div class="pane" id="c-file">
       <input type="file" id="diagram-file" accept=".json">
@@ -268,7 +268,7 @@ h q[2];
     <details id="r-more"><summary>More options</summary>
       <div id="route-model">
         <div class="info">Seven tuned weights (<code>weave-route-tune</code>) price the cells a path crosses, such as high layers and crowded spots, and the router takes the cheapest path. Used for the board search and the packing.</div>
-        <div><label for="rt-path">Weights file</label><select id="rt-path" title="The files in models/route (weave serve --models DIR for another models folder)."></select><input type="text" id="rt-path-other" hidden style="margin-top:6px" placeholder="/path/to/route.json" aria-label="Path of another file" title="A weights file on the machine running weave serve."></div>
+        <div><label for="rt-path">Weights file</label><select id="rt-path" title="The files in models/route (weave serve --models DIR for another models folder)."></select><input type="text" id="rt-path-other" hidden style="margin-top:6px" placeholder="/path/to/route-big.json" aria-label="Path of another file" title="A weights file on the machine running weave serve."></div>
       </div>
       <div class="info" id="r-none">Shortest paths have no more options.</div>
     </details>
