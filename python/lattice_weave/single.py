@@ -14,13 +14,15 @@ away and nothing that can fail.
 3. **Board.** Every family board with between that many and three times
    that many slots, for each T factory count, is a safe board: the safe
    rules always finish on it. The learned board picker (``npgraph``, no
-   PyTorch) predicts each one's volume and the smallest is taken.
+   PyTorch) predicts each one's volume and the smallest is taken. Its
+   inputs then go on the slots a layout picks (``INPUTS``).
 4. **Pack.** That one board is packed once, in that one order, with the
    safe rules (``PlaceOptions::safe``, T and S states last) and the
    weighted router.
 
 There is no search, no second board and no fallback: the board is big
-enough for the order by construction."""
+enough for the order by construction. Only the input layout ``best`` packs
+more than once: the same board with every layout, keeping the smallest."""
 
 from __future__ import annotations
 
@@ -30,9 +32,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import core
+from .board_model import inputs as input_layouts
 from .board_model import space
 
 Json = dict[str, Any]
+
+INPUTS = {**input_layouts.LAYOUTS, "best": "Best of all (packs each)"}
+"""Where the inputs go on the chosen board."""
 
 MAX_SIZE = 3.0
 """Safe boards have up to this many times the slots the order needs."""
@@ -165,7 +171,7 @@ def user_board(d: Json, spec: Json, period: int = 10) -> Json:
     """A board the user chose, its outputs free: ``{"kind": "size", "cols",
     "rows", "c", "r", "t_factories"}`` (a family board) or ``{"kind":
     "file", "text"}`` (a ``lattice-board`` file). Raises ``ValueError`` when
-    it is not a board at all or cannot take the diagram's inputs."""
+    it is not a board at all or has too few slots for the inputs."""
     if spec.get("kind") == "file":
         try:
             b = json.loads(spec["text"])
@@ -182,8 +188,7 @@ def user_board(d: Json, spec: Json, period: int = 10) -> Json:
     bad = core.board_check(b)
     if bad:
         raise ValueError(f"the board is not valid: {bad[0]}")
-    if len(b["inputs"]) < len(d["inputs"]):
-        raise ValueError(f"the board has {len(b['inputs'])} input tiles, the circuit needs {len(d['inputs'])}")
+    input_layouts.tiles(b, len(d["inputs"]), "left")
     return b
 
 
@@ -226,7 +231,7 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
                  progress: Any = None, instructions: bool = True,
                  report: Callable[..., None] | None = None,
                  order: str = "greedy", seed: int = 1, given: list[int] | None = None,
-                 order_model: Any = None, board: Json | None = None) -> Json:
+                 order_model: Any = None, board: Json | None = None, inputs: str = "spread") -> Json:
     """Run the safe single pass. ``scorer`` is the board picker
     (``load_scorer``); ``order`` is one of ``ORDERS`` (``seed`` for random
     ties, ``given`` for a priority list, ``order_model`` for the learned
@@ -235,6 +240,8 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
     picker's choice, ``scorer`` then unused; if it is not safe
     (``safety``), ``summary["unsafe"]`` says why and it is packed with the
     ordinary rules, which cope better with a tight board but may fail.
+    ``inputs``: a layout (``INPUTS``), or "board" for the board's own
+    input tiles.
     ``report(step, detail, note)`` hears each step finish (order, width,
     board). Returns ``{"board", "schedule", "summary"}``."""
     d = json.loads(diagram) if isinstance(diagram, str) else diagram
@@ -262,19 +269,31 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
         head = f"{key['cols']}/{key['rows']} {key['c']}x{key['r']} slots"
     n_t = key["t_factories"]
     label = f"{head}, {n_t} T factor{'y' if n_t == 1 else 'ies'} ({board['width']}x{board['height']} tiles)"
+    n_in = len(d["inputs"])
+    if inputs == "board":
+        if len(board["inputs"]) < n_in:
+            raise ValueError(f"the board has {len(board['inputs'])} input tiles, the circuit needs {n_in}")
+        names = ["board"]
+        boards = [board]
+    else:
+        if inputs not in INPUTS:
+            raise ValueError(f"unknown input layout {inputs!r}")
+        names = list(input_layouts.LAYOUTS) if inputs == "best" else [inputs]
+        boards = [input_layouts.place(d, board, x) for x in names]
     note = f"Not a safe board, so packing may fail: {'; '.join(unsafe)}." if unsafe else ""
     say("board", label if pred is None else f"{label}, best of {n_boards} safe boards", note)
 
     try:
-        r = core.pack(text, [board], [order], instructions=instructions, route_costs=route_costs,
-                      threads=1, progress=progress, safe=not unsafe, t_last=not unsafe)
+        r = core.pack(text, boards, [order], instructions=instructions, route_costs=route_costs,
+                      threads=0 if len(boards) > 1 else 1, progress=progress, safe=not unsafe, t_last=not unsafe)
     except ValueError as e:
         if unsafe:
             raise ValueError(f"packing failed on your board, which is not safe for this order "
                              f"({'; '.join(unsafe)})") from e
         raise
-    sch = r["schedule"]
+    sch, board, layout = r["schedule"], boards[r["board"]], names[r["board"]]
     summary = {"label": label, "volume": sch["volume"], "steps": sch["steps"], "order": f"{name} (fixed)",
                "width": w, "need": need, "boards": n_boards, "board": key,
-               "predicted": None if pred is None else math.exp(pred), "t_factories": n_t, "unsafe": unsafe}
+               "predicted": None if pred is None else math.exp(pred), "t_factories": n_t, "unsafe": unsafe,
+               "inputs": layout}
     return {"board": board, "schedule": sch, "summary": summary}

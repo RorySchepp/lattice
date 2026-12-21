@@ -173,7 +173,11 @@ stuck (`PlaceOptions::safe`, `guarantee.rs`):
    free); open spiders that wait only on time (a T factory, an S fix) count
    as progress; a spider takes its T and S once all its wires are made
    (`t_last`).
-5. **Free outputs**: these boards list no output tiles. An output spider's
+5. **Input layout**: any slots can hold the inputs
+   (`board_model/inputs.py`). The GUI's single pass spreads them apart, with
+   qubits that interact early near each other, or packs every layout and
+   keeps the best; `core.safe_compile` keeps the family's, on the left.
+6. **Free outputs**: these boards list no output tiles. An output spider's
    column is like any other until its work is done; then its patch is turned
    to the orientation the output needs, on its own slot or another one, and
    it stays there. The schedule's board records the tile.

@@ -149,7 +149,7 @@ class App:
                     "order_files": self.model_files(ORDER_MODELS), "order_model": self.order_model,
                     "route_files": self.model_files(ROUTE_MODELS), "route_model": self.route_model,
                     "route_features": core.route_features(), "route_weights": self.route_weights(),
-                    "orders": single.ORDERS, "fixtures": names,
+                    "orders": single.ORDERS, "inputs": single.INPUTS, "fixtures": names,
                     "diagrams": [self.diagram_info(e) for e in self.diagrams],
                     "runs": [self.run_info(r) for r in self.runs]}
 
@@ -286,6 +286,9 @@ class App:
         J = job or _NoJob()
         e = self.get_diagram(a)
         spec = a.get("board")
+        where = a.get("inputs") or "spread"
+        if where not in single.INPUTS and not (where == "board" and spec):
+            raise ApiError(f"the input layout is one of {', '.join(single.INPUTS)}")
         scorer = None if spec else self.scorer(str(a.get("model") or self.model or ""))
         costs, routing = self.routing(a)
         kind = a.get("order") or "learned"
@@ -303,16 +306,18 @@ class App:
         J.set("order", "running")
         try:
             board = single.user_board(e["json"], spec) if spec else None
-            r = single.compile_safe(e["json"], scorer, report=J.done, order=kind, board=board, route_costs=costs,
+            r = single.compile_safe(e["json"], scorer, report=J.done, order=kind, board=board, route_costs=costs, inputs=where,
                                     seed=int(a.get("seed") or 1), given=given, order_model=om)
         except ValueError as err:
             raise ApiError(str(err)) from None
         sch, b, sm = r["schedule"], r["board"], r["summary"]
-        J.done("pack", f"{routing}: volume {sch['volume']}, {sch['steps']} steps")
+        J.done("pack", f"{routing}: volume {sch['volume']}, {sch['steps']} steps"
+                       + (f", inputs: {single.INPUTS[sm['inputs']].lower()}" if where == "best" else ""))
         J.board = {"board": b, "label": sm["label"]}
         info = {"mode": "placement", "diagram": e["name"], "board": sm["label"], "seconds": time.time() - t0}
         extra = [] if kind == "learned" else [sm["order"].replace(" (fixed)", "")]
         extra += ["your board"] if spec else []
+        extra += [] if where in ("spread", "board") else [f"inputs {where}"]
         extra += [] if routing == "learned weights" else [routing]
         name = " · ".join([e["name"], *extra])
         return self.add_run(a.get("name") or name, sch, info)

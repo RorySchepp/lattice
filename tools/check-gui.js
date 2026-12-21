@@ -72,6 +72,18 @@ async function compile(page, label, setup) {
     const v = await page.inputValue(`#${id}`);
     if (v !== "learned") { console.log(`FAIL #${id} starts at ${v}, not learned`); bad++; }
   }
+  // Each choice shows only its own settings; constant weight has none.
+  for (const [pick, own] of [["board-kind", { learned: "board-learned", size: "board-size", file: "board-file-row" }],
+    ["route-kind", { constant: null, set: "route-set", learned: "route-learned" }],
+    ["order", { greedy: null, "greedy-random": "seed-row", given: "given-row", learned: "order-model" }]]) {
+    for (const [value, shown] of Object.entries(own)) {
+      await page.selectOption(`#${pick}`, value);
+      for (const id of Object.values(own).filter(Boolean)) {
+        if ((await page.locator(`#${id}`).isVisible()) !== (id === shown)) { console.log(`FAIL ${pick} ${value}: #${id} should ${id === shown ? "" : "not "}show`); bad++; }
+      }
+    }
+    await page.selectOption(`#${pick}`, "learned");
+  }
   bad += await compile(page, "example, everything learned", async () => {});
   bad += await compile(page, "random circuit, new seed", async (p) => {
     await p.click('[data-pane="c-random"]');
@@ -105,6 +117,13 @@ async function compile(page, label, setup) {
   });
   const note = await page.locator("#note-board").textContent();
   if (!/not a safe board/i.test(note)) { console.log(`FAIL an unsafe board's note reads "${note}"`); bad++; }
+  bad += await compile(page, "example, best of all input layouts", async (p) => {
+    await p.selectOption("#board-kind", "learned");
+    await p.selectOption("#inputs", "best");
+  });
+  const packed = await page.locator("#prog-pack").textContent();
+  if (!/inputs: /.test(packed)) { console.log(`FAIL the pack step does not name the best layout: "${packed}"`); bad++; }
+  await page.selectOption("#inputs", "spread");
   await page.selectOption("#board-kind", "learned");
   bad += await compile(page, "random circuit, greedy with random ties, new seed", async (p) => {
     await p.click('[data-pane="c-random"]');

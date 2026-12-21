@@ -268,3 +268,37 @@ def test_gui_router_weights():
     d = app.fixture({"name": "fusion-q4-s1"})
     r = app.run({"diagram": d["id"], "routing": "constant", "board": {"kind": "size", "c": 5, "r": 5, "t_factories": 2}})
     assert r["name"] == "fusion-q4-s1 · your board · constant weight"
+
+
+def test_input_layouts():
+    from lattice_weave import core, single
+    from lattice_weave.board_model import inputs
+    from lattice_weave.volume_check import check_volume
+    d = diagram("fusion-q4-s1")
+    b = single.user_board(d, {"kind": "size", "c": 5, "r": 5, "t_factories": 2})
+    assert inputs.place(d, b, "left")["inputs"] == b["inputs"]
+    vols = {}
+    for name in inputs.LAYOUTS:
+        x = inputs.place(d, b, name)
+        assert core.board_check(x) == [] and len({tuple(p) for p in x["inputs"]}) == 4
+        r = single.compile_safe(d, None, board=b, inputs=name)
+        assert r["board"]["inputs"] == x["inputs"] and r["summary"]["inputs"] == name
+        assert check_volume(r["schedule"]) == []
+        vols[name] = r["summary"]["volume"]
+    best = single.compile_safe(d, None, board=b, inputs="best")["summary"]
+    assert best["volume"] == min(vols.values()) == vols[best["inputs"]]
+    own = {**b, "inputs": [[8, 8], [0, 0], [4, 4], [0, 8]]}
+    assert single.compile_safe(d, None, board=own, inputs="board")["board"]["inputs"] == own["inputs"]
+    with pytest.raises(ValueError, match="input tiles"):
+        single.compile_safe(d, None, board={**b, "inputs": [[0, 0]]}, inputs="board")
+    with pytest.raises(ValueError, match="unknown input layout"):
+        single.compile_safe(d, None, board=b, inputs="nowhere")
+
+
+def test_every_layout_finishes_on_the_pickers_board():
+    from lattice_weave import single
+    sc = single.load_scorer(PICKER)
+    for p in sorted(FIXTURES.glob("[cf]*.json"))[::3]:
+        d = json.loads(p.read_text())
+        for name in single.INPUTS:
+            single.compile_safe(d, sc, inputs=name, instructions=False)

@@ -27,6 +27,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body { font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--paper); color: var(--ink);
        display: grid; grid-template-columns: 352px 1fr; }
@@ -203,6 +204,7 @@ h q[2];
       </div>
     </div>
     <div id="board-file-row" hidden><input type="file" id="board-file" accept=".json" aria-label="Board file" style="margin-top:8px"></div>
+    <label for="inputs">Inputs</label><select id="inputs"></select>
     <div class="prog" id="prog-board"></div>
     <div class="note" id="note-board" role="status"></div>
   </section>
@@ -313,6 +315,7 @@ async function refresh() {
   fillModels("m-path", S.model_files, S.model);
   fillModels("o-path", S.order_files, S.order_model);
   fillModels("w-path", S.route_files, S.route_model);
+  if (!$("inputs").options.length) for (const [k, t] of Object.entries(S.inputs)) $("inputs").add(new Option(t, k));
   if (!$("route-set").children.length) {
     $("route-set").innerHTML = S.route_features.map((n, i) => `<label for="w-${i}">${esc(n.replaceAll("_", " "))}</label>` +
       `<input type="number" step="any" id="w-${i}" value="${S.route_weights ? +S.route_weights[i].toFixed(3) : 0}">`).join("");
@@ -376,6 +379,10 @@ let boardFile = null;  // the text of the board file
 $("board-file").onchange = async (e) => { const f = e.target.files[0]; boardFile = f ? await f.text() : null; };
 function showBoard() {
   const v = $("board-kind").value;
+  // A board file can keep its own input tiles.
+  const own = $("inputs").querySelector('[value="board"]');
+  if (v === "file" && !own) { $("inputs").add(new Option("From the file", "board"), 0); $("inputs").value = "board"; }
+  if (v !== "file" && own) { const was = $("inputs").value === "board"; own.remove(); if (was) $("inputs").value = "spread"; }
   $("board-learned").hidden = v !== "learned"; $("board-size").hidden = v !== "size"; $("board-file-row").hidden = v !== "file";
 }
 $("board-kind").onchange = showBoard; showBoard();
@@ -425,7 +432,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---------------------------------------------------------------- compile
 $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   resetProgress(); $("diagram-info").textContent = "";
-  const args = { source: circuitSource(), ...boardArgs(), ...orderArgs(), ...routeArgs(), check: $("auto-check").checked };
+  const args = { source: circuitSource(), ...boardArgs(), inputs: $("inputs").value, ...orderArgs(), ...routeArgs(), check: $("auto-check").checked };
   const { job } = await api("start", args);
   let p;
   for (;;) {

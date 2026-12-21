@@ -66,6 +66,9 @@ says which. Three steps have choices, each starting on the learned one:
   says so when your board misses the safety criterion (enough slots, lanes on
   both axes of every slot, a T factory if there are T spiders); it is then
   packed with the ordinary rules, which may fail.
+  The **inputs** can go on any slots: spread apart (the default), on the left,
+  in the centre, at the edge or near the T factories, or the best of all of
+  them, which packs the board once per layout.
 * **Router weights:** learned, set by hand (one per cell feature) or constant
   (every built cell costs the same).
 
