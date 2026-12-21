@@ -78,8 +78,10 @@ and reads off each block's letters, so that every spider keeps a Z block.
   its column and a later *link* job joins it.
 - When a job cannot finish, the top rises by one layer and the job is
   routed in fresh layers (two, then three: one layer cannot change a frame).
-- **Weighted routing** (`route_costs`, off by default; `--route-costs FILE`
-  on `weave place` and `weave bench`): the searches are Dijkstra searches
+- **Weighted routing** (`route_costs`, the only router; the default weights
+  are `models/route/route-big.json`, built into the packer as
+  `DEFAULT_ROUTE_COSTS`; `--route-costs FILE` on `weave place` and `weave
+  bench` for others, all zeros for every built cell alike): the searches are Dijkstra searches
   where a built cell costs `max(0.05, 1 + Σ θᵢ·fᵢ)` over the features in
   `ROUTE_FEATURES` (each `0..=1`; the first is the cell's height above the
   oldest layer the search sees, so a positive weight sinks work into old
@@ -145,6 +147,41 @@ pattern pair, packs them greedily, and walks to neighbours (one more or one
 fewer slot column or slot row) while that lowers the volume; a board that
 cannot beat the best so far is pruned by its step limit. The best three get
 every order.
+
+## 6a. The pass that always finishes
+
+`core.safe_compile` (`weave place --safe`, and the fallback of every
+compile whose board search finds nothing) packs in a way that does not get
+stuck (`PlaceOptions::safe`, `guarantee.rs`):
+
+1. **One order, fixed first**: `greedy_order`, from the graph alone (inputs
+   first, then the spider that adds the fewest open spiders).
+2. **Its width**: the most spiders it holds open at one placement. A spider
+   is open from its placement until every neighbour is placed, every R13
+   predecessor has closed and, for a T spider, every R10 predecessor has
+   closed. Outputs keep their reserved tiles; every other open spider needs
+   a slot (input tiles are slots after step 1).
+3. **Boards with enough slots**: per slot pattern pair, the smallest board
+   with the width's slots plus the output tiles plus one, and the same at
+   1.5, 2 and 3 times that, each with 1, 2, 4 and 8 T factories when the
+   count is `auto`; all packed at once, the smallest volume kept.
+4. **Safe packing**: spiders go strictly in the order, the next one only
+   while a slot stays free (otherwise the waiting wires of open spiders are
+   made first); columns never take lanes, so every empty layer's lanes join
+   every column top; a wire the built volume cannot hold goes up through
+   fresh layers (from either end, the column rerouted where a slot is
+   free); open spiders that wait only on time (a T factory, an S fix) count
+   as progress; a spider takes its T and S once all its wires are made
+   (`t_last`).
+
+On 188 circuits (the 7 recorded failures, 40 dense, 40 long, 60 small, the
+`scale` set and the fixtures) it finished every one, the 5 that the board
+search fails on today included, at 1.11 times the search's volume
+(geometric mean; 1.07 on dense circuits). `tests/guarantee.rs` packs every
+fixture in its greedy order and random orders on these boards and asserts
+that one of them always finishes. Not covered yet: taking T early
+(`t_last: false`) in a random order, where an output spider placed before
+its neighbours can fail to reach its output tile with the right frame.
 
 ## 7. The checker
 

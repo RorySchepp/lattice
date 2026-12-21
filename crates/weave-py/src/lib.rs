@@ -310,15 +310,11 @@ fn place(
 
 /// Learned router costs: one finite weight per feature.
 ///
-/// `None` gives the default weights ([`packer::DEFAULT_ROUTE_COSTS`]); an
-/// empty list gives the plain breadth-first router.
-fn check_costs(c: Option<Vec<f64>>) -> PyResult<Option<Vec<f64>>> {
+/// `None` gives the default weights ([`packer::DEFAULT_ROUTE_COSTS`]).
+fn check_costs(c: Option<Vec<f64>>) -> PyResult<Vec<f64>> {
     let Some(c) = c else {
-        return Ok(Some(packer::DEFAULT_ROUTE_COSTS.to_vec()));
+        return Ok(packer::DEFAULT_ROUTE_COSTS.to_vec());
     };
-    if c.is_empty() {
-        return Ok(None);
-    }
     let n = packer::ROUTE_FEATURES.len();
     if c.len() != n {
         return Err(err(format!(
@@ -330,7 +326,7 @@ fn check_costs(c: Option<Vec<f64>>) -> PyResult<Option<Vec<f64>>> {
     if let Some(x) = c.iter().find(|x| !x.is_finite()) {
         return Err(err(format!("route_costs must be finite numbers, not {x}")));
     }
-    Ok(Some(c))
+    Ok(c)
 }
 
 /// The fixed spider order of the pass that always finishes

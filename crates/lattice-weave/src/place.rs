@@ -233,14 +233,14 @@ pub struct PlaceOptions {
     /// packs running at the same time may lower (a board search's best so
     /// far). A pack whose volume would tie or beat it is never stopped.
     pub beat: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
-    /// The router's cell costs (`None`: plain breadth-first search, every
-    /// cell alike): one weight per [`ROUTE_FEATURES`] entry (`θ`). `Some`:
-    /// a weighted search (Dijkstra), a cell of the built volume costing
+    /// The router's cell costs, one weight per [`ROUTE_FEATURES`] entry
+    /// (`θ`; default [`DEFAULT_ROUTE_COSTS`]): the search is Dijkstra's,
+    /// a cell of the built volume costing
     /// `max(0.05, 1 + Σ θᵢ·fᵢ)` with its features `fᵢ` in `0..=1`, and a
     /// spider's retry after the top rises first searching the whole
     /// window, cells in the new layers priced above any path that avoids
     /// them (see [`Vol::cell_cost`]). All zeros prices every built cell at 1.
-    pub route_costs: Option<Vec<f64>>,
+    pub route_costs: Vec<f64>,
     /// Record every choice of the next spider ([`Placed::trace`]), for
     /// training a step-by-step policy.
     pub trace: bool,
@@ -293,20 +293,13 @@ pub const ROUTE_FEATURES: [&str; 7] = [
     "crowd_vertical",
 ];
 
-impl PlaceOptions {
-    /// Does the router price cells (Dijkstra) instead of counting them?
-    pub fn weighted(&self) -> bool {
-        self.route_costs.is_some()
-    }
-}
-
 impl Default for PlaceOptions {
     fn default() -> Self {
         PlaceOptions {
             order: Order::Greedy,
             max_steps: 0,
             beat: None,
-            route_costs: Some(DEFAULT_ROUTE_COSTS.to_vec()),
+            route_costs: DEFAULT_ROUTE_COSTS.to_vec(),
             trace: false,
             progress: None,
             safe: false,
@@ -1282,86 +1275,10 @@ impl<'a> Vol<'a> {
             }
         }
         let all = targets.is_none();
-        let mut stop = |s: &Self, c: u32, inf: u8, fr: u8| {
+        let stop = |s: &Self, c: u32, inf: u8, fr: u8| {
             (all || s.tstamp[c as usize] == tg) && stop(s, c, inf, fr)
         };
-        if self.o.weighted() {
-            return self.search_weighted(v, seeds, tmin, stop);
-        }
-        self.gen += 1;
-        let gen = self.gen;
-        let mut q = VecDeque::new();
-        let push = |s: &mut Self, st: u32, par: u32, src: u32, q: &mut VecDeque<u32>| {
-            if s.sstamp[st as usize] != gen {
-                s.sstamp[st as usize] = gen;
-                s.spar[st as usize] = par;
-                s.ssrc[st as usize] = src;
-                q.push_back(st);
-            }
-        };
-        if seeds.is_empty() {
-            let own: Vec<u32> = self.sp[v as usize].cells.clone();
-            for c in own {
-                if self.t_of(c) < tmin {
-                    continue;
-                }
-                for f in 0..6u8 {
-                    if !self.out_top_ok(v, c, self.legmask(c) & 15, f) {
-                        continue;
-                    }
-                    let Some(n) = self.nb(c, f) else { continue };
-                    if self.below(n, tmin) || !self.free(v, n) {
-                        continue;
-                    }
-                    if let Some(s) = self.add_leg(c, f) {
-                        push(
-                            self,
-                            n * 9 + u32::from(f / 2) * 3 + u32::from(s),
-                            NONE,
-                            c,
-                            &mut q,
-                        );
-                    }
-                }
-            }
-        } else {
-            for &(c, f, s) in seeds {
-                push(
-                    self,
-                    c * 9 + u32::from(f / 2) * 3 + u32::from(s),
-                    NONE,
-                    SEED + u32::from(f),
-                    &mut q,
-                );
-            }
-        }
-        while let Some(st) = q.pop_front() {
-            let c = st / 9;
-            let s = (st % 3) as u8;
-            let inf = self.in_face(st);
-            if stop(self, c, inf, s) && self.simple(st) {
-                return Some(st);
-            }
-            let a_in = (st / 3 % 3) as u8;
-            for f in 0..6u8 {
-                if f == inf || (inf < 4 && !self.out_top_ok(v, c, 1 << inf, 6)) {
-                    continue;
-                }
-                let Some(n) = self.nb(c, f) else { continue };
-                if self.below(n, tmin) || !self.free(v, n) {
-                    continue;
-                }
-                let s2 = flip(s, tc(a_in, f / 2));
-                push(
-                    self,
-                    n * 9 + u32::from(f / 2) * 3 + u32::from(s2),
-                    st,
-                    NONE,
-                    &mut q,
-                );
-            }
-        }
-        None
+        self.search_weighted(v, seeds, tmin, stop)
     }
 
     /// The router's price for claiming cell `c` in a search over layers
@@ -1444,9 +1361,7 @@ impl<'a> Vol<'a> {
         self.gen += 1;
         let gen = self.gen;
         let mut th = [0.0; ROUTE_FEATURES.len()];
-        if let Some(c) = &self.o.route_costs {
-            th.copy_from_slice(c);
-        }
+        th.copy_from_slice(&self.o.route_costs);
         let th = &th;
         let fresh = self.fresh_cost(th, tmin);
         // Costs are finite and non-negative, so their bits order like them.
@@ -2402,50 +2317,6 @@ impl<'a> Vol<'a> {
             let tmin = (self.top + 1).saturating_sub(extra.min(6)).max(1);
             let reroute = extra > 1 && self.free_slots() > 0;
             let r = self.grow_in(v, tmin, reroute);
-            if std::env::var_os("LW_DEBUG").is_some() && extra < 4 {
-                let ws: Vec<(u32, Option<u32>, bool)> = self
-                    .ready_wires(v)
-                    .iter()
-                    .map(|&wi| {
-                        let u = self.d.other(wi, v);
-                        (u, self.sp[u as usize].col, self.d.wires[wi as usize].2)
-                    })
-                    .collect();
-                if extra == 3 {
-                    if let Some(&(u, _, _)) = ws.first() {
-                        let geo = self
-                            .search(v, &[], tmin, None, |s, c, _inf, _fr| {
-                                (0..4u8).any(|f| s.nb(c, f).is_some_and(|n| s.owner[n as usize] == u))
-                            })
-                            .is_some();
-                        let wi = self.ready_wires(v)[0];
-                        let frame = self
-                            .search(v, &[], tmin, None, |s, c, inf, fr| {
-                                let (ps, k) = s.partners(v, c, Goal::Wire(wi), 1);
-                                ps[..k].iter().any(|&(f, p)| s.meet_new(inf, fr, f, Goal::Wire(wi), p))
-                            })
-                            .is_some();
-                        let ucells: Vec<u32> = self.sp[u as usize].cells.iter().copied().filter(|&c| self.t_of(c) >= tmin).collect();
-                        let legs: Vec<(u32, u8)> = ucells.iter().map(|&c| (self.t_of(c), self.legmask(c))).collect();
-                        let around = |s: &Self, x: u32| -> Vec<(String, u32)> {
-                            let c = s.cell(x, s.top);
-                            (0..4u8)
-                                .filter_map(|f| s.nb(c, f))
-                                .map(|n| (format!("{:?}", s.cls[s.xy_of(n) as usize]), s.owner[n as usize]))
-                                .collect()
-                        };
-                        let (ux, vx) = (self.sp[u as usize].col.unwrap_or(0), self.sp[v as usize].col.unwrap_or(0));
-                        eprintln!("    diag u {u}: reach ignoring frames {geo}, with frames {frame}, u cells {legs:?} top {}; u tile {:?} res {} around {:?}; v tile {:?} res {} around {:?}", self.top,
-                            self.cls[ux as usize], self.res[ux as usize], around(self, ux), self.cls[vx as usize], self.res[vx as usize], around(self, vx));
-                    }
-                }
-                eprintln!(
-                    "  finish {v} try {extra}: {:?} col {:?} cells {} waiting {ws:?}",
-                    r.as_ref().map_err(|e| format!("{e:?}")),
-                    self.sp[v as usize].col,
-                    self.sp[v as usize].cells.len()
-                );
-            }
             if let Ok(n) = r {
                 made |= n > 0;
             }
@@ -2481,26 +2352,25 @@ impl<'a> Vol<'a> {
         };
         let mut tries = 0;
         let frontier = self.top;
-        while res.is_err() && tries < 3 {
+        let max_tries = if self.o.safe { 6 } else { 3 };
+        while res.is_err() && tries < max_tries {
             tries += 1;
             self.raise();
             // Weighted router: the whole window, the new layers priced as a
             // last resort, so only what the built volume cannot hold goes
             // up; failing that, the plain retry below.
-            if self.o.weighted() {
-                self.fresh_from = frontier + 1;
-                let r = self.grow_in(v, self.tmin(), tries > 1);
-                self.fresh_from = NONE;
-                match r {
-                    Ok(k) if k > 0 || !force => {
-                        res = Ok(k);
-                        break;
-                    }
-                    Err(Fail::NoRoom) => return Err(Fail::NoRoom),
-                    // Failed (undone by grow_in), or a forced job that did
-                    // nothing: the plain retry, as before.
-                    _ => {}
+            self.fresh_from = frontier + 1;
+            let r = self.grow_in(v, self.tmin(), tries > 1);
+            self.fresh_from = NONE;
+            match r {
+                Ok(k) if k > 0 || !force => {
+                    res = Ok(k);
+                    break;
                 }
+                Err(Fail::NoRoom) => return Err(Fail::NoRoom),
+                // Failed (undone by grow_in), or a forced job that did
+                // nothing: the retry in fresh layers only.
+                _ => {}
             }
             // One fresh layer cannot change a frame (turns inside a layer
             // keep it); from the second try on, route in two or three.
@@ -2639,14 +2509,6 @@ impl<'a> Vol<'a> {
                 // T states and fixes whenever they can go.
                 let settled = self.jobs.len() > jobs_before;
                 let next: Vec<u32> = self.next_candidates(&mut rng).into_iter().take(1).collect();
-                if std::env::var_os("LW_DEBUG").is_some() {
-                    let placed = self.sp.iter().filter(|s| s.placed).count();
-                    let live = self.sp.iter().filter(|s| s.col.is_some()).count();
-                    eprintln!(
-                        "top {} placed {placed} live {live} next {next:?} stuck {stuck}",
-                        self.top
-                    );
-                }
                 let progressed = (self.free_slots() > SAFE_RESERVE && self.try_in_order(&next))
                     || settled
                     || self.finish_some_wires()
@@ -2656,43 +2518,8 @@ impl<'a> Vol<'a> {
                     continue;
                 }
                 stuck += 1;
-                if std::env::var_os("LW_DEBUG").is_some() && stuck == 20 {
-                    if let Some(&n) = next.first() {
-                        let r = self.grow(n, self.tmin());
-                        let ow = self.owed(n);
-                        eprintln!("  stuck: next {n} grow {:?} owed {ow:?} free slots {} wires placed {} t {}",
-                            r.as_ref().map_err(|e| format!("{e:?}")), self.free_slots(),
-                            self.d.spider_wires[n as usize].iter().filter(|&&wi| self.sp[self.d.other(wi, n) as usize].placed).count(),
-                            self.d.needs_t(n));
-                        if let Ok(k) = r { let _ = k; }
-                    }
-                    let waiting: Vec<(u32, String, String, bool)> = (0..self.sp.len() as u32).filter(|&v| self.sp[v as usize].col.is_some() && !self.sp[v as usize].closed).map(|v| { let xy = self.sp[v as usize].col.unwrap() as usize; (v, format!("{:?}", self.owed(v)), format!("{:?}", self.cls[xy]), self.res[xy] == v) }).collect();
-                    let slots_all = (0..self.a).filter(|&xy| self.cls[xy] == Class::Slot).count();
-                    let by_col = (0..self.a as u32).filter(|&xy| self.cls[xy as usize] == Class::Slot && { let o = self.owner[self.cell(xy, self.top) as usize]; o != NONE && self.sp[o as usize].col == Some(xy) }).count();
-                    let by_other = (0..self.a as u32).filter(|&xy| self.cls[xy as usize] == Class::Slot && { let o = self.owner[self.cell(xy, self.top) as usize]; o != NONE && self.sp[o as usize].col != Some(xy) }).count();
-                    let reserved = (0..self.a).filter(|&xy| self.cls[xy] == Class::Slot && self.res[xy] != NONE).count();
-                    eprintln!("  slots {slots_all}: columns {by_col}, other cells {by_other}, reserved {reserved}, live {}", waiting.len());
-                }
-                if std::env::var_os("LW_DEBUG").is_some() && stuck == 150 {
-                    for v in 0..self.sp.len() as u32 {
-                        let sp = &self.sp[v as usize];
-                        if !sp.placed || sp.closed || self.out_tile[v as usize].is_some() && self.owed(v).0 == Owed::OUTPUT {
-                            continue;
-                        }
-                        let r10: Vec<(u32, bool)> = self.d.r10_preds[v as usize].iter().map(|&x| (x, self.sp[x as usize].closed)).collect();
-                        let r13: Vec<(u32, bool)> = self.d.r13_preds[v as usize].iter().map(|&x| (x, self.sp[x as usize].closed)).collect();
-                        let _ = (&r10, &r13);
-                        let lb = self.t_bound(v);
-                        let col = sp.col;
-                        let tmin = self.tmin();
-                        let reach = self.search(v, &[], tmin, None, |s, c, _i, _f| s.near[s.xy_of(c) as usize] & 1 != 0).is_some();
-                        let ports: Vec<(u32, Vec<u32>)> = (0..self.b.t_ports.len()).map(|p| (self.b.idx(self.b.t_ports[p].pos) as u32, self.port_uses[p].keys().rev().take(3).copied().collect())).collect();
-                        eprintln!("  open {v}: owed {:?} lb {lb:?} col {col:?} top {} tmin {tmin} reach-near-port {reach} ports {ports:?}", self.owed(v), self.top);
-                        break;
-                    }
-                }
                 let refill = self.b.t_ports.iter().map(|p| p.period).max().unwrap_or(0);
-                if stuck > 64 + 8 * (4 + refill) {
+                if stuck > 16 + 4 * (4 + refill) {
                     let live = self.sp.iter().filter(|s| s.col.is_some()).count();
                     return Err(format!(
                         "safe pass stuck at step {} with {live} live columns (a bug: it should always finish)",

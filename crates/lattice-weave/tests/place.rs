@@ -247,7 +247,7 @@ fn weighted_routing_places_soundly_and_deterministically() {
             let mut th = vec![0.0; place::ROUTE_FEATURES.len()];
             th[0] = w;
             let o = PlaceOptions {
-                route_costs: Some(th),
+                route_costs: th,
                 ..PlaceOptions::default()
             };
             let (a, c) = (place::place(&d, &b, &o), place::place(&d, &b, &o));
@@ -287,7 +287,7 @@ fn learned_route_costs_give_whole_layouts() {
             .clone();
         // Any weights, negative ones included, give a whole layout.
         let tuned = PlaceOptions {
-            route_costs: Some(vec![1.0, -0.5, 0.5, -2.0, 0.3, 0.8, -0.4]),
+            route_costs: vec![1.0, -0.5, 0.5, -2.0, 0.3, 0.8, -0.4],
             ..PlaceOptions::default()
         };
         if let Ok(p) = place::place(&d, &b, &tuned) {

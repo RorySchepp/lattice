@@ -132,6 +132,14 @@ weave place diagram.json --board board.json --order greedy -o schedule.json
 weave place diagram.json --given 4,0,2,1,3 -o schedule.json
 ```
 
+`--safe` packs with the pass that always finishes (one fixed order on boards
+sized to its width; see `docs/spider-packer.md` §6a). A compile whose board
+search finds no board falls back to it by itself.
+
+```bash
+weave place diagram.json --safe -o schedule.json --check
+```
+
 ```bash
 weave board check board.json
 ```
@@ -288,13 +296,14 @@ weave place circuit.json --route-costs models/route/route-big.json
 ```
 
 Each generation packs `--batch` training circuits with every candidate
-and scores `log(volume / breadth-first volume)`, the same circuits for all
+and scores `log(volume / volume with the default weights)`, the same circuits for all
 candidates. `--orders portfolio` tunes for the best of every order (slower
 than the default, greedy). The router still checks every rule, so the
 weights can cost volume but never give a wrong layout.
 
-In the GUI, pick **Learned router weights** under Pack. It uses
-`models/route/route-big.json` unless you choose another file (there, or with
+The packer uses `models/route/route-big.json`'s weights by default (built in
+as `DEFAULT_ROUTE_COSTS`; the breadth-first router is gone). In the GUI,
+**Learned router weights** under Pack picks another file (there, or with
 `weave serve --route-costs FILE`).
 
 `models/route/route-big.json` is the newer set of weights, tuned on bigger

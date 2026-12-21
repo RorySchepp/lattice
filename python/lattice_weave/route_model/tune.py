@@ -4,7 +4,7 @@ step-by-step placement order (``--what step``), with CMA-ES.
 Each generation draws ``--batch`` training circuits and packs each on its
 board with every candidate weight vector (and the current mean). A
 candidate's loss is the mean over the circuits of ``log(volume /
-reference)``, the reference being breadth-first routing with the same
+reference)``, the reference being the default router weights with the same
 orders (``--penalty`` when a candidate does not fit or does worse than
 that; its packs are cut short there). Every candidate of a generation sees
 the same circuits, so they are compared fairly.
@@ -23,7 +23,7 @@ nothing is held out). The other held-out circuits are never looked at:
 Write the weights' use as ``core.place(..., route_costs=costs.load(path))``,
 or for ``--what step`` as ``core.place(..., order="learned",
 step_weights=costs.load(path, "step"))``: the candidate then packs with
-that order alone (breadth-first routing), against the reference orders.
+that order alone (the default router weights), against the reference orders.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ def _init(items: list[Json]) -> None:
 
 def pack(job: tuple) -> tuple[int | None, int | None, float]:
     """One circuit, one candidate: ``(volume, steps, seconds)``; ``None`` when
-    it does not fit. ``costs``: None (breadth-first routing, the reference
+    it does not fit. ``costs``: None (the default router weights, the reference
     orders), "uniform", or weights: router costs, or with ``what == "step"``
     the learned order's weights, packed with that order alone."""
     from .. import core
@@ -176,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         ref = references(ex, train_idx + val_idx, orders)
         train_idx = [i for i in train_idx if i in ref]
         val_idx = [i for i in val_idx if i in ref]
-        print(f"references: {len(ref)} circuits fit with breadth-first routing "
+        print(f"references: {len(ref)} circuits fit with the default router weights "
               f"({time.time() - t_start:.0f}s)", file=sys.stderr)
 
         kept: Json = {"loss": math.inf, "generation": 0, "theta": list(es.mean)}
@@ -198,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
                 return rep
             rep = {"generation": gen, "held_out": len(val_idx),
                    "uniform_ratio": round(math.exp(lu), 4), "tuned_ratio": round(math.exp(lm), 4)}
-            print(f"held out after generation {gen}: volume against breadth-first: "
+            print(f"held out after generation {gen}: volume against the default weights: "
                   f"uniform costs {rep['uniform_ratio']}, tuned {rep['tuned_ratio']} "
                   f"(best: generation {kept['generation']})", file=sys.stderr, flush=True)
             return rep

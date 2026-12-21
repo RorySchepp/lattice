@@ -46,7 +46,7 @@ pub struct SearchOptions {
     pub seeds: Vec<Key>,
     /// Learned router costs for every pack (see
     /// [`PlaceOptions::route_costs`]).
-    pub route_costs: Option<Vec<f64>>,
+    pub route_costs: Vec<f64>,
     /// Live counts for a GUI (see [`place::Progress`]).
     pub progress: Option<Arc<place::Progress>>,
 }
@@ -73,7 +73,7 @@ impl Default for SearchOptions {
             finalists: 3,
             threads: 0,
             seeds: Vec::new(),
-            route_costs: Some(place::DEFAULT_ROUTE_COSTS.to_vec()),
+            route_costs: place::DEFAULT_ROUTE_COSTS.to_vec(),
             progress: None,
         }
     }

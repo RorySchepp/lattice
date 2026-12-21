@@ -69,7 +69,11 @@ def cmd_place(a: argparse.Namespace) -> int:
     t0 = time.time()
     board = json.loads(_read(a.board)) if a.board else None
     opts = _search_options(a) if board is None else {**_route_options(a), "period": a.period}
-    r = core.compile(diagram, board, order, picker=picker, policy=policy, **opts)
+    if a.safe:
+        safe = {k: opts[k] for k in ("t_factories", "period", "threads", "route_costs") if k in opts}
+        r = core.safe_compile(diagram, **safe)
+    else:
+        r = core.compile(diagram, board, order, picker=picker, policy=policy, **opts)
     board, sch, summary = r["board"], r["schedule"], r.get("summary")
     secs = time.time() - t0
     if a.output:
@@ -165,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--board", help="place on this board instead of searching")
     p.add_argument("--order", default="all", help="all (the portfolio), greedy, frontier, index or shuffled-N")
     p.add_argument("--given", help="a spider priority list, comma-separated (overrides --order)")
+    p.add_argument("--safe", action="store_true",
+                   help="the pass that always finishes: one fixed order on boards sized to its width")
     p.add_argument("--model", help="a trained board model: the search starts from its boards "
                                    "(and, with --t-factories auto, it picks the count)")
     p.add_argument("--order-model", help="a trained order model or step network (weave-order-train, "

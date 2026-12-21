@@ -122,11 +122,20 @@ def compile(diagram: Json | str, board: Json | None = None, order: str | list[in
     out: Json = {}
     if board is None:
         whole = order == "all" and policy is None
-        if picker is not None:
-            from .board_model.picker import search_with
-            r = search_with(diagram, picker, instructions=instructions and whole, t_choices=t_choices, **options)
-        else:
-            r = search(diagram, instructions=instructions and whole, **options)
+        try:
+            if picker is not None:
+                from .board_model.picker import search_with
+                r = search_with(diagram, picker, instructions=instructions and whole, t_choices=t_choices,
+                                **options)
+            else:
+                r = search(diagram, instructions=instructions and whole, **options)
+        except ValueError as e:
+            if not nothing_fits(e):
+                raise
+            # The board search found nothing: the pass that always finishes.
+            safe = {k: options[k] for k in ("t_factories", "period", "threads", "route_costs") if k in options}
+            r = safe_compile(diagram, instructions=instructions and whole, **safe)
+            r["summary"]["fell_back"] = str(e)
         board = r["board"]
         out = {"summary": r["summary"], **({"picker": r["picker"]} if "picker" in r else {})}
         if whole:
@@ -170,8 +179,8 @@ SAFE_SIZES = (1.0, 1.5, 2.0, 3.0)
 """Board sizes the safe pass packs, as multiples of the slots its order
 needs (every one of them is big enough)."""
 
-SAFE_T_FACTORIES = 8
-"""T factories of the safe pass's board when the count is "auto"."""
+SAFE_T_CHOICES = (1, 2, 4, 8)
+"""T factory counts the safe pass tries when the count is "auto"."""
 
 
 def greedy_order(diagram: Json | str) -> list[int]:
@@ -225,26 +234,31 @@ def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: i
     order = greedy_order(text) if order is None else [int(x) for x in order]
     w = order_width(text, order)
     if not needs_t(d):
-        t = 0
+        counts = [0]
+    elif t_factories == "auto":
+        counts = list(SAFE_T_CHOICES)
     else:
-        t = SAFE_T_FACTORIES if t_factories == "auto" else int(t_factories)
+        counts = [int(t_factories)]
     # Output tiles are slots reserved for their outputs throughout.
     need = w["slots"] + len({o["spider"] for o in d["outputs"]}) + SAFE_SPARE
     boards, seen = [], set()
-    for f in sizes:
-        for b in safe_boards(d, max(need, math.ceil(f * need)), t, period):
-            k = json.dumps(b["tiles"])
-            if k not in seen:
-                seen.add(k)
-                boards.append(b)
+    for t in counts:
+        for f in sizes:
+            for b in safe_boards(d, max(need, math.ceil(f * need)), t, period):
+                k = json.dumps([b["tiles"], b["t_ports"]])
+                if k not in seen:
+                    seen.add(k)
+                    boards.append(b)
     if not boards:
         raise ValueError("no family board holds this diagram's inputs and outputs")
     r = pack(text, boards, [order], instructions=instructions, route_costs=route_costs,
              threads=threads, safe=True, t_last=t_last)
     b = boards[r["board"]]
     sch = r["schedule"]
-    summary = {"volume": sch["volume"], "steps": sch["steps"], "order": "greedy (fixed)", "width": w,
-               "t_factories": t, "boards": [{"width": x["width"], "height": x["height"],
+    sch["orders"] = [{"order": j["order"], "volume": j["volume"], "error": j["error"]} for j in r["jobs"]]
+    summary = {"label": f"safe pass, width {w['slots']}, {len(boards)} boards", "volume": sch["volume"],
+               "steps": sch["steps"], "order": "greedy (fixed)", "width": w,
+               "t_factories": len(b["t_ports"]), "boards": [{"width": x["width"], "height": x["height"],
                                              "volume": j["volume"], "error": j["error"]}
                                             for x, j in zip(boards, r["jobs"])]}
     return {"board": b, "schedule": sch, "summary": summary}
@@ -303,7 +317,8 @@ def _best_count(got: dict[int, int | None]) -> int | None:
 
 def nothing_fits(e: ValueError) -> bool:
     """Did a search fail for want of a board (not for a bad input)?"""
-    return any(x in str(e) for x in ("no board could be packed", "fits no board of the family"))
+    return any(x in str(e) for x in ("no board could be packed", "fits no board of the family",
+                                     "no finalist board could be packed"))
 
 
 def _search_auto(text: str, options: Json, progress: Any = None) -> Json:
