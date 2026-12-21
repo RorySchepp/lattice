@@ -16,8 +16,14 @@ from urllib.parse import parse_qs, urlparse
 from . import core
 from .pages import layers_page, page
 
-REPO_ROUTE_COSTS = Path(__file__).resolve().parents[2] / "models/route.json"
+REPO_MODELS = Path(__file__).resolve().parents[2] / "models"
 REPO_FIXTURES = Path(__file__).resolve().parents[2] / "crates/lattice-weave/tests/fixtures/diagrams"
+
+
+# The models folder has a folder per use, with its file types and the file
+# selected by default.
+MODEL_FOLDERS = {"board": (".pt", "board-cost.pt"), "order": (".pt", "order.pt"),
+                 "step": (".json", "step.json"), "route": (".json", "route.json")}
 
 
 class ApiError(Exception):
@@ -26,12 +32,16 @@ class ApiError(Exception):
 
 class App:
     def __init__(self, fixtures: Path | None, model: str | None = None,
-                 order_model: str | None = None, route_costs: str | None = None):
+                 order_model: str | None = None, route_costs: str | None = None,
+                 step_weights: str | None = None, models: str | Path | None = None):
         self.fixtures = fixtures
-        self.model = model               # the board model's default path, if given
-        self.order_model = order_model   # the order model's default path, if given
-        # The learned router weights' default path: as given, or the repository's.
-        self.route_costs = route_costs or (str(REPO_ROUTE_COSTS) if REPO_ROUTE_COSTS.is_file() else None)
+        self.models = Path(models).expanduser().resolve() if models else REPO_MODELS
+        # The learned models' default paths: as given, or from the folder.
+        files = self.model_files()
+        self.model = self.default_model("board", model, files)
+        self.order_model = self.default_model("order", order_model, files)
+        self.route_costs = self.default_model("route", route_costs, files)
+        self.step_default = self.default_model("step", step_weights, files)
         self.pickers: dict[tuple, Any] = {}
         self.lock = threading.Lock()
         self.diagrams: list[dict] = []   # {id, name, text, json}
@@ -63,10 +73,28 @@ class App:
             v["order"] = r["info"]["learned"]
         return v
 
+    def model_files(self) -> dict[str, list[str]]:
+        """The files in the models folder for each use, by name."""
+        return {use: [str(p) for p in sorted((self.models / use).glob(f"*{ext}")) if p.is_file()]
+                for use, (ext, _) in MODEL_FOLDERS.items()}
+
+    def default_model(self, use: str, given: str | None, files: dict[str, list[str]]) -> str | None:
+        """The path a use starts with: the one given (a path, or a file name
+        in the use's folder), else the preferred file, else the first."""
+        folder = self.models / use
+        if given:
+            p = Path(given).expanduser()
+            if not p.is_file() and (folder / given).is_file():
+                p = folder / given
+            return str(p.resolve())
+        preferred = str(folder / MODEL_FOLDERS[use][1])
+        return preferred if preferred in files[use] else next(iter(files[use]), None)
+
     def state(self, a: dict) -> dict:
         names = sorted(p.stem for p in self.fixtures.glob("*.json")) if self.fixtures else []
+        files = self.model_files()
         with self.lock:
-            return {"fixtures": names, "diagrams": [self.diagram_info(e) for e in self.diagrams],
+            return {"model_files": files, "step_weights": self.step_default, "fixtures": names, "diagrams": [self.diagram_info(e) for e in self.diagrams],
                     "runs": [self.run_info(r) for r in self.runs], "model": self.model,
                     "order_model": self.order_model, "route_costs": self.route_costs}
 
@@ -141,6 +169,8 @@ class App:
     def _model(self, what: str, path: str, make: Any, arg: int) -> Any:
         """A learned model for a checkpoint, loaded once per file, version
         on disk and setting."""
+        if not path:
+            raise ApiError(f"no {what} given: enter its model file")
         p = Path(path).expanduser()
         if not p.is_file():
             raise ApiError(f"no {what} at {p}")
@@ -260,7 +290,7 @@ class App:
         """The learned step-by-step order's weights (a ``weave-route-tune
         --what step`` file)."""
         from .route_model.costs import load
-        p = Path(str(a.get("step_weights") or "models/step.json")).expanduser()
+        p = Path(str(a.get("step_weights") or self.step_default or "")).expanduser()
         if not p.is_file():
             raise ApiError(f"no step-order weights at {p}")
         try:
@@ -421,20 +451,20 @@ def handler(app: App):
 
 def serve(port: int = 8765, examples: str | None = None, open_browser: bool = False,
           model: str | None = None, order_model: str | None = None,
-          route_costs: str | None = None) -> None:
+          route_costs: str | None = None, step_weights: str | None = None,
+          models: str | None = None) -> None:
     fixtures = Path(examples) if examples else (REPO_FIXTURES if REPO_FIXTURES.is_dir() else None)
-    app = App(fixtures, model, order_model, route_costs)
+    app = App(fixtures, model, order_model, route_costs, step_weights, models)
     srv = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
     url = f"http://127.0.0.1:{port}/"
     print(f"GUI at {url}  (Ctrl-C to stop)")
     if fixtures:
         print(f"  example diagrams: {fixtures}")
-    if model:
-        print(f"  board model: {model}")
-    if order_model:
-        print(f"  order model: {order_model}")
-    if app.route_costs:
-        print(f"  router weights: {app.route_costs}")
+    print(f"  models folder: {app.models}")
+    for what, path in (("board model", app.model), ("order model", app.order_model),
+                       ("step-order weights", app.step_default), ("router weights", app.route_costs)):
+        if path:
+            print(f"  {what}: {path}" + ("" if Path(path).is_file() else "  (not found)"))
     if open_browser:
         webbrowser.open(url)
     try:

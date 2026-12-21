@@ -7,8 +7,8 @@ the policy's most likely order, and the policy's best of ``--samples``
 more draws. The policy also counts as a seventh order beside the
 portfolio ("portfolio + policy").
 
-    weave-order-eval models/order.pt --data data/orders.jsonl      # its held-out diagrams
-    weave-order-eval models/order.pt --set scale --samples 8
+    weave-order-eval models/order/order.pt --data data/orders.jsonl      # its held-out diagrams
+    weave-order-eval models/order/order.pt --set scale --samples 8
 """
 
 from __future__ import annotations

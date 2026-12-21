@@ -4,9 +4,9 @@ boards against the full search, on held-out diagrams.
 For each diagram both searches run in full (walk and finalists); the
 table gives each one's volume, the boards it packed and its time.
 
-    weave-board-eval models/board.pt --data data/boards.jsonl   # its held-out diagrams
-    weave-board-eval models/board.pt --set scale
-    weave-board-eval models/board.pt diagram.json ...
+    weave-board-eval models/board/board.pt --data data/boards.jsonl   # its held-out diagrams
+    weave-board-eval models/board/board.pt --set scale
+    weave-board-eval models/board/board.pt diagram.json ...
 
 ``--no-walk 1,2,3,5`` also runs ``picker.pack_top`` for each k: only the
 model's k best boards, each packed with every order, no walk (the built-in
@@ -14,7 +14,7 @@ search only when none of them packs). Its table gives each k's volume
 against the built-in search and against the model plus the walk, how
 often it fell back, and the time.
 
-    weave-board-eval models/board-cost.pt --set scale --no-walk 1,2,3,5
+    weave-board-eval models/board/board-cost.pt --set scale --no-walk 1,2,3,5
 
 ``--t-choices 1,2,4,8`` lets the model choose the T factory count too (its
 best board over all of them); the built-in search keeps ``--t-factories``.
@@ -22,7 +22,7 @@ best board over all of them); the built-in search keeps ``--t-factories``.
 ``--t-choices``: the best of those is the count to beat, and the table says
 how often the model chose it and how far its volume is from that best.
 
-    weave-board-eval models/board-cost.pt --set scale --t-choices 1,2,4,8 --oracle --no-walk 3
+    weave-board-eval models/board/board-cost.pt --set scale --t-choices 1,2,4,8 --oracle --no-walk 3
 """
 
 from __future__ import annotations

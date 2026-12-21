@@ -21,7 +21,7 @@ class StepNet(nn.Module):
     """Spider features, ``layers`` rounds of message passing, then per
     spider ``base + head(h)``: step-feature weights and a bias. The head
     starts at zero, so an untrained network is the linear step order
-    ``base`` (``models/step.json``'s weights when given)."""
+    ``base`` (``models/step/step.json``'s weights when given)."""
 
     def __init__(self, n_in: int, hidden: int = 64, layers: int = 3, base: list[float] | None = None):
         super().__init__()

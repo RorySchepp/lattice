@@ -14,7 +14,7 @@ boards: how often the model's first choice is the best board, how often
 the best is in its top 3, the mean extra volume of its first choice (when
 it packs), and how often its first choice, or all of its first three, fail.
 
-    weave-board-train data/boards.jsonl -o models/board.pt
+    weave-board-train data/boards.jsonl -o models/board/board.pt
 """
 
 from __future__ import annotations

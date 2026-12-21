@@ -8,8 +8,8 @@ uniform costs, and with the tuned weights.
 Prints the geometric-mean volume of each against breadth-first, how many
 did not fit, and the time.
 
-    weave-route-eval models/route.json --data data/orders.jsonl   # its held-out circuits
-    weave-route-eval models/route.json --set scale --orders portfolio
+    weave-route-eval models/route/route.json --data data/orders.jsonl   # its held-out circuits
+    weave-route-eval models/route/route.json --set scale --orders portfolio
 """
 
 from __future__ import annotations

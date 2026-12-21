@@ -10,8 +10,8 @@ the report ranks each held-out diagram's recorded boards as
 another (the current picker), on all held-out diagrams and on the dense
 ones (600 gates or more).
 
-    weave-board-graph-train data/boards*.jsonl -o models/board-graph.pt \\
-        --held-out-from models/board-cost.pt --compare models/board-cost.pt
+    weave-board-graph-train data/boards*.jsonl -o models/board/board-graph.pt \\
+        --held-out-from models/board/board-cost.pt --compare models/board/board-cost.pt
 """
 
 from __future__ import annotations

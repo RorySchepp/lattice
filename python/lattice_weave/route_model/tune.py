@@ -15,8 +15,8 @@ and the mean that did best there is the one saved (the last mean if
 nothing is held out). The other held-out circuits are never looked at:
 ``weave-route-eval`` measures on those. ``--hours`` stops the tuning in time.
 
-    weave-route-tune -o models/route.json --data data/orders.jsonl --generations 60
-    weave-route-tune -o models/route.json --set fixtures --set scale --generations 30
+    weave-route-tune -o models/route/route.json --data data/orders.jsonl --generations 60
+    weave-route-tune -o models/route/route.json --set fixtures --set scale --generations 30
 
 ``--data`` takes ``weave-order-data`` files (their recorded boards);
 ``--set`` the repository's diagrams (the board search picks each board).

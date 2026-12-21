@@ -7,7 +7,7 @@ order, and how often each beats it: the six built-in orders and their best,
 the linear step order, the order model (its best guess, and its best of 1 +
 ``--samples``), the step network (the same), and mixes of these.
 
-    weave-step-eval models/step-net.pt --data data/orders-medium.jsonl data/orders-long.jsonl --set scale
+    weave-step-eval models/order/step-net.pt --data data/orders-medium.jsonl data/orders-long.jsonl --set scale
 """
 
 from __future__ import annotations
@@ -49,8 +49,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data", nargs="*", default=[], help="weave-order-data files: their held-out circuits")
     ap.add_argument("--set", choices=["fixtures", "scale"], action="append", default=[])
     ap.add_argument("--limit", type=int, default=0, help="held-out circuits at most, drawn at random")
-    ap.add_argument("--order-model", default=str(ROOT / "models/order.pt"))
-    ap.add_argument("--step-weights", default=str(ROOT / "models/step.json"))
+    ap.add_argument("--order-model", default=str(ROOT / "models/order/order.pt"))
+    ap.add_argument("--step-weights", default=str(ROOT / "models/step/step.json"))
     ap.add_argument("--samples", type=int, default=8)
     ap.add_argument("--temp", type=float, default=1.0)
     ap.add_argument("--t-factories", type=int, default=4, help="for --set circuits")

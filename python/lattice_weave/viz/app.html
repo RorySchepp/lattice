@@ -154,8 +154,8 @@ h q[2];
       </div>
     </div>
     <div class="pane" id="b-model">
-      <div class="info">A trained model (<code>weave-board-train</code>, <code>models/board-cost.pt</code>, or the graph network that reads the whole diagram, <code>weave-board-graph-train</code>, <code>models/board-graph.pt</code>) scores every board from the diagram and proposes the best few; the board search starts from those instead of its own small boards, then walks and packs as usual. Needs PyTorch on this machine.</div>
-      <div><label>Model file</label><input type="text" id="m-path" placeholder="models/board-cost.pt" title="A checkpoint on the machine running weave serve."></div>
+      <div class="info">A trained model (<code>weave-board-train</code>, <code>models/board/board-cost.pt</code>, or the graph network that reads the whole diagram, <code>weave-board-graph-train</code>, <code>models/board/board-graph.pt</code>) scores every board from the diagram and proposes the best few; the board search starts from those instead of its own small boards, then walks and packs as usual. Needs PyTorch on this machine.</div>
+      <div><label for="m-path">Model file</label><select id="m-path" title="The files in models/board (weave serve --models DIR for another models folder)."></select><input type="text" id="m-path-other" hidden style="margin-top:6px" placeholder="/path/to/board-cost.pt" aria-label="Path of another file" title="A checkpoint on the machine running weave serve."></div>
       <div class="row">
         <div><label>Boards proposed</label><input type="number" id="m-k" value="3" min="1" max="20"></div>
         <div><label>Max width</label><input type="number" id="m-w" min="3" placeholder="none"></div>
@@ -207,7 +207,7 @@ h q[2];
     <div id="given-row" hidden><label>Spider ids, first placed first</label><input type="text" id="given" placeholder="4,0,2,1,3" title="Spiders not listed come after, by id."></div>
     <div id="step-model" hidden>
       <div class="info">Before each placement, every waiting spider is scored from the packer's current state with tuned weights (<code>weave-route-tune --what step</code>), and the lowest goes first. Needs no PyTorch.</div>
-      <div><label>Weights file</label><input type="text" id="st-path" placeholder="models/step.json" title="A weights file on the machine running weave serve."></div>
+      <div><label for="st-path">Weights file</label><select id="st-path" title="The files in models/step (weave serve --models DIR for another models folder)."></select><input type="text" id="st-path-other" hidden style="margin-top:6px" placeholder="/path/to/step.json" aria-label="Path of another file" title="A weights file on the machine running weave serve."></div>
     </div>
     <div><label>Routing</label><select id="routing">
       <option value="shortest">Shortest paths</option>
@@ -215,12 +215,12 @@ h q[2];
     </select></div>
     <div id="route-model" hidden>
       <div class="info">Seven tuned weights (<code>weave-route-tune</code>) price the cells a path crosses, such as high layers and crowded spots, and the router takes the cheapest path. Used for the board search and the packing.</div>
-      <div><label>Weights file</label><input type="text" id="rt-path" placeholder="models/route.json" title="A weights file on the machine running weave serve."></div>
+      <div><label for="rt-path">Weights file</label><select id="rt-path" title="The files in models/route (weave serve --models DIR for another models folder)."></select><input type="text" id="rt-path-other" hidden style="margin-top:6px" placeholder="/path/to/route.json" aria-label="Path of another file" title="A weights file on the machine running weave serve."></div>
     </div>
     <div id="order-model" hidden>
-      <div class="info">A trained order model (<code>weave-order-train</code>) or step network (<code>weave-step-train</code>, <code>models/step-net.pt</code>) orders the spiders; the board is packed with its most likely order and as many more drawn from it as asked, and the smallest volume is kept. Needs PyTorch on this machine.</div>
+      <div class="info">A trained order model (<code>weave-order-train</code>) or step network (<code>weave-step-train</code>, <code>models/order/step-net.pt</code>) orders the spiders; the board is packed with its most likely order and as many more drawn from it as asked, and the smallest volume is kept. Needs PyTorch on this machine.</div>
       <div class="row">
-        <div><label>Model file</label><input type="text" id="o-path" placeholder="models/order.pt" title="A checkpoint on the machine running weave serve."></div>
+        <div><label for="o-path">Model file</label><select id="o-path" title="The files in models/order (weave serve --models DIR for another models folder)."></select><input type="text" id="o-path-other" hidden style="margin-top:6px" placeholder="/path/to/order.pt" aria-label="Path of another file" title="A checkpoint on the machine running weave serve."></div>
         <div style="flex:0 0 110px"><label>Extra orders</label><input type="number" id="o-samples" value="0" min="0" max="64" title="Orders drawn from the model on top of its most likely one."></div>
       </div>
     </div>
@@ -282,11 +282,31 @@ document.querySelectorAll("[data-tabs]").forEach((t) => {
 $("compile-opts").style.display = "none";
 
 // ---------------------------------------------------------------- state
+// A model dropdown: the folder's files, the startup default if it is from
+// elsewhere, and a path typed by hand. The choice is kept across refreshes.
+const OTHER = "(other)";
+function fillModels(id, files, def) {
+  const el = $(id), old = el.value;
+  const all = def && !files.includes(def) ? [def, ...files] : files;
+  el.innerHTML = (all.length ? "" : `<option value="">No files in the models folder</option>`) +
+    all.map((p) => `<option value="${esc(p)}" title="${esc(p)}">${esc(files.includes(p) ? p.split(/[\\/]/).pop() : p)}</option>`).join("");
+  el.add(new Option("Other file…", OTHER));
+  el.value = old && (old === OTHER || all.includes(old)) ? old : def || all[0] || "";
+  el.onchange = () => { $(`${id}-other`).hidden = el.value !== OTHER; };
+  el.onchange();
+}
+const modelPath = (id) => {
+  if ($(id).value !== OTHER) return $(id).value;
+  const p = $(`${id}-other`).value.trim();
+  if (!p) throw new Error("Enter the path of the other model file.");
+  return p;
+};
 async function refresh() {
   S = { ...S, ...(await api("state")) };
-  if (S.model && !$("m-path").value) $("m-path").value = S.model;
-  if (S.order_model && !$("o-path").value) $("o-path").value = S.order_model;
-  if (S.route_costs && !$("rt-path").value) $("rt-path").value = S.route_costs;
+  fillModels("m-path", S.model_files.board, S.model);
+  fillModels("o-path", S.model_files.order, S.order_model);
+  fillModels("st-path", S.model_files.step, S.step_weights);
+  fillModels("rt-path", S.model_files.route, S.route_costs);
   const f = $("fixture");
   if (!f.options.length) {
     f.innerHTML = S.fixtures.map((n) => `<option>${esc(n)}</option>`).join("");
@@ -342,7 +362,7 @@ function boardArgs() {
     b.threads = Math.max(0, +$("s-thr").value || 0);
   }
   if (kind === "model") {
-    b.model = $("m-path").value.trim();
+    b.model = modelPath("m-path");
     b.top_k = Math.max(1, +$("m-k").value || 3);
     if ($("m-w").value !== "") b.max_width = +$("m-w").value;
     if ($("m-h").value !== "") b.max_height = +$("m-h").value;
@@ -411,9 +431,9 @@ $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
     if (!order.length || order.some((x) => !Number.isInteger(x) || x < 0)) throw new Error("Give the priority list as spider ids, comma-separated.");
   }
   const args = { diagram: d.id, board: boardArgs(), routing: $("routing").value };
-  if (args.routing === "learned") args.route_costs = $("rt-path").value.trim();
-  const extra = order === "model" ? { order_model: $("o-path").value.trim(), samples: Math.max(0, +$("o-samples").value || 0) }
-    : order === "learned" ? { step_weights: $("st-path").value.trim() } : {};
+  if (args.routing === "learned") args.route_costs = modelPath("rt-path");
+  const extra = order === "model" ? { order_model: modelPath("o-path"), samples: Math.max(0, +$("o-samples").value || 0) }
+    : order === "learned" ? { step_weights: modelPath("st-path") } : {};
   const r = await api("run", { ...args, order, ...extra });
   S.selected = [r.id];
   await refresh(); view();

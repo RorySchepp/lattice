@@ -192,7 +192,7 @@ mean volumes against the best of the six built-in orders (below 1 is smaller).
 
 ## Learned step-by-step order
 
-Measured on 2026-12-20 in a 4-core container. `models/step.json` holds the
+Measured on 2026-12-20 in a 4-core container. `models/step/step.json` holds the
 13 weights of the step-by-step order (`order="learned"`), tuned by CMA-ES
 for 150 generations of 11 candidates on 64 circuits each (2,208 training
 circuits from `data/orders*.jsonl`, about 50 minutes), each candidate packing
@@ -208,7 +208,7 @@ itself nearly such a sum. It is not used by default.
 
 ## Step network
 
-`models/step-net.pt` gives every spider its own step-feature weights and a
+`models/order/step-net.pt` gives every spider its own step-feature weights and a
 bias from a graph network over the whole diagram. Trained on the same 2,208
 circuits as `step.json` (its 570 held-out names kept out): round 0 imitated
 each circuit's best pack among the six built-in orders and the linear step
@@ -248,7 +248,7 @@ against the greedy order, geometric mean:
 
 ## Graph board picker
 
-`models/board-graph.pt` reads the whole diagram (the order model's spider
+`models/board/board-graph.pt` reads the whole diagram (the order model's spider
 features and message passing), then for each candidate board pools the
 spiders with attention steered by the board, and predicts the log volume
 and the chance of failing. Trained 40 epochs on the 15 `data/boards*.jsonl`
@@ -296,9 +296,9 @@ more weight on failures and a wider network) ranked boards worse.
 ## Reproducing
 
 ```bash
-weave-board-eval models/board-cost.pt --set scale
-weave-board-eval models/board-cost.pt --set scale --t-choices 2,4,8,16 --oracle
-weave-order-eval models/order.pt --data data/orders-medium.jsonl --t-factories 4 --samples 8
+weave-board-eval models/board/board-cost.pt --set scale
+weave-board-eval models/board/board-cost.pt --set scale --t-choices 2,4,8,16 --oracle
+weave-order-eval models/order/order.pt --data data/orders-medium.jsonl --t-factories 4 --samples 8
 ```
 
 The first command gives the first `scale` table, the second compares the factory

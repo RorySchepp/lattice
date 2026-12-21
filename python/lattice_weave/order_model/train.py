@@ -19,7 +19,7 @@ with the policy's most likely order, against the best order of the data
 set and the greedy order. The checkpoint lists the held-out names for
 ``weave-order-eval``.
 
-    weave-order-train data/orders.jsonl -o models/order.pt
+    weave-order-train data/orders.jsonl -o models/order/order.pt
 """
 
 from __future__ import annotations

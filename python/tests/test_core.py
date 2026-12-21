@@ -164,3 +164,31 @@ def test_fixed_qubits_get_one_tile_and_pass_both_checks():
     # The family board takes the same list.
     fb = core.board_family(cols="single", rows="single", c=4, r=4, inputs=6, outputs=6, fixed=fixed, t_factories=0)
     assert core.board_check(fb) == [] and fb["outputs"][1] == fb["inputs"][1]
+
+
+def test_gui_lists_model_files(tmp_path):
+    """The files in each use's folder, and the defaults picked from them."""
+    from lattice_weave import serve
+    for f in ("board/a.pt", "board/b.pt", "board/notes.txt", "order/order.pt", "order/z.pt",
+              "step/s.json", "route/r.json", "loose.pt"):
+        (tmp_path / f).parent.mkdir(exist_ok=True)
+        (tmp_path / f).write_text("")
+    folder = tmp_path.resolve()
+    app = serve.App(None, model="b.pt", models=tmp_path)
+    s = app.state({})
+    names = {k: [p.rsplit("/", 1)[-1] for p in v] for k, v in s["model_files"].items()}
+    assert names == {"board": ["a.pt", "b.pt"], "order": ["order.pt", "z.pt"],
+                     "step": ["s.json"], "route": ["r.json"]}
+    assert s["model"] == str(folder / "board/b.pt")   # a bare name is looked up in the folder
+    assert s["order_model"] == str(folder / "order/order.pt")
+    assert s["step_weights"] == str(folder / "step/s.json")   # no step.json: the first
+    (tmp_path / "board/c.pt").write_text("")   # a new file shows without a restart
+    assert str(folder / "board/c.pt") in app.state({})["model_files"]["board"]
+    assert serve.App(None, models=tmp_path / "none").model is None
+
+
+def test_gui_finds_the_repository_models():
+    from lattice_weave import serve
+    s = serve.App(None).state({})
+    assert all(s["model_files"].values())
+    assert all(s[k] for k in ("model", "order_model", "step_weights", "route_costs"))

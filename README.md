@@ -67,6 +67,25 @@ weave serve --open
 
 Options: `--port 8765`, `--examples DIR` (default: the test fixtures).
 
+Each learned option has a dropdown of the files in its own folder; put a
+new model there and it is listed the next time the page loads or compiles:
+
+| Folder | Files | Used by |
+|---|---|---|
+| `models/board/` | `.pt` | Learned board picker |
+| `models/order/` | `.pt` | Learned order (order models and step networks) |
+| `models/step/` | `.json` | Learned step-by-step order |
+| `models/route/` | `.json` | Learned routing weights |
+
+`--models DIR` uses another folder laid out the same way, and **Other
+file…** takes any path. Set what is selected at the start with `--model`,
+`--order-model`, `--step-weights` and `--route-costs`, each a path or a
+file name in its folder:
+
+```bash
+weave serve --open --model board-graph.pt --order-model step-net.pt
+```
+
 ### Command line
 
 ```bash
@@ -151,7 +170,7 @@ while it lowers the volume; the best three get every order.
 
 The trained models are in `models/` and the data they were trained on in
 `data/` (about 280 MB), so the commands below run on a fresh clone.
-`models/board-cost.pt` is the newest board picker and `models/order.pt` the
+`models/board/board-cost.pt` is the newest board picker and `models/order/order.pt` the
 order model; [`docs/model-performance.md`](docs/model-performance.md)
 compares them. A checkpoint is a Python pickle: load only ones you trust.
 
@@ -163,9 +182,9 @@ PyTorch):
 
 ```bash
 weave-board-data -o data/boards.jsonl --circuits 2000 --include fixtures --include scale
-weave-board-train data/boards.jsonl -o models/board.pt
-weave-board-eval models/board.pt --data data/boards.jsonl     # held-out diagrams
-weave-board-eval models/board.pt --set scale
+weave-board-train data/boards.jsonl -o models/board/board.pt
+weave-board-eval models/board/board.pt --data data/boards.jsonl     # held-out diagrams
+weave-board-eval models/board/board.pt --set scale
 ```
 
 `weave-board-data` runs the search on random Clifford+T circuits and
@@ -185,8 +204,8 @@ and train on everything:
 
 ```bash
 weave-board-data -o data/dense.jsonl --circuits 100 --qubits 8-32 --depth 500-1200 --t-factories 4 \
-  --grid 0 --random-boards 10 --finalists 1 --propose models/board-cost.pt
-weave-board-train data/boards.jsonl data/dense.jsonl -o models/board-2.pt
+  --grid 0 --random-boards 10 --finalists 1 --propose models/board/board-cost.pt
+weave-board-train data/boards.jsonl data/dense.jsonl -o models/board/board-2.pt
 ```
 
 Without the walk, `pack_top(diagram, ModelPicker(path), k)` packs only the
@@ -194,8 +213,8 @@ model's k best boards, each with every order, in parallel (the full search
 only if none packs). To see whether the walk still earns its time:
 
 ```bash
-weave-board-eval models/board-cost.pt --set scale --no-walk 1,2,3,5
-weave-board-eval models/board-cost.pt --data data/boards.jsonl --no-walk 1,2,3,5
+weave-board-eval models/board/board-cost.pt --set scale --no-walk 1,2,3,5
+weave-board-eval models/board/board-cost.pt --data data/boards.jsonl --no-walk 1,2,3,5
 ```
 
 The extra table gives each k's volume against the built-in search and
@@ -212,11 +231,11 @@ runs the built-in search at every count, to see how often the model
 chose the best one:
 
 ```bash
-weave-board-eval models/board-cost.pt --set scale --t-choices 1,2,4,8 --oracle --no-walk 3
+weave-board-eval models/board/board-cost.pt --set scale --t-choices 1,2,4,8 --oracle --no-walk 3
 ```
 
-In the GUI, pick **Learned board picker** under Board and give the model
-file (or start with `weave serve --model models/board-cost.pt` to fill it in);
+In the GUI, pick **Learned board picker** under Board and choose the
+model file (`weave serve --model FILE` sets the one selected at the start);
 with **T factories** on **Auto** the model also picks the count, from 1, 2,
 4, 8 and 16 unless you list others. The
 board panel shows the boards the model proposed.
@@ -231,9 +250,9 @@ Plackett-Luce distribution to sample orders from (`pip install -e '.[ml]'`):
 
 ```bash
 weave-order-data -o data/orders.jsonl --circuits 2000 --shuffles 16
-weave-order-train data/orders.jsonl -o models/order.pt          # imitation, then REINFORCE
-weave-order-eval models/order.pt --data data/orders.jsonl --samples 8
-weave-order-eval models/order.pt --set scale --samples 8
+weave-order-train data/orders.jsonl -o models/order/order.pt          # imitation, then REINFORCE
+weave-order-eval models/order/order.pt --data data/orders.jsonl --samples 8
+weave-order-eval models/order/order.pt --set scale --samples 8
 ```
 
 `weave-order-data` packs each diagram's board (from the board search) with
@@ -242,8 +261,8 @@ placed spiders in; the best ones are the imitation targets. Training then
 draws orders from the policy, packs them in parallel threads, and rewards
 `-log(volume / best known)`. `order_model.order.place_with(diagram, board,
 ModelOrder(path, samples=8))` packs with the policy's orders and keeps the
-best. In the GUI, choose **Learned order** under Packing (or start with
-`weave serve --order-model models/order.pt`).
+best. In the GUI, choose **Learned order** under Packing (`weave serve
+--order-model FILE` sets the model selected at the start).
 
 ### Learned router costs
 
@@ -258,10 +277,10 @@ CMA-ES tunes them on packed volumes (numpy, no PyTorch):
 
 ```bash
 weave-order-data -o data/orders.jsonl --circuits 2000 --shuffles 0   # circuits and boards
-weave-route-tune -o models/route.json --data data/orders.jsonl --generations 60
-weave-route-eval models/route.json --data data/orders.jsonl          # its held-out circuits
-weave-route-eval models/route.json --set scale --orders portfolio
-weave place circuit.json --route-costs models/route.json
+weave-route-tune -o models/route/route.json --data data/orders.jsonl --generations 60
+weave-route-eval models/route/route.json --data data/orders.jsonl          # its held-out circuits
+weave-route-eval models/route/route.json --set scale --orders portfolio
+weave place circuit.json --route-costs models/route/route.json
 ```
 
 Each generation packs `--batch` training circuits with every candidate
@@ -271,20 +290,20 @@ than the default, greedy). The router still checks every rule, so the
 weights can cost volume but never give a wrong layout.
 
 In the GUI, pick **Learned weights** under Routing. It uses
-`models/route.json` unless you give another file (there, or with
+`models/route/route.json` unless you choose another file (there, or with
 `weave serve --route-costs FILE`).
 
-`models/route-big.json` is the newer set of weights, tuned on bigger
-circuits (`--orders portfolio --init models/route.json --popsize 12
+`models/route/route-big.json` is the newer set of weights, tuned on bigger
+circuits (`--orders portfolio --init models/route/route.json --popsize 12
 --batch 64 --hours 5.9 --eval-every 4 --max-eval 120 --sigma 0.8`) on
 `data/orders-medium.jsonl`, `-long` and `-dense`, and on 1,500 circuits that
 are not in the repository but can be made again:
 
 ```bash
 weave-order-data -o data/orders-auto-big.jsonl --circuits 1200 --qubits 12-40 --depth 200-1200 \
-  --shuffles 0 --board-model models/board-cost.pt --seed 71
+  --shuffles 0 --board-model models/board/board-cost.pt --seed 71
 weave-order-data -o data/orders-auto-small.jsonl --circuits 300 --qubits 4-16 --depth 20-200 \
-  --shuffles 0 --board-model models/board-cost.pt --seed 72
+  --shuffles 0 --board-model models/board/board-cost.pt --seed 72
 ```
 
 On 188 circuits kept out of the tuning it gives 2.1% smaller
@@ -306,13 +325,13 @@ volume fills. The same CMA-ES tunes the weights, each candidate packing
 alone against the reference orders (no PyTorch):
 
 ```bash
-weave-route-tune --what step -o models/step.json --data data/orders.jsonl --generations 150
-weave-route-eval models/step.json --set scale --orders portfolio
+weave-route-tune --what step -o models/step/step.json --data data/orders.jsonl --generations 150
+weave-route-eval models/step/step.json --set scale --orders portfolio
 ```
 
 ```python
 from lattice_weave.route_model import costs
-w = costs.load("models/step.json", "step")
+w = costs.load("models/step/step.json", "step")
 core.place(diagram, board, "learned", step_weights=w)
 core.pack(diagram, [board], core.portfolio() + [{"step_weights": w}])   # beside the portfolio
 ```
@@ -326,24 +345,24 @@ circuit is packed with the built-in orders and with the network's own
 orders, each circuit's best pack is replayed with `core.trace`, which
 records every choice of the next spider and what it was chosen among, and
 the network learns to make those choices; then again, from where it was.
-`models/step-net.pt` had three such rounds. `weave place --order-model
-models/step-net.pt` and the GUI's learned order take it as they take the
+`models/order/step-net.pt` had three such rounds. `weave place --order-model
+models/order/step-net.pt` and the GUI's learned order take it as they take the
 order model.
 
 ```bash
-weave-step-train data/orders*.jsonl -o models/step-net.pt --held-out-from models/step.json --rounds 3 --samples 6 --epochs 6
-weave-step-eval models/step-net.pt --data data/orders-medium.jsonl data/orders-long.jsonl data/orders-dense.jsonl --set scale --limit 120
+weave-step-train data/orders*.jsonl -o models/order/step-net.pt --held-out-from models/step/step.json --rounds 3 --samples 6 --epochs 6
+weave-step-eval models/order/step-net.pt --data data/orders-medium.jsonl data/orders-long.jsonl data/orders-dense.jsonl --set scale --limit 120
 ```
 
-`models/board-graph.pt` is a board picker that reads the whole diagram the
+`models/board/board-graph.pt` is a board picker that reads the whole diagram the
 same way and predicts, for every candidate board, its volume and the
 chance it fails (`weave-board-graph-train`, with a ranking loss over each
 diagram's boards). `ModelPicker`, `--model` and the GUI take it as they take
 `board-cost.pt`:
 
 ```bash
-weave-board-graph-train data/boards*.jsonl -o models/board-graph.pt \
-    --held-out-from models/board-cost.pt --compare models/board-cost.pt --epochs 40 --rank-loss 0.5
+weave-board-graph-train data/boards*.jsonl -o models/board/board-graph.pt \
+    --held-out-from models/board/board-cost.pt --compare models/board/board-cost.pt --epochs 40 --rank-loss 0.5
 ```
 
 ### Benchmark

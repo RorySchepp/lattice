@@ -31,7 +31,7 @@ def test_untrained_step_net_is_the_linear_order_and_its_draws_check():
     pytest.importorskip("torch")
     from lattice_weave.step_model import net
 
-    w = json.loads((ROOT / "models/step.json").read_text())["theta"]
+    w = json.loads((ROOT / "models/step/step.json").read_text())["theta"]
     for name in ("fusion-q4-s1", "clifford-q4-s2"):
         d, b = _case(name)
         m = net.StepNet(len(net.features.SPIDER_FEATURES) + len(net.features.GLOBAL_FEATURES), 8, 1, w)
@@ -82,9 +82,9 @@ def test_graph_board_picker(tmp_path):
     assert p.scores_over(d, [2, 4], 10)
     r = pack_top(d, p, 2, instructions=True, t_factories=2, period=10)
     assert check_volume(r["schedule"]) == []
-    assert not graph_model.is_graph(ROOT / "models/board-cost.pt")
+    assert not graph_model.is_graph(ROOT / "models/board/board-cost.pt")
     with pytest.raises(ValueError):
-        graph_model.load(ROOT / "models/board-cost.pt")
+        graph_model.load(ROOT / "models/board/board-cost.pt")
 
 
 def test_shipped_step_net_and_graph_picker_compile_and_check():
@@ -93,9 +93,9 @@ def test_shipped_step_net_and_graph_picker_compile_and_check():
     from lattice_weave.order_model.order import load_policy
     from lattice_weave.step_model.net import NetPolicy
 
-    p = load_policy(ROOT / "models/step-net.pt", samples=2)
+    p = load_policy(ROOT / "models/order/step-net.pt", samples=2)
     assert isinstance(p, NetPolicy)
     d, _ = _case("fusion-q6-s1")
-    r = core.compile(d, None, policy=p, picker=ModelPicker(ROOT / "models/board-graph.pt"),
+    r = core.compile(d, None, policy=p, picker=ModelPicker(ROOT / "models/board/board-graph.pt"),
                      t_factories=2, period=10)
     assert check_volume(r["schedule"]) == []

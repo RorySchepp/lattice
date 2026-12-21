@@ -12,7 +12,7 @@ Held-out circuits (``--held-out-from``: a checkpoint or step-weights file
 whose ``held_out`` list to keep out; else ``--val`` of the names) are never
 trained on; ``weave-step-eval`` measures on them.
 
-    weave-step-train data/orders*.jsonl -o models/step-net.pt --rounds 5
+    weave-step-train data/orders*.jsonl -o models/order/step-net.pt --rounds 5
 """
 
 from __future__ import annotations
@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--held-out-from", help="keep out the held_out names of this file")
     ap.add_argument("--val", type=float, default=0.2)
     ap.add_argument("--limit", type=int, default=0, help="training circuits at most")
-    ap.add_argument("--init-weights", default=str(Path(__file__).resolve().parents[3] / "models/step.json"))
+    ap.add_argument("--init-weights", default=str(Path(__file__).resolve().parents[3] / "models/step/step.json"))
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--samples", type=int, default=6, help="orders drawn from the network per circuit and round")
     ap.add_argument("--temp", type=float, default=1.0)
