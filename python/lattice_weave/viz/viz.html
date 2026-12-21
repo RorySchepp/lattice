@@ -342,9 +342,9 @@ function drawBoard(r, view) {
     g.font = `700 ${big}px system-ui`; g.fillText(`T${i}`, x + ts / 2, y + ts / 2 - (ts >= 26 ? big * 0.35 : 0));
     if (ts >= 26) { g.font = `${Math.max(7, Math.floor(ts * 0.24))}px system-ui`; g.fillText(wait ? `in ${wait}` : "full", x + ts / 2, y + ts / 2 + big * 0.55); }
   });
-  // Output tiles.
+  // Input and output tiles.
   g.setLineDash([3, 2]); g.strokeStyle = col.text; g.lineWidth = 1;
-  for (const t of r.outTile.keys()) g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3);
+  for (const t of new Set([...r.inTile.keys(), ...r.outTile.keys()])) g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3);
   g.setLineDash([]);
   // The end state: only the output qubits, each on its tile.
   if (atEnd()) {
@@ -424,10 +424,14 @@ function drawBoard(r, view) {
     g.strokeStyle = x.kind === "T" ? css("--series-4") : css("--series-3"); g.lineWidth = Math.max(3, ts * 0.14); bar();
   }
   g.lineCap = "butt";
-  // Inputs.
-  if (step <= 1) for (const t of r.inTile.keys()) {
-    const x = X(t) + ts * 0.3, y = Y(t) + ts * 0.25, s = ts * 0.5;
-    g.fillStyle = col.ink; g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + s); g.lineTo(x + s * 0.6, y + s / 2); g.fill();
+  // The start: the input qubits, each on its tile, drawn as the end state
+  // draws the outputs.
+  if (step === 0) {
+    g.textAlign = "center"; g.textBaseline = "middle";
+    for (const [t, q] of r.inTile) {
+      g.fillStyle = col.ink; roundRect(g, X(t) + pad, Y(t) + pad, ts - 2 * pad, ts - 2 * pad, Math.max(2, ts * 0.15)); g.fill();
+      g.fillStyle = "#ffffff"; g.font = `600 ${Math.max(7, Math.floor(ts * 0.38))}px system-ui`; g.fillText(`q${q}`, X(t) + ts / 2, Y(t) + ts / 2);
+    }
   }
   if (S.tile && S.tile.run === view.ri) { g.strokeStyle = col.sel; g.lineWidth = 3; g.strokeRect(X(S.tile.t) + 1.5, Y(S.tile.t) + 1.5, ts - 3, ts - 3); }
   // The fault's spider.
@@ -897,7 +901,7 @@ function buildViews() {
       <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps, volume ${(r.sch.volume ?? 0).toLocaleString()}, ${T} T factor${T === 1 ? "y" : "ies"}${T ? ` (period ${r.factories[0].period})` : ""}, S states made on free lane cells</span></div>
       <div class="card wide" data-k="findings"></div>
       <div class="card wide"><h2>Board <span class="muted">step <span data-k="bstep"></span></span></h2><div style="overflow:auto"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>filled: a cell that carries on through time (bar at the top: into the next step; at the bottom: from the step before)</span><span><i class="sw" style="border:2px solid var(--series-1)"></i>outline: a cell only in this step</span><span>cells merged across an edge: joined in the step (a gap: not joined)</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--text-primary) 0 4px,transparent 4px 6px)"></i>Hadamard wire (bar across the shared edge)</span><span><i class="sw" style="background:var(--series-4)"></i>T port Tn on the board's edge, its factory beyond the thick bar (solid: full; outlined: handing a state over)</span><span><i class="sw" style="background:var(--series-3);border:1px solid var(--text-primary)"></i>S state, made on a free lane cell (bar: where it goes in)</span><span>▶ input · dashed: output</span></div>
+        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>filled: a cell that carries on through time (bar at the top: into the next step; at the bottom: from the step before)</span><span><i class="sw" style="border:2px solid var(--series-1)"></i>outline: a cell only in this step</span><span>cells merged across an edge: joined in the step (a gap: not joined)</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--text-primary) 0 4px,transparent 4px 6px)"></i>Hadamard wire (bar across the shared edge)</span><span><i class="sw" style="background:var(--series-4)"></i>T port Tn on the board's edge, its factory beyond the thick bar (solid: full; outlined: handing a state over)</span><span><i class="sw" style="background:var(--series-3);border:1px solid var(--text-primary)"></i>S state, made on a free lane cell (bar: where it goes in)</span><span>dashed: an input or output tile · q0, q1, …: the qubits on their input tiles at step 0 and on their output tiles at the end</span></div>
         <div data-k="steptable" style="margin-top:8px"></div></div>
       <div class="card wide"><h2>3D volume <span class="muted" data-k="v3head"></span></h2>
         <div class="bar3"><label>Colour <select data-k="colour"><option value="spider">by spider</option><option value="role">by role</option></select></label>

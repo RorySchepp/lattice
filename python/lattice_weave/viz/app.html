@@ -217,9 +217,6 @@ h q[2];
       </div>
     </details>
     <div class="prog" id="prog-boards"></div>
-    <div class="info" id="board-info"></div>
-    <pre class="board" id="board-text" hidden></pre>
-    <div id="search-table"></div>
   </section>
 
   <section class="step" data-step="orders">
@@ -388,7 +385,6 @@ function showDiagram(x) {
   $("diagram-info").innerHTML = `Diagram: <b>${x.spiders}</b> spiders, <b>${st.wires ?? "?"}</b> wires, <b>${st.t_spiders ?? 0}</b> T, <b>${st.s_spiders ?? 0}</b> S · ` +
     `${x.inputs} in / ${x.outputs} out · ${esc(x.level ?? "")}` + (x.source?.gates ? ` · circuit: ${x.source.qubits} qubits, ${x.source.gates} gates` : "");
 }
-function clearBoard() { $("board-info").textContent = ""; $("board-text").hidden = true; $("search-table").innerHTML = ""; }
 
 // ---------------------------------------------------------------- circuit
 let diagramFile = null;  // {name, text} from the Diagram file tab
@@ -442,36 +438,12 @@ function showKind() {
   const k = $("b-kind").value;
   ["family", "search", "model"].forEach((x) => $(`b-${x}`).classList.toggle("on", k === x));
   $("b-search-opts").hidden = k === "family";
-  clearBoard();
 }
 $("b-kind").onchange = showKind; showKind();
 function showTMode() {
   $("b-t-set").hidden = autoT(); $("m-t").disabled = !autoT();
-  clearBoard();
 }
 $("b-t-mode").onchange = showTMode; showTMode();
-function showBoard(r) {
-  let msg = (r.label ? `Board: <b>${esc(r.label)}</b>` : `<b>${r.width}×${r.height}</b>`) + ` · ${r.slots} slots`;
-  if (r.picker) {
-    const keys = r.picker.proposed.map((k) => `${k.cols[0]}/${k.rows[0]} ${k.c}×${k.r}`).join(", ") || "none";
-    msg += `<br>Learned picker proposed: <b>${esc(keys)}</b>` +
-      (r.picker.t_factories != null ? ` with <b>${r.picker.t_factories}</b> T factories` : "") +
-      (r.picker.fell_back ? ` · <span class="err">no proposal made a valid board; the search used its own start boards</span>` : "");
-  }
-  if (r.search?.auto_t) msg += `<br>Auto chose <b>${r.search.auto_t.t_factories}</b> T factories (volumes: ` +
-    Object.entries(r.search.auto_t.volumes).map(([t, v]) => `${t}: ${v ?? "did not fit"}`).join(", ") + ")";
-  else if (!r.search && autoT()) msg += ` · auto chose <b>${r.board.t_ports.length}</b> T factories`;
-  if (r.problems.length) msg += ` · <span class="err">invalid: ${esc(r.problems[0])}</span>`;
-  $("board-info").innerHTML = msg;
-  $("board-text").textContent = r.text; $("board-text").hidden = false;
-  if (!r.search) { $("search-table").innerHTML = ""; return; }
-  const sm = r.search, top = sm.candidates.slice().sort((a, b) => a.volume - b.volume || a.index - b.index).slice(0, 8);
-  $("search-table").innerHTML = `<table class="cands"><tr><th>Board</th><th>Size</th><th class="n">Greedy</th><th class="n">Best</th><th>Order</th></tr>` +
-    top.map((c) => `<tr class="${c.index === sm.best ? "best" : ""}" title="${esc(`${c.cols}/${c.rows}, ${c.c}×${c.r} slots, ${c.t_factories} T factories`)}">` +
-      `<td>${c.cols[0]}/${c.rows[0]} ${c.c}×${c.r} T${c.t_factories}</td><td>${c.width}×${c.height}</td>` +
-      `<td class="n">${c.screen_volume}</td><td class="n">${c.finalist ? c.volume : ""}</td><td>${c.finalist ? esc(c.order) : ""}</td></tr>`).join("") +
-    `</table><div class="info">${sm.candidates.length} boards packed; the 8 smallest by volume. Finalists got every order; the chosen board is highlighted.</div>`;
-}
 
 // ---------------------------------------------------------------- orders and routing
 function showOrder() {
@@ -507,7 +479,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- compile
 $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
-  clearBoard(); resetProgress(); $("diagram-info").textContent = "";
+  resetProgress(); $("diagram-info").textContent = "";
   const ov = $("order").value;
   let order = ov === "shuffled" ? `shuffled-${Math.max(1, +$("seed").value)}` : ov;
   if (ov === "given") {
@@ -527,7 +499,6 @@ $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
     if (p.finished) break;
     await sleep(250);
   }
-  if (p.board) showBoard(p.board);
   if (p.run) { S.selected = [p.run.id]; await refresh(); view(); }
   if (p.error) throw new Error(p.error);
 });
