@@ -85,7 +85,8 @@ async function checkLayers(page, problems) {
 }
 
 // The 3D card: blocks drawn, built up to the current step, a click on a
-// block selects its spider, which stays pickable through its neighbours.
+// block selects its spider, which stays pickable through its neighbours;
+// the ZX diagram drawn in the volume is complete.
 async function check3d(page, problems) {
   const cv = page.locator('canvas[data-k="v3"]').first();
   await cv.evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -111,6 +112,21 @@ async function check3d(page, problems) {
     const sel = await page.evaluate(() => (window.__lattice.views[0].v3geo || []).filter((b) => b.rl === "sel").length);
     if (!sel) problems.push("3D: the selected spider is not drawn");
   }
+  // The ZX diagram in the volume: every spider a node, every wire and state
+  // drawn by the last step; a click on a node selects its spider.
+  await at(N);
+  await page.locator('input[data-k="zx"]').first().check();
+  await page.waitForTimeout(60);
+  const zx = await page.evaluate(() => {
+    const { S, views } = window.__lattice, r = S.runs[0], view = views[0], { nodes, count } = view.v3dia, b = view.v3.getBoundingClientRect();
+    const n = nodes[nodes.length - 1];
+    return { nodes: nodes.length, ...count, want: [r.n, r.sch.wires.length, r.sch.injections.length], v: n.v.spider, x: b.left + n.p[0], y: b.top + n.p[1] };
+  });
+  if (`${[zx.nodes, zx.wires, zx.states]}` !== `${zx.want}`) problems.push(`3D: the ZX diagram has ${[zx.nodes, zx.wires, zx.states]} spiders, wires, states, not ${zx.want}`);
+  await page.mouse.click(zx.x, zx.y);
+  const node = await page.evaluate(() => window.__lattice.S.spider);
+  if (node !== zx.v) problems.push(`3D: clicking the node of spider ${zx.v} selected ${node}`);
+  await page.locator('input[data-k="zx"]').first().uncheck();
   const box = await cv.boundingBox();
   await page.mouse.move(box.x + 200, box.y + 200); await page.mouse.down(); await page.mouse.move(box.x + 260, box.y + 230); await page.mouse.up();
   await page.mouse.wheel(0, -300);

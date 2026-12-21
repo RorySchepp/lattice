@@ -15,7 +15,7 @@
   --slot: #ececf0;
   --lane: #ffffff;
   --dead: #8f8f8a;
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-1: #257de0; --zx-h: #e8c200; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
   --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
   --select: #f47230; --patch: #3d3d3a;
   --fault: #dc3c3d;
@@ -28,7 +28,7 @@
     color-scheme: dark;
     --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
     --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552;
-    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --series-1: #338ced; --zx-h: #e8c200; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
     --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
     --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced; --patch: #d6d6d2;
     --border: #333331;
@@ -38,7 +38,7 @@
   color-scheme: dark;
   --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
   --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552;
-  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+  --series-1: #338ced; --zx-h: #e8c200; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
   --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
   --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced; --patch: #d6d6d2;
   --border: #333331;
@@ -716,7 +716,83 @@ function build3d(r) {
   for (const e of f.wires) { wireEnd.add(key(e.a)); wireEnd.add(key(e.b)); }
   const vox = [];
   f.spiders.forEach((sp, v) => sp.cells.forEach((c, i) => vox.push({ x: c[0], y: c[1], z: c[2], spider: v, kind: (sp.kinds || [])[i] || "", role: role.get(key(c)) || (wireEnd.has(key(c)) ? "wire" : "") })));
-  return (r.v3 = { nbrs, vox });
+  // The ZX diagram in the volume: each spider a node at its cell with the
+  // most links (ties: the middle one in time), its pipes as lines.
+  const links = new Map(), add = (c) => links.set(key(c), (links.get(key(c)) || 0) + 1);
+  for (const sp of f.spiders) for (const [a, c] of sp.pipes) { add(a); add(c); }
+  for (const e of f.wires) { add(e.a); add(e.b); }
+  for (const e of f.injections) add(e.cell);
+  const hub = f.spiders.map((sp) => {
+    const most = Math.max(...sp.cells.map((c) => links.get(key(c)) || 0));
+    const at = sp.cells.filter((c) => (links.get(key(c)) || 0) === most).sort((a, c) => a[2] - c[2]);
+    return at[at.length >> 1];
+  });
+  return (r.v3 = { nbrs, vox, hub });
+}
+const phaseText = (k) => ["", "π/4", "π/2", "3π/4", "π", "5π/4", "3π/2", "7π/4"][((k % 8) + 8) % 8];
+// The diagram drawn in the volume, over see-through blocks: lines through
+// the cells each spider owns, each wire where its two spiders touch, the
+// states taken, the ends of the qubits. Returns the nodes, for picking.
+function drawZx(g, r, V, o) {
+  const f = r.sch, d = f.diagram, { t0, t1, sel, ghost, at, sc } = o;
+  const near = (v) => sel == null || v === sel || V.nbrs[sel].has(v), on = (c) => c[2] >= t0 && c[2] <= t1;
+  const alpha = (v) => (near(v) ? 1 : ghost ? 0.15 : 0);
+  const thick = Math.max(2, Math.min(5, sc * 0.09)), ink = css("--text-primary"), paper = css("--surface-1");
+  const lines = (list, col, width, a) => {
+    if (!a || !list.length) return;
+    g.globalAlpha = a; g.lineCap = "round";
+    g.beginPath(); for (const [p, q] of list) { g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); }
+    g.strokeStyle = paper; g.lineWidth = width + 2; g.stroke();
+    g.strokeStyle = col; g.lineWidth = width; g.stroke();
+  };
+  const line = (p, q, col, width, a) => lines([[p, q]], col, width, a);
+  const text = (p, t, size, col) => { g.font = `600 ${size}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 3; g.strokeStyle = paper; g.strokeText(t, p[0], p[1]); g.fillStyle = col; g.fillText(t, p[0], p[1]); };
+  const badge = (p, size, col, a) => { if (!a) return; g.globalAlpha = a; g.fillStyle = col; g.strokeStyle = paper; g.lineWidth = 1; g.beginPath(); g.rect(p[0] - size / 2, p[1] - size / 2, size, size); g.fill(); g.stroke(); };
+  const box = Math.max(6, Math.min(13, sc * 0.22)), count = { wires: 0, states: 0 };
+  f.spiders.forEach((sp, v) => lines(sp.pipes.filter(([a, c]) => on(a) && on(c)).map(([a, c]) => [at(a), at(c)]), css(colourOf(v)), thick, alpha(v)));
+  for (const e of f.wires) {
+    if (!on(e.a)) continue;
+    const [a, b, had] = r.wires[e.wire], p = at(e.a), q = at(e.b);
+    const al = sel == null || a === sel || b === sel ? 1 : ghost ? 0.15 : 0;
+    line(p, q, ink, thick, al);
+    if (had) badge([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], box, css("--zx-h"), al);
+    count.wires++;
+  }
+  for (const e of f.injections) {
+    if (!on(e.cell)) continue;
+    const p = at(e.cell), q = at([e.from[0], e.from[1], e.cell[2]]), al = alpha(e.spider);
+    line(p, q, ink, Math.max(1.5, thick * 0.6), al);
+    badge(q, box * 1.35, css(e.kind === "T" ? "--series-4" : "--series-3"), al);
+    if (al) text(q, e.kind === "T" ? "T" : "S", Math.max(8, box), ink);
+    count.states++;
+  }
+  for (const [list, tiles, z, out] of [[d.inputs, f.board.inputs, 1, 0], [d.outputs, f.board.outputs, r.N, 1]]) list.forEach((e, q) => {
+    const c = [...tiles[q], z], al = alpha(e.spider);
+    if (!on(c) || !al) return;
+    const p = at(c), end = at(c, out ? 1.15 : -0.65);
+    line(p, end, ink, thick, al);
+    if (e.hadamard) badge([(p[0] + end[0]) / 2, (p[1] + end[1]) / 2], box, css("--zx-h"), al);
+    g.globalAlpha = al; text([end[0], end[1] + (out ? -8 : 8)], `q${q}`, 11, ink);
+  });
+  const rad = Math.max(5, Math.min(12, sc * 0.2)), nodes = [];
+  f.spiders.forEach((sp, v) => {
+    if (!alpha(v)) return;
+    // Until the step of its node, the spider's latest cell stands in.
+    const c = on(V.hub[v]) ? V.hub[v] : sp.cells.filter(on).sort((a, b) => b[2] - a[2])[0];
+    if (!c) return;
+    const p = at(c);
+    nodes.push({ v: { spider: v, kind: "", role: "" }, node: true, x: c[0], y: c[1], z0: r.firstStep[v], z1: r.lastStep[v], p, rad, a: alpha(v) });
+  });
+  nodes.sort((a, b) => b.p[2] - a.p[2]);
+  for (const n of nodes) {
+    const v = n.v.spider;
+    g.globalAlpha = n.a; g.beginPath(); g.arc(n.p[0], n.p[1], rad, 0, 2 * Math.PI);
+    g.fillStyle = paper; g.fill(); g.strokeStyle = v === sel ? css("--select") : css(colourOf(v)); g.lineWidth = v === sel ? 4 : 2.5; g.stroke();
+    if (rad >= 7) { g.fillStyle = ink; g.font = `600 ${Math.round(rad * (v > 99 ? 0.75 : 1))}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(v, n.p[0], n.p[1]); }
+    if (r.k[v] % 8 && rad >= 7) text([n.p[0] + rad + 12, n.p[1] - rad], phaseText(r.k[v]), 11, ink);
+  }
+  g.globalAlpha = 1;
+  return { nodes: nodes.filter((n) => n.a === 1), count };
 }
 const SHADE = new Map();
 function shade(hex, f) {
@@ -767,7 +843,8 @@ function draw3d(r, view) {
   const sc = Math.min((w - 40) / ext, (h - 40) / exty) * cam.zoom, ox = w / 2, oy = h / 2;
   const proj = (X, T, Y) => { const p = rot(X - cx0, T - ct0, Y - cy0); return [ox + p[0] * sc, oy - p[1] * sc, p[2]]; };
   view.v3head.textContent = `steps ${t0}–${t1} of ${r.N}`;
-  const key = [w, h, window.devicePixelRatio, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, ghost, colour, css("--patch")].join("|");
+  const zx = view.zx.checked;
+  const key = [w, h, window.devicePixelRatio, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, ghost, colour, zx, css("--patch")].join("|");
   let C = view.v3cache && view.v3cache.key === key ? view.v3cache : null;
   if (!C) {
     const off = document.createElement("canvas"), dpr = window.devicePixelRatio || 1;
@@ -818,7 +895,7 @@ function draw3d(r, view) {
     g.lineWidth = 1; g.strokeStyle = css("--text-secondary");
     g.beginPath(); g.moveTo(a0[0], a0[1]); g.lineTo(a1[0], a1[1]); g.stroke();
     const corner = (b, i) => [b.bx + dh[((i >> 1) & 2) | (i & 1)][0], b.by + dh[((i >> 1) & 2) | (i & 1)][1] - (i & 2 ? b.h : 0)];
-    const alpha = { all: 1, sel: 1, nbr: NBR_ALPHA, other: 0.08 };
+    const alpha = zx ? { all: 0.1, sel: 0.22, nbr: 0.08, other: 0.02 } : { all: 1, sel: 1, nbr: NBR_ALPHA, other: 0.08 };
     for (const b of boxes) {
       g.globalAlpha = alpha[b.rl];
       for (const f of vis) {
@@ -833,6 +910,8 @@ function draw3d(r, view) {
       for (const b of boxes) if (b.rl === "sel") { const hull = convexHull(Array.from({ length: 8 }, (_, i) => corner(b, i))); g.beginPath(); g.moveTo(hull[0][0], hull[0][1]); for (const q of hull.slice(1)) g.lineTo(q[0], q[1]); g.closePath(); g.stroke(); }
     }
     g.globalAlpha = 1;
+    const at = (c, up = 0.5) => proj(c[0] + 0.5, (c[2] - t0 + up) * hs, c[1] + 0.5);
+    const dia = zx ? drawZx(g, r, V, { t0, t1, sel, ghost, at, sc }) : { nodes: [], count: null };
     // Picking: the selected spider first, then the solid blocks.
     const solid = boxes.filter((b) => b.rl === "all" || b.rl === "sel" || b.rl === "nbr");
     for (const b of solid) b.hull = convexHull(Array.from({ length: 8 }, (_, i) => corner(b, i)));
@@ -842,12 +921,13 @@ function draw3d(r, view) {
       : colour === "role"
         ? sw("var(--patch)", "spider cell") + sw("var(--series-5)", "wire end") + sw("var(--series-4)", "T injection, T port") + sw("var(--series-3)", "S or fix injection") + sw("var(--series-1)", "input") + sw("var(--series-7)", "output")
         : "<span>one colour per spider (as on the board)</span>";
+    if (zx) leg = `<span><i class="sw" style="border:2px solid var(--series-1);border-radius:50%"></i>spider</span><span><i class="sw line" style="background:var(--series-1)"></i>its cells</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire</span>` + sw("var(--zx-h)", "Hadamard") + sw("var(--series-4)", "T state") + sw("var(--series-3)", "S state");
     leg += `<span class="muted">${solid.length.toLocaleString()} blocks${faintMany ? "; too many to draw the rest faintly" : ""} · drag to turn, wheel to zoom, click a block to select its spider</span>`;
-    Object.assign(C, { solid, leg, a0, a1, t0, t1 });
+    Object.assign(C, { solid, leg, dia, a0, a1, t0, t1 });
     view.v3cache = C;
   }
   out.drawImage(C.img, 0, 0, w, h);
-  view.v3geo = C.solid;
+  view.v3geo = C.solid; view.v3dia = C.dia;
   if (view.v3legend.innerHTML !== C.leg) view.v3legend.innerHTML = C.leg;
   out.fillStyle = css("--text-secondary"); out.font = "11px system-ui"; out.textAlign = "right"; out.textBaseline = "middle";
   out.fillText(`step ${C.t0 - 1}`, C.a0[0] - 6, C.a0[1]); out.fillText(`step ${C.t1}`, C.a1[0] - 6, C.a1[1]);
@@ -855,11 +935,13 @@ function draw3d(r, view) {
 function hit3d(view, e) {
   const geo = view.v3geo; if (!geo) return null;
   const rect = view.v3.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  for (const n of [...view.v3dia.nodes].reverse()) if (Math.hypot(n.p[0] - x, n.p[1] - y) <= n.rad + 2) return n;
   const sel = geo.filter((b) => b.rl === "sel");
   for (const list of [sel, geo]) for (let i = list.length - 1; i >= 0; i--) if (inHull(list[i].hull, x, y)) return list[i];
   return null;
 }
 function tip3d(r, b) {
+  if (b.node) return spiderTip(r, b.v.spider);
   const steps = b.z0 === b.z1 ? `step ${b.z0}` : `steps ${b.z0}–${b.z1}`;
   const roles = { T: "T injected here", S: "S injected here", fix: "fix (S) injected here", input: "input", output: "output", wire: "end of a wire pipe" };
   const kind = b.v.kind ? `\nblock ${b.v.kind} (x, y, t boundaries; ${b.v.kind.split("Z").length === 3 ? "Z" : "X"} type)` : "";
@@ -881,7 +963,7 @@ function wire3d(r, view) {
   cv.addEventListener("pointerup", (e) => { const d = drag; drag = null; cv.classList.remove("dragging"); if (!d || d.moved) return; const b = hit3d(view, e); S.spider = b ? b.v.spider : null; S.tile = null; render(); });
   cv.addEventListener("mouseleave", hideTip);
   cv.addEventListener("wheel", (e) => { e.preventDefault(); view.cam.zoom = Math.max(0.3, Math.min(8, view.cam.zoom * Math.exp(-e.deltaY * 0.0015))); draw3d(r, view); }, { passive: false });
-  for (const k of ["colour", "ghost", "follow", "focus"]) view[k].addEventListener("change", () => draw3d(r, view));
+  for (const k of ["colour", "ghost", "follow", "focus", "zx"]) view[k].addEventListener("change", () => draw3d(r, view));
   view.reset.addEventListener("click", () => { view.cam = { yaw: 0.65, pitch: -0.55, zoom: 1 }; draw3d(r, view); });
 }
 
@@ -905,6 +987,7 @@ function buildViews() {
         <div data-k="steptable" style="margin-top:8px"></div></div>
       <div class="card wide"><h2>3D volume <span class="muted" data-k="v3head"></span></h2>
         <div class="bar3"><label>Colour <select data-k="colour"><option value="spider">by spider</option><option value="role">by role</option></select></label>
+        <label><input type="checkbox" data-k="zx"> ZX diagram</label>
         <label><input type="checkbox" data-k="follow" checked> build up to the current step</label>
         <label><input type="checkbox" data-k="focus" checked> selected spider's steps only</label>
         <label><input type="checkbox" data-k="ghost" checked> the rest faintly</label>
@@ -921,7 +1004,7 @@ function buildViews() {
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
     const view = { ri, col, circuit: q("circuit"), circhead: q("circhead"), circlegend: q("circlegend"), sthead: q("sthead"), board: q("board"), diagram: q("diagram"), st: q("st"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep"), instr: q("instr"), instrhead: q("instrhead"),
-      v3: q("v3"), v3head: q("v3head"), v3legend: q("v3legend"), colour: q("colour"), follow: q("follow"), focus: q("focus"), ghost: q("ghost"), reset: q("reset"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
+      v3: q("v3"), v3head: q("v3head"), v3legend: q("v3legend"), colour: q("colour"), follow: q("follow"), focus: q("focus"), zx: q("zx"), ghost: q("ghost"), reset: q("reset"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
     views.push(view);
     wireView(r, view);
     wire3d(r, view);

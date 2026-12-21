@@ -72,6 +72,10 @@ says which. Three steps have choices, each starting on the learned one:
 * **Router weights:** learned, set by hand (one per cell feature) or constant
   (every built cell costs the same).
 
+In the viewer's 3D volume, **ZX diagram** makes the blocks see-through and draws
+the diagram inside them: spiders as nodes, their cells as lines, and each wire
+and T or S state where it is made.
+
 The schedule is the only file: view it as a 3D block volume or layer by
 layer (two side by side), download it (JSON, or its instructions as text)
 and open it again later.
