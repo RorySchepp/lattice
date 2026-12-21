@@ -166,6 +166,10 @@ def route_features() -> list[str]:
 SAFE_SPARE = 1
 """Slots a board for the safe pass has beyond the order's width."""
 
+SAFE_SIZES = (1.0, 1.5, 2.0, 3.0)
+"""Board sizes the safe pass packs, as multiples of the slots its order
+needs (every one of them is big enough)."""
+
 SAFE_T_FACTORIES = 8
 """T factories of the safe pass's board when the count is "auto"."""
 
@@ -205,7 +209,8 @@ def safe_boards(diagram: Json | str, slots: int, t_factories: int, period: int =
 
 def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: int = 10,
                  order: list[int] | None = None, t_last: bool = True, threads: int = 0,
-                 route_costs: list[float] | None = None, instructions: bool = True) -> Json:
+                 route_costs: list[float] | None = None, instructions: bool = True,
+                 sizes: tuple[float, ...] = SAFE_SIZES) -> Json:
     """The pass that always finishes: one spider order fixed first
     (``greedy_order`` unless given), boards just big enough for its width
     (``order_width``'s slots plus ``SAFE_SPARE``), one per slot pattern
@@ -223,7 +228,14 @@ def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: i
         t = 0
     else:
         t = SAFE_T_FACTORIES if t_factories == "auto" else int(t_factories)
-    boards = safe_boards(d, w["slots"] + SAFE_SPARE, t, period)
+    need = w["slots"] + SAFE_SPARE
+    boards, seen = [], set()
+    for f in sizes:
+        for b in safe_boards(d, max(need, math.ceil(f * need)), t, period):
+            k = json.dumps(b["tiles"])
+            if k not in seen:
+                seen.add(k)
+                boards.append(b)
     if not boards:
         raise ValueError("no family board holds this diagram's inputs and outputs")
     r = pack(text, boards, [order], instructions=instructions, route_costs=route_costs,

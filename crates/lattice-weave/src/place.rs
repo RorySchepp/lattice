@@ -2347,8 +2347,25 @@ impl<'a> Vol<'a> {
                 _ => Err(Fail::NoColumn),
             };
         }
-        let k = res?;
+        let mut k = res?;
         self.sp[v as usize].placed = true;
+        if self.o.safe {
+            // Every wire to a placed neighbour now: what the built volume
+            // could not hold goes up through fresh layers above the top,
+            // where the lanes join every column top.
+            let mut extra = 0u32;
+            while !self.ready_wires(v).is_empty() {
+                extra += 1;
+                if extra > 64 {
+                    break;
+                }
+                self.raise();
+                let tmin = (self.top + 1).saturating_sub(extra.min(3)).max(1);
+                if let Ok(n) = self.grow_in(v, tmin, false) {
+                    k += n;
+                }
+            }
+        }
         if !self.ready_wires(v).is_empty() {
             self.splits += 1;
         }
@@ -2472,8 +2489,16 @@ impl<'a> Vol<'a> {
             if self.o.safe {
                 // Strictly in order: the next spider, once it fits; links,
                 // T states and fixes whenever they can go.
+                let before = self.jobs.len();
+                self.settle();
+                let settled = self.jobs.len() > before;
                 let next: Vec<u32> = self.next_candidates(&mut rng).into_iter().take(1).collect();
-                let progressed = self.try_in_order(&next) || self.force_one();
+                if std::env::var_os("LW_DEBUG").is_some() {
+                    let placed = self.sp.iter().filter(|s| s.placed).count();
+                    let live = self.sp.iter().filter(|s| s.col.is_some()).count();
+                    eprintln!("top {} placed {placed} live {live} next {next:?} stuck {stuck}", self.top);
+                }
+                let progressed = self.try_in_order(&next) || settled;
                 if progressed {
                     stuck = 0;
                     continue;
