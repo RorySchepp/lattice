@@ -96,8 +96,9 @@ and reads off each block's letters, so that every spider keeps a Z block.
   placements that open new columns.
 
 **Not cornering itself.** Idle ports are lanes; an output tile keeps its +t
-link; a spider made only of turns is checked for a Z block when it
-finishes; when no slot is free a waiting column may sit on a lane whose loss
+link; every spider keeps a cell that is not a two-legged turn (a spider
+made only of turns keeps its column until it grows a straight cell, and
+trims never remove the last such cell), so it always has a Z block; when no slot is free a waiting column may sit on a lane whose loss
 keeps the lanes connected. What is not guaranteed: the spiders waiting at
 once must fit the slots plus such lanes. On a board too small for that an
 order can get stuck; the portfolio and the board search cover it.

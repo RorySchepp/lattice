@@ -85,8 +85,10 @@ This only adds checks at goal meetings, not on every search step, so it is
 cheap. The search then only returns paths that pass the block rules, and
 `Blocks` becomes a debug assertion.
 
-The turns-only case: never trim a column below its last straight block, so
-every spider keeps a Z block. `finish` already has a workaround for this.
+The turns-only case (done): never trim a spider's last cell that is not a
+two-legged turn, and a spider made only of turns keeps its column until
+the column grows a straight cell (`Owed::STRAIGHT`), so every spider keeps
+a Z block and `block_types` only asserts it.
 
 ### 3.3 The fallback that cannot fail (cause B)
 

@@ -83,6 +83,13 @@ fn axes(m: u8) -> u8 {
     (0..3).fold(0, |acc, a| acc | (u8::from(m >> (2 * a) & 3 != 0) << a))
 }
 
+/// Is a cell with links `m` (a face mask) a two-legged turn? Only such a
+/// block can have its type forced to X by its frame; any other cell (a
+/// leaf, a straight, a junction) is a Z-type block.
+fn is_turn(m: u8) -> bool {
+    m.count_ones() == 2 && axes(m).count_ones() == 2
+}
+
 /// What a chain imposes on a link's frame bit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Req {
@@ -484,28 +491,32 @@ struct Mark {
 /// packer asks of a spider (does it need a column, has it work it can do
 /// now, may its last wire let it close) is read off this one record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Owed(u8);
+struct Owed(u16);
 
 impl Owed {
     /// Wires whose other end is placed (routable now), or not yet placed.
-    const WIRE_PLACED: u8 = 1;
-    const WIRE_UNPLACED: u8 = 2;
+    const WIRE_PLACED: u16 = 1;
+    const WIRE_UNPLACED: u16 = 2;
     /// Its T, the fix after its T and its S state, not taken.
-    const T: u8 = 4;
-    const FIX: u8 = 8;
-    const S: u8 = 16;
+    const T: u16 = 4;
+    const FIX: u16 = 8;
+    const S: u16 = 16;
     /// An output spider: it keeps its column (on its output tile) to the end.
-    const OUTPUT: u8 = 32;
+    const OUTPUT: u16 = 32;
     /// An R13 predecessor still open; its cells below the closed ones' end.
-    const R13: u8 = 64;
-    const FLOOR: u8 = 128;
+    const R13: u16 = 64;
+    const FLOOR: u16 = 128;
+    /// Every cell a two-legged turn (see [`Vol::turns_only`]): it keeps its
+    /// column until the column grows a straight cell (one raise: it waits
+    /// only on time), so it can never end without a Z-type block.
+    const STRAIGHT: u16 = 256;
     /// What a neighbour must not owe for its last wire to let it close.
-    const BESIDES_WIRES: u8 = Self::T | Self::FIX | Self::S | Self::OUTPUT | Self::R13;
+    const BESIDES_WIRES: u16 = Self::T | Self::FIX | Self::S | Self::OUTPUT | Self::R13;
     /// What a spider placed now still owes after its first job, as far as
     /// the order can tell before routing, so it keeps a column.
-    const KEEPS_COLUMN: u8 = Self::WIRE_UNPLACED | Self::T | Self::OUTPUT | Self::R13;
+    const KEEPS_COLUMN: u16 = Self::WIRE_UNPLACED | Self::T | Self::OUTPUT | Self::R13;
 
-    fn has(self, m: u8) -> bool {
+    fn has(self, m: u16) -> bool {
         self.0 & m != 0
     }
     fn nothing(self) -> bool {
@@ -1735,7 +1746,7 @@ impl<'a> Vol<'a> {
     /// What `v` still owes ([`Owed`]).
     fn owed(&self, v: u32) -> Owed {
         let (sp, d) = (&self.sp[v as usize], self.d);
-        let bit = |on: bool, m: u8| if on { m } else { 0 };
+        let bit = |on: bool, m: u16| if on { m } else { 0 };
         let mut o = bit(d.needs_t(v) && sp.t_done.is_none(), Owed::T)
             | bit(
                 d.needs_t(v) && sp.t_done.is_some() && !sp.fix_done,
@@ -1749,7 +1760,8 @@ impl<'a> Vol<'a> {
                     .any(|&s| !self.sp[s as usize].closed),
                 Owed::R13,
             )
-            | bit(self.max_t(v) < self.r13_floor(v), Owed::FLOOR);
+            | bit(self.max_t(v) < self.r13_floor(v), Owed::FLOOR)
+            | bit(!sp.cells.is_empty() && self.turns_only(v), Owed::STRAIGHT);
         for &wi in &sp.pending {
             let placed = self.sp[d.other(wi, v) as usize].placed;
             o |= bit(placed, Owed::WIRE_PLACED) | bit(!placed, Owed::WIRE_UNPLACED);
@@ -2036,19 +2048,6 @@ impl<'a> Vol<'a> {
             .touched
             .iter()
             .any(|&c| self.owner[c as usize] != NONE && !self.cell_ok(c));
-        // A finished spider made only of turns may have no Z-type block
-        // (its turns' colours are fixed by its neighbours): solve now.
-        let bad = bad
-            || {
-                let mut done: Vec<u32> = m.closed.iter().map(|x| x.0).collect();
-                if self.owed(v).nothing() {
-                    done.push(v);
-                }
-                done.into_iter().any(|u| {
-                self.turns_only(u)
-                    && matches!(self.block_types(), Err(e) if e.starts_with(&format!("spider {u} ")))
-            })
-            };
         if bad {
             self.undo(v, m);
             return Err(Fail::Blocks);
@@ -2150,7 +2149,8 @@ impl<'a> Vol<'a> {
     }
 
     /// Remove leaf cells that carry nothing (old column tops, dead ends),
-    /// keeping the region at least `floor` high.
+    /// keeping the region at least `floor` high, and never the last cell
+    /// that is not a two-legged turn (see [`is_turn`]).
     fn prune_to(&mut self, v: u32, floor: u32) {
         use std::collections::{HashMap, HashSet};
         let pins: HashSet<u32> = self.pinned(v).into_iter().collect();
@@ -2176,6 +2176,10 @@ impl<'a> Vol<'a> {
             .collect();
         let mut gone: HashSet<u32> = HashSet::new();
         let mut left = sp.cells.len();
+        // Legs as they will be once the gone cells are, and how many cells
+        // are not turns.
+        let mut legs: HashMap<u32, u8> = sp.cells.iter().map(|&c| (c, self.kept_legs(c))).collect();
+        let mut straight = legs.values().filter(|&&m| !is_turn(m)).count();
         while let Some(c) = work.pop() {
             if gone.contains(&c) || left <= 1 {
                 continue;
@@ -2201,6 +2205,20 @@ impl<'a> Vol<'a> {
             };
             if new_max < floor {
                 continue;
+            }
+            // Its neighbour loses the leg towards it.
+            let n_legs = live
+                .first()
+                .map(|&n| (n, legs[&n] & !(1 << self.face_to(n, c))));
+            let nt = |m: u8| usize::from(!is_turn(m));
+            let after =
+                n_legs.map_or(straight, |(n, m)| straight + nt(m) - nt(legs[&n])) - nt(legs[&c]);
+            if after == 0 {
+                continue;
+            }
+            straight = after;
+            if let Some((n, m)) = n_legs {
+                legs.insert(n, m);
             }
             gone.insert(c);
             left -= 1;
@@ -2655,7 +2673,6 @@ impl<'a> Vol<'a> {
 
     /// Block types for every owned cell: solve the frame bits of all links
     /// (parity union-find), then read each cell's letters off its links.
-    /// Free choices are made so that every spider keeps a Z-type block.
     fn block_types(&self) -> Result<HashMap<u32, [u8; 3]>, String> {
         let cells: Vec<u32> = (0..self.owner.len() as u32)
             .filter(|&c| self.owner[c as usize] != NONE)
@@ -2737,85 +2754,64 @@ impl<'a> Vol<'a> {
                 first.unwrap()
             ));
         }
-        // Free components default to 0; flipped where a spider needs a Z.
-        let mut flipped: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        // Free components default to 0. Only a two-legged turn can come
+        // out X type, and every spider keeps a cell that is not one
+        // (`Owed::STRAIGHT`, `prune_to`, `finish`), so each has a Z-type
+        // block.
         let mut kinds: HashMap<u32, [u8; 3]> = HashMap::new();
-        let kind_of = |up: &mut [(u32, u8)],
-                       flipped: &std::collections::HashSet<u32>,
-                       c: u32|
-         -> ([u8; 3], Option<u32>) {
+        let mut has_z = vec![false; self.sp.len()];
+        for &c in &cells {
             let m = self.legmask(c);
             let faces: Vec<u8> = (0..6u8).filter(|&f| m >> f & 1 != 0).collect();
-            let bit = |up: &mut [(u32, u8)], f: u8| {
-                let (r, p) = find(up, c * 6 + u32::from(f));
-                (p ^ u8::from(flipped.contains(&r)), r)
-            };
-            let (z, k, root) = match faces.len() {
-                0 => (true, 2u8, None),
-                n if n >= 3 => {
-                    let ax = axes(m);
-                    (true, (0..3u8).find(|&q| ax >> q & 1 == 0).unwrap(), None)
+            let (z, k) = match faces[..] {
+                [] => (true, 2u8),
+                [f1, f2] if f1 / 2 != f2 / 2 => {
+                    let chi =
+                        PERP[(f1 / 2) as usize][find(&mut up, c * 6 + u32::from(f1)).1 as usize];
+                    let b = 3 - f1 / 2 - f2 / 2;
+                    (chi == b, b)
+                }
+                [f1] | [f1, _] => {
+                    let chi =
+                        PERP[(f1 / 2) as usize][find(&mut up, c * 6 + u32::from(f1)).1 as usize];
+                    (true, chi)
                 }
                 _ => {
-                    let f1 = faces[0];
-                    let (s1, r) = bit(up, f1);
-                    let chi = PERP[(f1 / 2) as usize][s1 as usize];
-                    match faces.get(1) {
-                        Some(&f2) if f2 / 2 != f1 / 2 => {
-                            let b = 3 - f1 / 2 - f2 / 2;
-                            (chi == b, b, Some(r))
-                        }
-                        _ => (true, chi, None),
-                    }
+                    let ax = axes(m);
+                    (true, (0..3u8).find(|&q| ax >> q & 1 == 0).unwrap())
                 }
             };
             let (cz, co) = if z { (b'Z', b'X') } else { (b'X', b'Z') };
             let mut l = [cz; 3];
             l[k as usize] = co;
-            (l, root.filter(|&r| find(up, r).0 != find(up, zero).0))
-        };
-        for _round in 0..4 {
-            kinds.clear();
-            let mut has_z = vec![false; self.sp.len()];
-            let mut free_turns: Vec<Vec<u32>> = vec![Vec::new(); self.sp.len()];
-            for &c in &cells {
-                let (l, free_root) = kind_of(&mut up, &flipped, c);
-                let v = self.owner[c as usize] as usize;
-                if l.iter().filter(|&&x| x == b'Z').count() == 2 {
-                    has_z[v] = true;
-                } else if let Some(r) = free_root {
-                    free_turns[v].push(r);
-                }
-                kinds.insert(c, l);
-            }
-            let missing: Vec<usize> = (0..self.sp.len())
-                .filter(|&v| !has_z[v] && !self.sp[v].cells.is_empty())
-                .collect();
-            if missing.is_empty() {
-                return Ok(kinds);
-            }
-            for v in missing {
-                if let Some(&r) = free_turns[v].first() {
-                    if !flipped.insert(r) {
-                        flipped.remove(&r);
-                    }
-                } else {
-                    return Err(format!(
-                        "spider {v} has no Z-type block (all its cells are X-type turns)"
-                    ));
-                }
-            }
+            has_z[self.owner[c as usize] as usize] |= z;
+            kinds.insert(c, l);
         }
-        Err("could not give every spider a Z-type block".into())
+        debug_assert!(
+            (0..self.sp.len()).all(|v| has_z[v] || self.sp[v].cells.is_empty()),
+            "a spider has no Z-type block"
+        );
+        Ok(kinds)
     }
 
     /// Is every cell of `u` a two-legged turn (the only blocks that can be
-    /// forced to X type)?
+    /// forced to X type), its legs counted as after a close
+    /// ([`Self::kept_legs`])?
     fn turns_only(&self, u: u32) -> bool {
-        self.sp[u as usize].cells.iter().all(|&c| {
-            let m = self.legmask(c);
-            m.count_ones() == 2 && axes(m).count_ones() == 2
-        })
+        self.sp[u as usize]
+            .cells
+            .iter()
+            .all(|&c| is_turn(self.kept_legs(c)))
+    }
+
+    /// The links of owned cell `c` that outlast its spider's close: all
+    /// but the +t link of a live column top, which an output keeps.
+    fn kept_legs(&self, c: u32) -> u8 {
+        let m = self.legmask(c);
+        match self.virt(c) {
+            Some(FREE) => m & !(1 << UP),
+            _ => m,
+        }
     }
 
     /// End: drop top layers that hold only output columns.
@@ -2830,9 +2826,16 @@ impl<'a> Vol<'a> {
                     return true;
                 }
                 let v = self.owner[c as usize];
+                // The cell below keeps its legs (its +t pipe becomes the
+                // column's); `c` is a straight, so `v` must keep another
+                // cell that is not a turn.
                 self.sp[v as usize].col == Some(xy)
                     && self.owner[(c - a) as usize] == v
                     && !self.pinned_excl_col(v).contains(&c)
+                    && self.sp[v as usize]
+                        .cells
+                        .iter()
+                        .any(|&x| x != c && !is_turn(self.legmask(x)))
             });
             if !only_cols {
                 break;
@@ -2860,15 +2863,7 @@ impl<'a> Vol<'a> {
                 self.sp[v].end = end;
             }
         }
-        // Trimming can leave an output spider with only turns, all forced
-        // to X type: one layer back gives its column a straight block.
-        let kinds = match self.block_types() {
-            Err(e) if e.contains("no Z-type block") => {
-                self.raise();
-                self.block_types()?
-            }
-            k => k?,
-        };
+        let kinds = self.block_types()?;
         let used = self.owner.iter().filter(|&&o| o != NONE).count();
         Ok(Placed {
             order: self.o.order.label(),
