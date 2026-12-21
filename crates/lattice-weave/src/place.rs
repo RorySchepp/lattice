@@ -239,7 +239,29 @@ pub struct PlaceOptions {
     pub trace: bool,
     /// Counts packs queued and done ([`pack_all`]).
     pub progress: Option<std::sync::Arc<Progress>>,
+    /// The pass that always finishes (see [`crate::guarantee`]): spiders
+    /// are placed strictly in the [`Order::Given`] list, the next one only
+    /// once it fits, waiting (the top rising) while open spiders finish
+    /// what needs only time; inputs keep their input tiles; a job that the
+    /// built volume cannot hold goes up into fresh layers, as many as it
+    /// takes. On a board with more slots than the order's
+    /// [`crate::guarantee::Width::slots`], the pack does not get stuck.
+    pub safe: bool,
+    /// A spider takes its T and S states only once all its wires are made
+    /// (its last neighbour joined), so the rest of its life is waiting.
+    pub t_last: bool,
 }
+
+/// The router's default cell costs, `models/route/route-big.json`.
+pub const DEFAULT_ROUTE_COSTS: [f64; 7] = [
+    1.1114575730439646,
+    13.656963275177223,
+    -5.2265050845259555,
+    2.115016470715648,
+    1.2284022944811688,
+    11.903612706144933,
+    4.06818217321073,
+];
 
 /// The cell features the router's learned costs weigh
 /// ([`PlaceOptions::route_costs`]), each in `0..=1`:
@@ -273,9 +295,11 @@ impl Default for PlaceOptions {
             order: Order::Greedy,
             max_steps: 0,
             beat: None,
-            route_costs: None,
+            route_costs: Some(DEFAULT_ROUTE_COSTS.to_vec()),
             trace: false,
             progress: None,
+            safe: false,
+            t_last: false,
         }
     }
 }
@@ -1725,7 +1749,8 @@ impl<'a> Vol<'a> {
                     && self.owner[self.cell(xy, self.top) as usize] == NONE
             })
         });
-        if self.out_flag[v as usize] == FREE && (elsewhere || reroute) {
+        let keeps_tile = self.o.safe && col_before.is_some_and(|xy| self.res[xy as usize] == v);
+        if self.out_flag[v as usize] == FREE && !keeps_tile && (elsewhere || reroute) {
             self.sp[v as usize].col = None;
             if reroute && col_before.is_some() {
                 let floor = self.r13_floor(v).max(tmin);
@@ -1733,7 +1758,8 @@ impl<'a> Vol<'a> {
             }
         }
         let mut goals: Vec<Goal> = self.ready_wires(v).into_iter().map(Goal::Wire).collect();
-        let t_lb = if d.needs_t(v) && self.sp[v as usize].t_done.is_none() {
+        let wired = !self.o.t_last || self.sp[v as usize].pending.is_empty();
+        let t_lb = if wired && d.needs_t(v) && self.sp[v as usize].t_done.is_none() {
             self.t_bound(v)
         } else {
             None
@@ -1741,7 +1767,7 @@ impl<'a> Vol<'a> {
         if t_lb.is_some() {
             goals.push(Goal::T);
         }
-        if d.needs_s(v) && !self.sp[v as usize].s_done {
+        if wired && d.needs_s(v) && !self.sp[v as usize].s_done {
             goals.push(Goal::S);
         }
         let mut fix_lb = 0;
@@ -2221,6 +2247,11 @@ impl<'a> Vol<'a> {
         self.top.saturating_sub(self.window).max(1)
     }
 
+    /// May `v` take its T and S states now ([`PlaceOptions::t_last`])?
+    fn phases_now(&self, v: u32) -> bool {
+        !self.o.t_last || self.sp[v as usize].pending.is_empty()
+    }
+
     /// Does `v` have work it could try now?
     fn has_ready(&self, v: u32) -> bool {
         let sp = &self.sp[v as usize];
@@ -2228,9 +2259,12 @@ impl<'a> Vol<'a> {
             return false;
         }
         !self.ready_wires(v).is_empty()
-            || (self.d.needs_t(v) && sp.t_done.is_none() && self.t_bound(v).is_some())
+            || (self.phases_now(v)
+                && self.d.needs_t(v)
+                && sp.t_done.is_none()
+                && self.t_bound(v).is_some())
             || (sp.t_done.is_some() && !sp.fix_done)
-            || (self.d.needs_s(v) && !sp.s_done)
+            || (self.phases_now(v) && self.d.needs_s(v) && !sp.s_done)
             || self.sp[v as usize]
                 .col
                 .is_some_and(|xy| !self.column_ok(v, xy))
@@ -2435,6 +2469,27 @@ impl<'a> Vol<'a> {
             let live = self.sp.iter().filter(|s| s.col.is_some()).count();
             let tight = 2 * live >= self.slots;
             let mut progressed = false;
+            if self.o.safe {
+                // Strictly in order: the next spider, once it fits; links,
+                // T states and fixes whenever they can go.
+                let next: Vec<u32> = self.next_candidates(&mut rng).into_iter().take(1).collect();
+                let progressed = self.try_in_order(&next) || self.force_one();
+                if progressed {
+                    stuck = 0;
+                    continue;
+                }
+                stuck += 1;
+                let refill = self.b.t_ports.iter().map(|p| p.period).max().unwrap_or(0);
+                if stuck > 64 + 8 * (4 + refill) {
+                    let live = self.sp.iter().filter(|s| s.col.is_some()).count();
+                    return Err(format!(
+                        "safe pass stuck at step {} with {live} live columns (a bug: it should always finish)",
+                        self.top
+                    ));
+                }
+                self.raise();
+                continue;
+            }
             let cands = self.next_candidates(&mut rng);
             let cheap: Vec<u32> = cands
                 .iter()

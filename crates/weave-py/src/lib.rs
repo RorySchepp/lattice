@@ -309,8 +309,16 @@ fn place(
 }
 
 /// Learned router costs: one finite weight per feature.
+///
+/// `None` gives the default weights ([`packer::DEFAULT_ROUTE_COSTS`]); an
+/// empty list gives the plain breadth-first router.
 fn check_costs(c: Option<Vec<f64>>) -> PyResult<Option<Vec<f64>>> {
-    let Some(c) = c else { return Ok(None) };
+    let Some(c) = c else {
+        return Ok(Some(packer::DEFAULT_ROUTE_COSTS.to_vec()));
+    };
+    if c.is_empty() {
+        return Ok(None);
+    }
     let n = packer::ROUTE_FEATURES.len();
     if c.len() != n {
         return Err(err(format!(
@@ -323,6 +331,23 @@ fn check_costs(c: Option<Vec<f64>>) -> PyResult<Option<Vec<f64>>> {
         return Err(err(format!("route_costs must be finite numbers, not {x}")));
     }
     Ok(Some(c))
+}
+
+/// The fixed spider order of the pass that always finishes
+/// ([`lattice_weave::guarantee::greedy_order`]).
+#[pyfunction]
+fn greedy_order(diagram: &str) -> PyResult<Vec<u32>> {
+    let d = Diagram::from_json(diagram).map_err(err)?;
+    Ok(lattice_weave::guarantee::greedy_order(&d))
+}
+
+/// How much an order holds open: JSON `{"open", "slots"}`
+/// ([`lattice_weave::guarantee::width`]).
+#[pyfunction]
+fn order_width(diagram: &str, order: Vec<u32>) -> PyResult<String> {
+    let d = Diagram::from_json(diagram).map_err(err)?;
+    let w = lattice_weave::guarantee::width(&d, &order);
+    Ok(json!({"open": w.open, "slots": w.slots}).to_string())
 }
 
 /// The names of the cell features `route_costs` weighs, in order.
@@ -400,7 +425,7 @@ fn search(
         threads: uo(&v, "threads", 0) as usize,
         seeds: seeds(&v)?,
         route_costs: match v.get("route_costs") {
-            None | Some(Value::Null) => None,
+            None | Some(Value::Null) => check_costs(None)?,
             Some(x) => {
                 let c: Vec<f64> = serde_json::from_value(x.clone())
                     .map_err(|_| err("route_costs: expected a list of numbers"))?;
@@ -432,7 +457,7 @@ fn search(
 /// pack as for `place` or null, "jobs": [{"board", "order", "volume",
 /// "steps", "error"}]}`.
 #[pyfunction]
-#[pyo3(signature = (diagram, boards, orders, max_steps=0, route_costs=None, threads=0, prune=true, progress=None))]
+#[pyo3(signature = (diagram, boards, orders, max_steps=0, route_costs=None, threads=0, prune=true, progress=None, safe=false, t_last=false))]
 #[allow(clippy::too_many_arguments)]
 fn pack(
     py: Python<'_>,
@@ -444,6 +469,8 @@ fn pack(
     threads: usize,
     prune: bool,
     progress: Option<PyRef<'_, Progress>>,
+    safe: bool,
+    t_last: bool,
 ) -> PyResult<String> {
     let d = Diagram::from_json(diagram).map_err(err)?;
     let bs: Vec<Board> = boards
@@ -467,8 +494,13 @@ fn pack(
         max_steps,
         route_costs: check_costs(route_costs)?,
         progress: progress.map(|p| p.inner.clone()),
+        safe,
+        t_last,
         ..PlaceOptions::default()
     };
+    if safe && os.iter().any(|o| !matches!(o, Order::Given(_))) {
+        return Err(err("the safe pass takes spider priority lists only"));
+    }
     let jobs: Vec<(&Board, Order)> = bs
         .iter()
         .flat_map(|b| os.iter().map(move |o| (b, o.clone())))
@@ -527,6 +559,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(route_features, m)?)?;
     m.add_function(wrap_pyfunction!(step_features, m)?)?;
     m.add_function(wrap_pyfunction!(trace, m)?)?;
+    m.add_function(wrap_pyfunction!(greedy_order, m)?)?;
+    m.add_function(wrap_pyfunction!(order_width, m)?)?;
     m.add_class::<Progress>()?;
     Ok(())
 }

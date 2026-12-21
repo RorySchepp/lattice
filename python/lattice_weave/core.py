@@ -15,6 +15,7 @@ only want the volume).
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from . import _core
@@ -83,7 +84,8 @@ def place(diagram: Json | str, board: Json | str, order: str = "all", given: lis
 
 def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[int]] | None = None,
          instructions: bool = True, max_steps: int = 0, route_costs: list[float] | None = None,
-         threads: int = 0, prune: bool = True, progress: Any = None) -> Json:
+         threads: int = 0, prune: bool = True, progress: Any = None, safe: bool = False,
+         t_last: bool = False) -> Json:
     """Pack the diagram on every board with every order (default: the
     portfolio), in parallel threads (0: one per core), and keep the
     smallest volume (ties: fewer steps, fewer cells, then the earlier board
@@ -96,7 +98,7 @@ def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[
     orders = portfolio() if orders is None else orders
     r = json.loads(_core.pack(_text(diagram), [_text(b) for b in boards], json.dumps(orders), max_steps,
                               None if route_costs is None else [float(x) for x in route_costs],
-                              threads, prune, progress))
+                              threads, prune, progress, safe, t_last))
     if r["volume"] is None:
         why = "; ".join(sorted({j["error"] for j in r["jobs"] if j["error"]})[:3])
         raise ValueError(f"no board and order fit ({why})")
@@ -159,6 +161,80 @@ def step_features() -> list[str]:
 def route_features() -> list[str]:
     """The cell features ``route_costs`` weighs, in order (each 0..1)."""
     return _core.route_features()
+
+
+SAFE_SPARE = 1
+"""Slots a board for the safe pass has beyond the order's width."""
+
+SAFE_T_FACTORIES = 8
+"""T factories of the safe pass's board when the count is "auto"."""
+
+
+def greedy_order(diagram: Json | str) -> list[int]:
+    """The fixed spider order of the pass that always finishes: inputs
+    first, then the spider that adds the fewest open spiders."""
+    return _core.greedy_order(_text(diagram))
+
+
+def order_width(diagram: Json | str, order: list[int]) -> Json:
+    """How much an order holds open: ``{"open": the most spiders open at
+    one placement, "slots": the most of those that need a slot}``."""
+    return json.loads(_core.order_width(_text(diagram), [int(x) for x in order]))
+
+
+def safe_boards(diagram: Json | str, slots: int, t_factories: int, period: int = 10) -> list[Json]:
+    """Per slot pattern pair, the near-square family board with the fewest
+    slots that has at least ``slots`` slots (and holds the inputs and
+    outputs)."""
+    from .board_model import space
+
+    d = json.loads(diagram) if isinstance(diagram, str) else diagram
+    out = []
+    for cols in space.PATTERNS:
+        for rows in space.PATTERNS:
+            sc, sr = space.step(cols), space.step(rows)
+            for m in range(max(1, slots), 4 * slots + len(d["spiders"]) + 64):
+                c = max(sc, math.ceil(math.ceil(math.sqrt(m)) / sc) * sc)
+                r = max(sr, math.ceil(math.ceil(m / c) / sr) * sr)
+                b = space.board(d, {"cols": cols, "rows": rows, "c": c, "r": r}, t_factories, period)
+                if b is not None and sum(row.count("S") for row in b["tiles"]) >= slots:
+                    out.append(b)
+                    break
+    return out
+
+
+def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: int = 10,
+                 order: list[int] | None = None, t_last: bool = True, threads: int = 0,
+                 route_costs: list[float] | None = None, instructions: bool = True) -> Json:
+    """The pass that always finishes: one spider order fixed first
+    (``greedy_order`` unless given), boards just big enough for its width
+    (``order_width``'s slots plus ``SAFE_SPARE``), one per slot pattern
+    pair, each packed once in that order with the packer's safe rules
+    (``PlaceOptions::safe``); the smallest volume is kept. ``t_last``: each
+    spider takes its T and S states once all its wires are made.
+
+    Returns ``{"board", "schedule", "summary"}``; the summary holds the
+    order's width and the boards tried."""
+    text = _text(diagram)
+    d = json.loads(text)
+    order = greedy_order(text) if order is None else [int(x) for x in order]
+    w = order_width(text, order)
+    if not needs_t(d):
+        t = 0
+    else:
+        t = SAFE_T_FACTORIES if t_factories == "auto" else int(t_factories)
+    boards = safe_boards(d, w["slots"] + SAFE_SPARE, t, period)
+    if not boards:
+        raise ValueError("no family board holds this diagram's inputs and outputs")
+    r = pack(text, boards, [order], instructions=instructions, route_costs=route_costs,
+             threads=threads, safe=True, t_last=t_last)
+    b = boards[r["board"]]
+    sch = r["schedule"]
+    summary = {"volume": sch["volume"], "steps": sch["steps"], "order": "greedy (fixed)", "width": w,
+               "t_factories": t, "boards": [{"width": x["width"], "height": x["height"],
+                                             "volume": j["volume"], "error": j["error"]}
+                                            for x, j in zip(boards, r["jobs"])]}
+    return {"board": b, "schedule": sch, "summary": summary}
 
 
 def search(diagram: Json | str, instructions: bool = True, **options: Any) -> Json:

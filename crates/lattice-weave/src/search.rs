@@ -73,7 +73,7 @@ impl Default for SearchOptions {
             finalists: 3,
             threads: 0,
             seeds: Vec::new(),
-            route_costs: None,
+            route_costs: Some(place::DEFAULT_ROUTE_COSTS.to_vec()),
             progress: None,
         }
     }

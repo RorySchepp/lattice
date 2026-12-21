@@ -7,6 +7,7 @@
 pub mod board;
 pub mod diagram;
 pub mod generate;
+pub mod guarantee;
 pub mod place;
 pub mod rng;
 pub mod search;
