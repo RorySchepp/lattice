@@ -12,13 +12,12 @@ away and nothing that can fail.
    ``core.SAFE_SPARE``. Outputs have no tiles of their own: each ends on
    any slot, and the schedule's board says which.
 3. **Board.** Every family board with between that many and three times
-   that many slots, for each T factory count, is a safe board: the safe
-   rules always finish on it. The learned board picker (``npgraph``, no
+   that many slots, for each T factory count, is a safe board: the
+   packer always finishes on it. The learned board picker (``npgraph``, no
    PyTorch) predicts each one's volume and the smallest is taken. Its
    inputs then go on the slots a layout picks (``INPUTS``).
-4. **Pack.** That one board is packed once, in that one order, with the
-   safe rules (``PlaceOptions::safe``, T and S states last) and the
-   weighted router.
+4. **Pack.** That one board is packed once, in that one order, by the
+   one-pass packer (``onepass.rs``) with the weighted router.
 
 There is no search, no second board and no fallback: the board is big
 enough for the order by construction. Only the input layout ``best`` packs
@@ -285,7 +284,7 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
 
     try:
         r = core.pack(text, boards, [order], instructions=instructions, route_costs=route_costs,
-                      threads=0 if len(boards) > 1 else 1, progress=progress, safe=not unsafe, t_last=not unsafe)
+                      threads=0 if len(boards) > 1 else 1, progress=progress, one_pass=not unsafe)
     except ValueError as e:
         if unsafe:
             raise ValueError(f"packing failed on your board, which is not safe for this order "

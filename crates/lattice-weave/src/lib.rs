@@ -9,6 +9,7 @@ pub mod diagram;
 pub mod fresh;
 pub mod generate;
 pub mod guarantee;
+pub mod onepass;
 pub mod place;
 pub mod rng;
 pub mod search;

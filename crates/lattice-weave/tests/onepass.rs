@@ -1,0 +1,133 @@
+//! The one-pass packer finishes every pack: every fixture, its greedy order
+//! and random ones, on boards with exactly the slots the order needs (its
+//! width plus one) and larger ones, routes searched and routes taken from the proof only.
+//! (That the volumes are right is the checker's to say:
+//! `python/tests/test_onepass.py`.)
+
+use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use lattice_weave::diagram::Diagram;
+use lattice_weave::generate::{family, FamilySpec, Pattern, PATTERNS};
+use lattice_weave::guarantee::{greedy_order, width};
+use lattice_weave::place::{place, Order, PlaceOptions};
+use lattice_weave::rng::Rng;
+use lattice_weave::{Board, Tile};
+
+/// A near-square family board with at least `slots` slots, and exactly that
+/// many where a pattern allows it (`exact`: one slot row if need be).
+fn board(
+    d: &Diagram,
+    cols: Pattern,
+    rows: Pattern,
+    slots: usize,
+    exact: bool,
+    n_t: usize,
+) -> Board {
+    let step = |p| if matches!(p, Pattern::Paired) { 2 } else { 1 };
+    let mut best: Option<(usize, usize, Board)> = None;
+    for r in (step(rows)..=slots.max(2)).step_by(step(rows)) {
+        let c = slots.div_ceil(r).div_ceil(step(cols)) * step(cols);
+        let spec = FamilySpec {
+            cols,
+            rows,
+            c,
+            r,
+            n_in: d.inputs.len(),
+            n_out: 0,
+            fixed: vec![],
+            n_t,
+            period: 10,
+        };
+        let Ok(b) = family(&spec) else { continue };
+        let n = b.tiles.iter().filter(|&&t| t == Tile::Slot).count();
+        if n < slots || !b.is_valid() {
+            continue;
+        }
+        let key = (if exact { n } else { 0 }, b.width.abs_diff(b.height));
+        if best.as_ref().is_none_or(|x| key < (x.0, x.1)) {
+            best = Some((key.0, key.1, b));
+        }
+    }
+    best.expect("a board").2
+}
+
+fn check(prefix: &str, random: usize, factories: &[usize]) {
+    let mut sets: Vec<_> = fs::read_dir("tests/fixtures/diagrams")
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            let bench = p
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("bench");
+            bench == (prefix == "bench")
+        })
+        .collect();
+    sets.sort();
+    let (next, packs) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let bad = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|sc| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, usize::from) {
+            sc.spawn(|| {
+                while let Some(p) = sets.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let d = Diagram::from_json(&fs::read_to_string(p).unwrap()).unwrap();
+                    let needs_t = (0..d.n() as u32).any(|v| d.needs_t(v));
+                    let mut rng = Rng::new(11);
+                    let mut orders = vec![greedy_order(&d)];
+                    for _ in 0..random {
+                        let mut o: Vec<u32> = (0..d.n() as u32).collect();
+                        rng.shuffle(&mut o);
+                        orders.push(o);
+                    }
+                    for order in orders {
+                        let need = width(&d, &order) + 1;
+                        for &n_t in factories {
+                            for (i, cols) in PATTERNS.into_iter().enumerate() {
+                                for (j, rows) in PATTERNS.into_iter().enumerate() {
+                                    for (slots, exact) in [(need, true), (2 * need, false)] {
+                                        let n_t = if needs_t { n_t } else { 0 };
+                                        let b = board(&d, cols, rows, slots, exact, n_t);
+                                        // The proof's routes on some of them.
+                                        let proof = (i + j) % 2 == usize::from(exact);
+                                        let o = PlaceOptions {
+                                            order: Order::Given(order.clone().into()),
+                                            one_pass: true,
+                                            proof_only: proof,
+                                            ..PlaceOptions::default()
+                                        };
+                                        packs.fetch_add(1, Ordering::Relaxed);
+                                        if let Err(e) = place(&d, &b, &o) {
+                                            bad.lock().unwrap().push(format!(
+                                                "{} {} ({slots} slots, {n_t} T, proof {proof}): {e}",
+                                                p.display(),
+                                                b.name.clone().unwrap_or_default()
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let bad = bad.into_inner().unwrap();
+    eprintln!("{} packs, {} failed", packs.into_inner(), bad.len());
+    assert!(bad.is_empty(), "{:#?}", &bad[..bad.len().min(10)]);
+}
+
+#[test]
+fn one_pass_always_finishes() {
+    check("", 6, &[1, 4]);
+}
+
+/// The long version (`cargo test --release -- --ignored`).
+#[test]
+#[ignore]
+fn one_pass_always_finishes_stress() {
+    check("", 60, &[1, 2, 4, 8]);
+    check("bench", 3, &[2, 8]);
+}

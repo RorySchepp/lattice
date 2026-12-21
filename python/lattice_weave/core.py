@@ -85,12 +85,18 @@ def place(diagram: Json | str, board: Json | str, order: str = "all", given: lis
 def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[int]] | None = None,
          instructions: bool = True, max_steps: int = 0, route_costs: list[float] | None = None,
          threads: int = 0, prune: bool = True, progress: Any = None, safe: bool = False,
-         t_last: bool = False) -> Json:
+         t_last: bool = False, one_pass: bool = False, proof_only: bool = False) -> Json:
     """Pack the diagram on every board with every order (default: the
     portfolio), in parallel threads (0: one per core), and keep the
     smallest volume (ties: fewer steps, fewer cells, then the earlier board
     and order). An order is a name, as for ``place``, a spider priority
     list, or ``{"step_weights": [...]}``, a learned step-by-step order. With ``prune``, a pack stops once it cannot beat the best so far.
+
+    ``one_pass``: the packer that always finishes and undoes nothing
+    (``onepass.rs``), for priority lists on boards with free outputs and a
+    slot more than the order's width (``proof_only``: it takes only the
+    routes of the proof, ``fresh_needs``, a test of the guarantee).
+    ``safe`` and ``t_last`` are the older safe rules.
 
     Returns ``{"board": index, "schedule", "jobs"}``: ``jobs`` lists each
     pack's board index, order, volume and error. Raises ValueError when
@@ -98,7 +104,7 @@ def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[
     orders = portfolio() if orders is None else orders
     r = json.loads(_core.pack(_text(diagram), [_text(b) for b in boards], json.dumps(orders), max_steps,
                               None if route_costs is None else [float(x) for x in route_costs],
-                              threads, prune, progress, safe, t_last))
+                              threads, prune, progress, safe, t_last, one_pass, proof_only))
     if r["volume"] is None:
         why = "; ".join(sorted({j["error"] for j in r["jobs"] if j["error"]})[:3])
         raise ValueError(f"no board and order fit ({why})")
@@ -236,15 +242,14 @@ def safe_boards(diagram: Json | str, slots: int, t_factories: int, period: int =
 
 
 def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: int = 10,
-                 order: list[int] | None = None, t_last: bool = True, threads: int = 0,
+                 order: list[int] | None = None, threads: int = 0,
                  route_costs: list[float] | None = None, instructions: bool = True,
                  sizes: tuple[float, ...] = SAFE_SIZES, progress: Any = None) -> Json:
     """The pass that always finishes: one spider order fixed first
     (``greedy_order`` unless given), boards just big enough for its width
     (``order_width`` plus ``SAFE_SPARE``), one per slot pattern
-    pair, each packed once in that order with the packer's safe rules
-    (``PlaceOptions::safe``); the smallest volume is kept. ``t_last``: each
-    spider takes its T and S states once all its wires are made.
+    pair, each packed once in that order by the one-pass packer
+    (``onepass.rs``); the smallest volume is kept.
     ``progress``: a ``_core.Progress``, for live counts of the packs.
 
     Returns ``{"board", "schedule", "summary"}``; the summary holds the
@@ -272,7 +277,7 @@ def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: i
     if not boards:
         raise ValueError("no family board holds this diagram's inputs")
     r = pack(text, boards, [order], instructions=instructions, route_costs=route_costs,
-             threads=threads, progress=progress, safe=True, t_last=t_last)
+             threads=threads, progress=progress, one_pass=True)
     b = boards[r["board"]]
     sch = r["schedule"]
     sch["order"] = name

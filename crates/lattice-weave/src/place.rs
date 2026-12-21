@@ -257,6 +257,13 @@ pub struct PlaceOptions {
     /// A spider takes its T and S states only once all its wires are made
     /// (its last neighbour joined), so the rest of its life is waiting.
     pub t_last: bool,
+    /// Pack with [`crate::onepass`], which always finishes and undoes
+    /// nothing, on boards with free outputs and [`Order::Given`]. `safe` and
+    /// `t_last` do not apply.
+    pub one_pass: bool,
+    /// The one-pass packer takes every route from the proof
+    /// ([`crate::fresh`]) and never searches (for tests).
+    pub proof_only: bool,
 }
 
 /// Free slots the safe pass keeps before placing a spider that may
@@ -304,6 +311,8 @@ impl Default for PlaceOptions {
             progress: None,
             safe: false,
             t_last: false,
+            one_pass: false,
+            proof_only: false,
         }
     }
 }
@@ -334,22 +343,22 @@ pub struct Injection {
 }
 
 #[derive(Clone, Debug, Default)]
-struct Sp {
-    placed: bool,
-    closed: bool,
+pub(crate) struct Sp {
+    pub(crate) placed: bool,
+    pub(crate) closed: bool,
     /// Cells owned, and the pipes between them (cell pairs).
-    cells: Vec<u32>,
-    pipes: Vec<(u32, u32)>,
+    pub(crate) cells: Vec<u32>,
+    pub(crate) pipes: Vec<(u32, u32)>,
     /// Column tile (`x + y * W`) at the top, while live.
-    col: Option<u32>,
+    pub(crate) col: Option<u32>,
     /// Wires not yet realised.
-    pending: Vec<u32>,
-    t_done: Option<u32>,
-    fix_done: bool,
-    s_done: bool,
-    end: u32,
+    pub(crate) pending: Vec<u32>,
+    pub(crate) t_done: Option<u32>,
+    pub(crate) fix_done: bool,
+    pub(crate) s_done: bool,
+    pub(crate) end: u32,
     /// Top at which the last ready-mode attempt failed.
-    fail_top: u32,
+    pub(crate) fail_top: u32,
 }
 
 /// What a grow job tries to reach.
@@ -383,16 +392,16 @@ pub struct Placed {
     pub jobs: Vec<Job>,
     /// The choices of the next spider, with [`PlaceOptions::trace`].
     pub trace: Vec<TraceStep>,
-    spiders: Vec<Sp>,
-    hpipes: Vec<(u32, u32, u32)>,
-    injections: Vec<Injection>,
+    pub(crate) spiders: Vec<Sp>,
+    pub(crate) hpipes: Vec<(u32, u32, u32)>,
+    pub(crate) injections: Vec<Injection>,
     /// The tile each qubit's output ended on.
-    outputs: Vec<u32>,
+    pub(crate) outputs: Vec<u32>,
     /// Hadamard flag per wire.
-    had: Vec<bool>,
+    pub(crate) had: Vec<bool>,
 
     /// Block type per cell: letters for its x, y and t boundaries.
-    kinds: HashMap<u32, [u8; 3]>,
+    pub(crate) kinds: HashMap<u32, [u8; 3]>,
 }
 
 struct Vol<'a> {
@@ -2980,6 +2989,12 @@ impl<'a> Vol<'a> {
 
 /// Place `d` on `b` with one order policy.
 pub fn place(d: &Diagram, b: &Board, o: &PlaceOptions) -> Result<Placed, String> {
+    if o.one_pass {
+        let Order::Given(g) = &o.order else {
+            return Err("the one-pass packer needs an order given as a list".into());
+        };
+        return crate::onepass::pack(d, b, g, o);
+    }
     let mut v = Vol::new(d, b, o.clone())?;
     v.run()?;
     v.finish()

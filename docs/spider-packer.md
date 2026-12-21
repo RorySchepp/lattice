@@ -152,7 +152,7 @@ every order.
 
 `core.safe_compile` (`weave place --safe`, and the fallback of every
 compile whose board search finds nothing) packs in a way that does not get
-stuck (`PlaceOptions::safe`, `guarantee.rs`):
+stuck (`PlaceOptions::one_pass`, `guarantee.rs`):
 
 1. **One order, fixed first**: `greedy_order`, from the graph alone (inputs
    first, then the spider that adds the fewest open spiders).
@@ -165,14 +165,8 @@ stuck (`PlaceOptions::safe`, `guarantee.rs`):
    with the width's slots plus one, and the same at
    1.5, 2 and 3 times that, each with 1, 2, 4 and 8 T factories when the
    count is `auto`; all packed at once, the smallest volume kept.
-4. **Safe packing**: spiders go strictly in the order, the next one only
-   while a slot stays free (otherwise the waiting wires of open spiders are
-   made first); columns never take lanes, so every empty layer's lanes join
-   every column top; a wire the built volume cannot hold goes up through
-   fresh layers (from either end, the column rerouted where a slot is
-   free); open spiders that wait only on time (a T factory, an S fix) count
-   as progress; a spider takes its T and S once all its wires are made
-   (`t_last`).
+4. **One pass** (`onepass.rs`, section 6c): spiders go strictly in the
+   order, each operation is one search, and nothing is undone.
 5. **Input layout**: any slots can hold the inputs
    (`board_model/inputs.py`). The GUI's single pass spreads them apart, with
    qubits that interact early near each other, or packs every layout and
@@ -181,17 +175,6 @@ stuck (`PlaceOptions::safe`, `guarantee.rs`):
    column is like any other until its work is done; then its patch is turned
    to the orientation the output needs, on its own slot or another one, and
    it stays there. The schedule's board records the tile.
-
-Before free outputs, on 188 circuits (the 7 recorded failures, 40 dense, 40 long, 60 small, the
-`scale` set and the fixtures) it finished every one, the 5 that the board
-search fails on today included, at 1.11 times the search's volume
-(geometric mean; 1.07 on dense circuits). `tests/guarantee.rs` packs every
-fixture in its greedy order and random orders on these boards and asserts
-that every pack finishes. This is tested, not proven: a job is still a
-search that may be undone and retried in fresh layers. Free outputs lowered
-the volume by 9% (geometric mean, 387 single-board compiles) against outputs
-with tiles held from the first step. Taking T early (`t_last: false`, not
-used by the safe pass) can still get stuck.
 
 ## 6b. The route proof
 
@@ -214,7 +197,51 @@ S need 1 empty layer, a Hadamard wire and a turn 3 (`tests/fresh.rs`).
   for 256 slots, so it can run on the board to be packed whatever its size
   (`core.fresh_needs`); one that fails names the case.
 
-The packer does not use it yet: section 6a still searches and retries.
+## 6c. The one-pass packer
+
+`onepass.rs` builds the volume with four operations, each a single search
+that cannot come back empty:
+
+- **open** a spider: a wire from a placed neighbour, on to a free slot,
+  where its column starts and stands upwards without end;
+- **connect** two open spiders by a wire;
+- **take** a T, its S fix or an S state, or **turn** an output;
+- **close** a spider that owes nothing, cutting off what no link needs.
+
+A search sees the built volume and 10 empty layers above it, and ranks
+routes by new layers first and cell costs second, so a new layer is used
+only when nothing below has room. What fits goes first; when nothing does,
+of the waiting operations the cheapest of those that need the fewest new
+layers goes (the first 8 with one, spiders nearest to closing first).
+
+**Always finishes**, from three facts:
+
+1. *A route exists.* Columns stand on slots and never on lanes, so the empty
+   layers are those of section 6b. If a search ever came back empty the
+   proof's route would be taken; the packer runs the proof on its board
+   first and refuses one without routes.
+2. *A slot is free.* The order's width bounds the spiders still waiting for
+   one not yet placed; the board has one slot more, for the new spider
+   beside the neighbours it lets close. T factories refill and T states wait
+   only on spiders that close earlier in the flow.
+3. *It ends.* Every operation uses up a spider, a wire, a state, a turn or a
+   close, and none is undone.
+
+Fact 1 is checked case by case; 2 and 3 are arguments, tested by
+`tests/onepass.rs`: 3,360 packs, greedy and random orders, half on boards
+with the fewest slots that hold the order and half on twice that, with
+searched routes and with the proof's routes only (`proof_only`).
+
+**Blocks are right by construction.** The search knows the exact frame
+of every link (a union-find with parity over the spiders; a spider with a
+junction, an input or an output is fixed, any other is a chain free up to
+one flip), so it never returns a route the block rules forbid.
+`python/tests/test_onepass.py` has the checker confirm it.
+
+Against the safe rules it replaced, same boards and orders: 4.4% less volume
+(geometric mean, 52 circuits not used to tune it; dense 7.8%, long 7.7%,
+medium 3.1% less, small 1.2% more), about 1.2 times the time. Boards that
+miss the safety criterion still go to the ordinary packer (sections 4, 5).
 
 ## 7. The checker
 
