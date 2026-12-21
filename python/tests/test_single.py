@@ -74,6 +74,10 @@ def test_safe_single_pass_finishes_on_a_safe_board(name):
     assert sm["need"] <= slots <= single.MAX_SIZE * sm["need"]
     assert core.board_check(b) == []
     assert check_volume(r["schedule"]) == []
+    # The board leaves the outputs free; the schedule says where each ended.
+    outs = r["schedule"]["board"]["outputs"]
+    assert b["outputs"] == [] and len({tuple(p) for p in outs}) == len(outs) == len(d["outputs"])
+    assert all(b["tiles"][y][x] == "S" for x, y in outs)
     assert replay(r["schedule"])[0] in ("equal", "too large")
     again = single.compile_safe(d, single.load_scorer(PICKER), instructions=False)
     assert again["schedule"]["volume"] == r["schedule"]["volume"]
@@ -88,7 +92,8 @@ def test_safe_keys_are_valid_and_in_range():
     assert keys and {k["t_factories"] for k in keys} == {2, 4}
     for k in keys[::7]:
         assert need <= k["c"] * k["r"] <= 3 * need
-        assert space.board(d, k, k["t_factories"], 10) is not None
+        b = space.board(d, k, k["t_factories"], 10, free_outputs=True)
+        assert b is not None and b["outputs"] == []
 
 
 def test_gui_lists_picker_files(tmp_path):

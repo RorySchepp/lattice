@@ -72,6 +72,8 @@ I.O.
 * Positions are `[x, y]`, `x` to the right, `y` downward, from 0.
 * `tiles`: one string per row; `S` slot, `.` lane, `#` dead.
 * `inputs[q]`, `outputs[q]`: the tile of qubit `q`'s input or output patch.
+  A board to pack on may leave `outputs` empty: each output then ends on any
+  slot, and the schedule's board lists where.
 * `t_ports`: a T factory, off the board beside its port `pos` (a lane tile
   on the board's edge), through which it hands over its states. It holds
   one T state: empty at the start, full `period` steps (default 10) after
@@ -82,9 +84,8 @@ spider that takes it, in the step it takes it (see `injections` below).
 
 Validity: B1 lanes are connected; B2 ports are distinct lane tiles on the
 board's edge and `period` is at least 1; B3 input and output tiles are
-slots and all distinct, except that a qubit's output may be on its own
-input tile (a fixed qubit: one spider holds both, and stays on that tile
-from the first step to the last).
+slots, no two inputs on one tile and no two outputs. An output may be on an
+input tile, which is free again after the first step.
 
 ## Schedule (`lattice-schedule`, version 5)
 

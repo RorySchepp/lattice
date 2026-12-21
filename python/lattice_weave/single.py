@@ -8,8 +8,9 @@ away and nothing that can fail.
    step-by-step orders choose as they pack, from the board's state, so
    they cannot come before the board.
 2. **Width.** The most spiders that order holds open at once
-   (``core.order_width``) sets the slots a board needs: that width, plus a
-   slot per output, plus ``core.SAFE_SPARE``.
+   (``core.order_width``) sets the slots a board needs: that width plus
+   ``core.SAFE_SPARE``. Outputs have no tiles of their own: each ends on
+   any slot, and the schedule's board says which.
 3. **Board.** Every family board with between that many and three times
    that many slots, for each T factory count, is a safe board: the safe
    rules always finish on it. The learned board picker (``npgraph``, no
@@ -117,12 +118,11 @@ def order_for(d: Json, kind: str = "greedy", seed: int = 1, given: list[int] | N
     return order
 
 
-def need_slots(d: Json, order: list[int]) -> tuple[Json, int]:
+def need_slots(d: Json, order: list[int]) -> tuple[int, int]:
     """The order's width (``core.order_width``) and the slots a safe board
-    needs for it: width + one per output spider + ``core.SAFE_SPARE``."""
+    needs for it: width + ``core.SAFE_SPARE``."""
     w = core.order_width(json.dumps(d), order)
-    outs = len({o["spider"] for o in d["outputs"]})
-    return w, w["slots"] + outs + core.SAFE_SPARE
+    return w, w + core.SAFE_SPARE
 
 
 def safe_keys(d: Json, need: int, t_counts: list[int], period: int = 10) -> list[Json]:
@@ -141,7 +141,7 @@ def safe_keys(d: Json, need: int, t_counts: list[int], period: int = 10) -> list
                         if not need <= c * r <= top:
                             continue
                         key = {"cols": cols, "rows": rows, "c": c, "r": r}
-                        b = space.board(d, key, t, period)
+                        b = space.board(d, key, t, period, free_outputs=True)
                         if b is not None:
                             out.append({**key, "width": b["width"], "height": b["height"], "t_factories": t})
     return out
@@ -182,10 +182,7 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
     say("order", f"{name}, fixed from the graph: {len(order)} spiders")
 
     w, need = need_slots(d, order)
-    outs = len({o["spider"] for o in d["outputs"]})
-    say("width", f"at most {w['slots']} spiders other than outputs open at once: a board needs {need}+ slots "
-                 f"({w['slots']} + {outs} output tile{'s' if outs != 1 else ''}, held from the first step, "
-                 f"+ {core.SAFE_SPARE} spare)")
+    say("width", f"at most {w} spiders open at once: a board needs {need}+ slots ({w} + {core.SAFE_SPARE} spare)")
 
     if core.needs_t(d):
         seen = scorer.t_counts() or list(core.T_CHOICES)
@@ -194,11 +191,11 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
         t_counts = [0]
     keys = safe_keys(d, need, t_counts, period)
     if not keys:
-        raise ValueError("no family board holds this diagram's inputs and outputs")
+        raise ValueError("no family board holds this diagram's inputs")
     pred = scorer.predict(d, keys, period)
     best = min(range(len(keys)), key=lambda i: (pred[i], keys[i]["width"] * keys[i]["height"], i))
     key = keys[best]
-    board = space.board(d, key, key["t_factories"], period)
+    board = space.board(d, key, key["t_factories"], period, free_outputs=True)
     n_t = key["t_factories"]
     label = (f"{key['cols']}/{key['rows']} {key['c']}x{key['r']} slots, {n_t} T factor{'y' if n_t == 1 else 'ies'} "
              f"({board['width']}x{board['height']} tiles)")

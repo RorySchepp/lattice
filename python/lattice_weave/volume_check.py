@@ -235,6 +235,8 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
         i = b.outputs[q]
         if owner.get((i % b.w, i // b.w, n_steps)) != s:
             bad("Boundary", f"output {q}: spider {s} does not own its output tile at step {n_steps}", spider=s)
+        if b.tiles[i] != "S":
+            bad("Boundary", f"output {q} is on {b.xy(i)}, not a slot", spider=s)
 
     # R13: a non-output spider ends no earlier than its predecessors.
     for v in range(d.n):

@@ -4,9 +4,8 @@
 //! with 1 to 8 T factories. Every pack must finish on every one of those
 //! boards (`PlaceOptions::safe`): the GUI packs a single board.
 //!
-//! Taking T early (`t_last: false`) is not covered: in a random order an
-//! output spider placed before its neighbours can then fail to reach its
-//! output tile with the right patch frame (fusion-q4-s1).
+//! Taking T early (`t_last: false`, which the safe pass does not use) is not
+//! covered: it can still get stuck (fusion-q3-s1).
 
 use std::fs;
 
@@ -50,12 +49,6 @@ fn board_for(
 ) -> Board {
     let step = |p| if format!("{p}") == "paired" { 2 } else { 1 };
     let (sc, sr) = (step(cols), step(rows));
-    let fixed: Vec<bool> = d
-        .inputs
-        .iter()
-        .zip(&d.outputs)
-        .map(|(i, o)| i.0 == o.0)
-        .collect();
     for m in slots.max(1).. {
         let c = (((m as f64).sqrt().ceil() as usize).div_ceil(sc) * sc).max(sc);
         let r = (m.div_ceil(c).div_ceil(sr) * sr).max(sr);
@@ -65,8 +58,8 @@ fn board_for(
             c,
             r,
             n_in: d.inputs.len(),
-            n_out: d.outputs.len(),
-            fixed: fixed.clone(),
+            n_out: 0,
+            fixed: vec![],
             n_t,
             period: 10,
         };
@@ -109,10 +102,9 @@ fn check(
         }
         let d = Diagram::from_json(text).unwrap();
         let needs_t = (0..d.n() as u32).any(|v| d.needs_t(v));
-        let outs: std::collections::HashSet<u32> = d.outputs.iter().map(|o| o.0).collect();
         for (k, order) in orders(&d, random, 7).into_iter().enumerate() {
             let w = width(&d, &order);
-            let need = w.slots + outs.len() + 1;
+            let need = w + 1;
             for &n_t in factories {
                 let n_t = if needs_t { n_t } else { 0 };
                 for &t_last in t_lasts {
@@ -144,7 +136,7 @@ fn check(
                     }
                     assert!(
                         errs.is_empty(),
-                        "{name} order {k} (width {w:?}), {n_t} T, t_last {t_last}: {errs:?}"
+                        "{name} order {k} (width {w}), {n_t} T, t_last {t_last}: {errs:?}"
                     );
                 }
             }

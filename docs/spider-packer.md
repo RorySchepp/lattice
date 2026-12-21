@@ -159,10 +159,10 @@ stuck (`PlaceOptions::safe`, `guarantee.rs`):
 2. **Its width**: the most spiders it holds open at one placement. A spider
    is open from its placement until every neighbour is placed, every R13
    predecessor has closed and, for a T spider, every R10 predecessor has
-   closed. Outputs keep their reserved tiles; every other open spider needs
-   a slot (input tiles are slots after step 1).
+   closed. Every open spider needs a slot, outputs to the end (input tiles
+   are slots after step 1).
 3. **Boards with enough slots**: per slot pattern pair, the smallest board
-   with the width's slots plus the output tiles plus one, and the same at
+   with the width's slots plus one, and the same at
    1.5, 2 and 3 times that, each with 1, 2, 4 and 8 T factories when the
    count is `auto`; all packed at once, the smallest volume kept.
 4. **Safe packing**: spiders go strictly in the order, the next one only
@@ -173,15 +173,21 @@ stuck (`PlaceOptions::safe`, `guarantee.rs`):
    free); open spiders that wait only on time (a T factory, an S fix) count
    as progress; a spider takes its T and S once all its wires are made
    (`t_last`).
+5. **Free outputs**: these boards list no output tiles. An output spider's
+   column is like any other until its work is done; then its patch is turned
+   to the orientation the output needs, on its own slot or another one, and
+   it stays there. The schedule's board records the tile.
 
-On 188 circuits (the 7 recorded failures, 40 dense, 40 long, 60 small, the
+Before free outputs, on 188 circuits (the 7 recorded failures, 40 dense, 40 long, 60 small, the
 `scale` set and the fixtures) it finished every one, the 5 that the board
 search fails on today included, at 1.11 times the search's volume
 (geometric mean; 1.07 on dense circuits). `tests/guarantee.rs` packs every
 fixture in its greedy order and random orders on these boards and asserts
-that one of them always finishes. Not covered yet: taking T early
-(`t_last: false`) in a random order, where an output spider placed before
-its neighbours can fail to reach its output tile with the right frame.
+that every pack finishes. This is tested, not proven: a job is still a
+search that may be undone and retried in fresh layers. Free outputs lowered
+the volume by 9% (geometric mean, 387 single-board compiles) against outputs
+with tiles held from the first step. Taking T early (`t_last: false`, not
+used by the safe pass) can still get stuck.
 
 ## 7. The checker
 

@@ -18,12 +18,14 @@ def step(pattern: str) -> int:
     return 2 if pattern == "paired" else 1
 
 
-def board(d: Json, key: Json, t_factories: int, period: int) -> Json | None:
+def board(d: Json, key: Json, t_factories: int, period: int, free_outputs: bool = False) -> Json | None:
     """The family board for ``key`` (cols, rows, c, r), or None if the
-    family cannot make it or it fails the board checks."""
+    family cannot make it or it fails the board checks. With
+    ``free_outputs`` it lists no output tiles: outputs end on any slot."""
     try:
         b = core.board_family(cols=key["cols"], rows=key["rows"], c=key["c"], r=key["r"],
-                              inputs=len(d["inputs"]), outputs=len(d["outputs"]), fixed=core.fixed_qubits(d),
+                              inputs=len(d["inputs"]), outputs=0 if free_outputs else len(d["outputs"]),
+                              fixed=[] if free_outputs else core.fixed_qubits(d),
                               t_factories=t_factories, period=period)
     except ValueError:
         return None

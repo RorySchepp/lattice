@@ -273,19 +273,19 @@ impl Board {
             }
         }
 
-        // B3: inputs and outputs are slots, all distinct, except that a
-        // qubit's output may be on its own input tile (a fixed qubit).
-        let mut seen = HashSet::new();
+        // B3: inputs and outputs are slots, no two inputs on one tile and no
+        // two outputs. An output may be on an input tile: that is free again
+        // after the first step.
         for (kind, list) in [("input", &self.inputs), ("output", &self.outputs)] {
+            let mut seen = HashSet::new();
             for (q, p) in list.iter().enumerate() {
                 if self.tile(*p) != Tile::Slot {
                     bad(Rule::B3, format!("{kind} {q} at {p} is not a slot"));
                 }
-                let fixed = kind == "output" && self.inputs.get(q) == Some(p);
-                if !fixed && !seen.insert(*p) {
+                if !seen.insert(*p) {
                     bad(
                         Rule::B3,
-                        format!("{kind} {q} at {p} coincides with another input or output tile"),
+                        format!("{kind} {q} at {p} coincides with another {kind} tile"),
                     );
                 }
             }
@@ -510,14 +510,15 @@ mod tests {
         let mut b = small();
         b.inputs.push(Pos(1, 0));
         assert_eq!(rules(&b), vec![Rule::B3]);
-        // A qubit's output may share its own input tile (a fixed qubit)...
+        // An output may be on an input tile, its own qubit's or another's.
         let mut b = small();
         b.outputs = vec![Pos(0, 0)];
         assert_eq!(rules(&b), vec![]);
-        // ...but not another qubit's.
         let mut b = small();
         b.inputs = vec![Pos(0, 0), Pos(2, 0)];
         b.outputs = vec![Pos(2, 0), Pos(4, 2)];
+        assert_eq!(rules(&b), vec![]);
+        b.inputs = vec![Pos(0, 0), Pos(0, 0)];
         assert_eq!(rules(&b), vec![Rule::B3]);
         let mut b = small();
         b.outputs = vec![Pos(4, 2), Pos(4, 2)];

@@ -5,9 +5,10 @@
 //! A spider is open from its placement until it can close: every
 //! neighbour placed, every R13 predecessor closed and, for a T spider,
 //! every R10 predecessor closed (its T comes after those end). Open spiders
-//! each need a column tile. Outputs keep their own (reserved) tiles; every
-//! other open spider needs a slot, input tiles being slots after step 1. With one slot more than the
-//! most of those at any placement, the next spider always finds a free
+//! each need a column tile, a slot; input tiles are slots after step 1, and
+//! outputs, which stay open to the end, may end on any slot (the board
+//! lists no output tiles). With one slot more than the most open spiders
+//! at any placement, the next spider always finds a free
 //! column tile once the open spiders that wait only on time (a T factory
 //! refilling, an S fix in a later step) have closed; see
 //! [`crate::place::PlaceOptions::safe`].
@@ -70,21 +71,11 @@ pub fn greedy_order(d: &Diagram) -> Vec<u32> {
     order
 }
 
-/// How much an order holds open, counted over its placements.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Width {
-    /// The most spiders open at one placement (inputs and outputs
-    /// included).
-    pub open: usize,
-    /// The most open spiders at one placement that are not outputs (each
-    /// needs a slot; input tiles are slots), the placed one included. A
-    /// board needs this many slots beyond its output tiles.
-    pub slots: usize,
-}
-
-/// The width of `order` (every spider once; spiders it leaves out come
-/// after it, by id). Input spiders count as placed first.
-pub fn width(d: &Diagram, order: &[u32]) -> Width {
+/// The width of `order`: the most spiders it holds open at one placement,
+/// the placed one, inputs and outputs included. The order holds every
+/// spider once (those it leaves out come after it, by id); input spiders
+/// count as placed first.
+pub fn width(d: &Diagram, order: &[u32]) -> usize {
     let n = d.n();
     let is_input: Vec<bool> = {
         let mut x = vec![false; n];
@@ -149,31 +140,19 @@ pub fn width(d: &Diagram, order: &[u32]) -> Width {
             break;
         }
     }
-    // Input tiles are slots too (free after the first step), so only
-    // outputs, on their output tiles, need no slot of their own here.
-    let own_tile = |v: usize| d.is_output[v];
-    let (mut open, mut slots) = (0, 0);
-    // At placement i: placed spiders still open after it, and the placed one.
+    // Spider v is open over placements pos[v] ..= end[v] - 1, and at
+    // pos[v] itself while it is being placed.
     let mut start = vec![0i64; n + 2];
-    let mut start_s = vec![0i64; n + 2];
     for v in 0..n {
-        // Open over placements pos[v] ..= end[v] - 1 (and at pos[v] itself
-        // while it is being placed).
         let a = pos[v];
-        let b = end[v].max(a + 1).min(n);
         start[a] += 1;
-        start[b] -= 1;
-        if !own_tile(v) {
-            start_s[a] += 1;
-            start_s[b] -= 1;
-        }
+        start[end[v].max(a + 1).min(n)] -= 1;
     }
-    let (mut run, mut run_s) = (0i64, 0i64);
-    for i in 0..n {
-        run += start[i];
-        run_s += start_s[i];
-        open = open.max(run as usize);
-        slots = slots.max(run_s as usize);
+    let mut run = 0i64;
+    let mut open = 0;
+    for x in &start[..n] {
+        run += x;
+        open = open.max(run);
     }
-    Width { open, slots }
+    open as usize
 }

@@ -189,16 +189,16 @@ def greedy_order(diagram: Json | str) -> list[int]:
     return _core.greedy_order(_text(diagram))
 
 
-def order_width(diagram: Json | str, order: list[int]) -> Json:
-    """How much an order holds open: ``{"open": the most spiders open at
-    one placement, "slots": the most of those that need a slot}``."""
-    return json.loads(_core.order_width(_text(diagram), [int(x) for x in order]))
+def order_width(diagram: Json | str, order: list[int]) -> int:
+    """The most spiders an order holds open at one placement, each on a
+    slot of its own (inputs and outputs included)."""
+    return _core.order_width(_text(diagram), [int(x) for x in order])
 
 
 def safe_boards(diagram: Json | str, slots: int, t_factories: int, period: int = 10) -> list[Json]:
     """Per slot pattern pair, the near-square family board with the fewest
-    slots that has at least ``slots`` slots (and holds the inputs and
-    outputs)."""
+    slots that has at least ``slots`` slots (and holds the inputs); its
+    outputs are free."""
     from .board_model import space
 
     d = json.loads(diagram) if isinstance(diagram, str) else diagram
@@ -209,7 +209,7 @@ def safe_boards(diagram: Json | str, slots: int, t_factories: int, period: int =
             for m in range(max(1, slots), 4 * slots + len(d["spiders"]) + 64):
                 c = max(sc, math.ceil(math.ceil(math.sqrt(m)) / sc) * sc)
                 r = max(sr, math.ceil(math.ceil(m / c) / sr) * sr)
-                b = space.board(d, {"cols": cols, "rows": rows, "c": c, "r": r}, t_factories, period)
+                b = space.board(d, {"cols": cols, "rows": rows, "c": c, "r": r}, t_factories, period, free_outputs=True)
                 if b is not None and sum(row.count("S") for row in b["tiles"]) >= slots:
                     out.append(b)
                     break
@@ -222,7 +222,7 @@ def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: i
                  sizes: tuple[float, ...] = SAFE_SIZES, progress: Any = None) -> Json:
     """The pass that always finishes: one spider order fixed first
     (``greedy_order`` unless given), boards just big enough for its width
-    (``order_width``'s slots plus ``SAFE_SPARE``), one per slot pattern
+    (``order_width`` plus ``SAFE_SPARE``), one per slot pattern
     pair, each packed once in that order with the packer's safe rules
     (``PlaceOptions::safe``); the smallest volume is kept. ``t_last``: each
     spider takes its T and S states once all its wires are made.
@@ -241,8 +241,7 @@ def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: i
         counts = list(SAFE_T_CHOICES)
     else:
         counts = [int(t_factories)]
-    # Output tiles are slots reserved for their outputs throughout.
-    need = w["slots"] + len({o["spider"] for o in d["outputs"]}) + SAFE_SPARE
+    need = w + SAFE_SPARE
     boards, seen = [], set()
     for t in counts:
         for f in sizes:
@@ -252,14 +251,14 @@ def safe_compile(diagram: Json | str, t_factories: int | str = "auto", period: i
                     seen.add(k)
                     boards.append(b)
     if not boards:
-        raise ValueError("no family board holds this diagram's inputs and outputs")
+        raise ValueError("no family board holds this diagram's inputs")
     r = pack(text, boards, [order], instructions=instructions, route_costs=route_costs,
              threads=threads, progress=progress, safe=True, t_last=t_last)
     b = boards[r["board"]]
     sch = r["schedule"]
     sch["order"] = name
     sch["orders"] = [{"order": name, "volume": j["volume"], "error": j["error"]} for j in r["jobs"]]
-    summary = {"label": f"safe pass, width {w['slots']}, {len(boards)} boards", "volume": sch["volume"],
+    summary = {"label": f"safe pass, width {w}, {len(boards)} boards", "volume": sch["volume"],
                "steps": sch["steps"], "order": f"{name} (fixed)", "width": w,
                "t_factories": len(b["t_ports"]), "boards": [{"width": x["width"], "height": x["height"],
                                              "volume": j["volume"], "error": j["error"]}

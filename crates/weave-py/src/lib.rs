@@ -337,13 +337,12 @@ fn greedy_order(diagram: &str) -> PyResult<Vec<u32>> {
     Ok(lattice_weave::guarantee::greedy_order(&d))
 }
 
-/// How much an order holds open: JSON `{"open", "slots"}`
+/// The most spiders an order holds open at once
 /// ([`lattice_weave::guarantee::width`]).
 #[pyfunction]
-fn order_width(diagram: &str, order: Vec<u32>) -> PyResult<String> {
+fn order_width(diagram: &str, order: Vec<u32>) -> PyResult<usize> {
     let d = Diagram::from_json(diagram).map_err(err)?;
-    let w = lattice_weave::guarantee::width(&d, &order);
-    Ok(json!({"open": w.open, "slots": w.slots}).to_string())
+    Ok(lattice_weave::guarantee::width(&d, &order))
 }
 
 /// The names of the cell features `route_costs` weighs, in order.

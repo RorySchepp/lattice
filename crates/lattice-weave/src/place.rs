@@ -251,8 +251,8 @@ pub struct PlaceOptions {
     /// once it fits, waiting (the top rising) while open spiders finish
     /// what needs only time; inputs keep their input tiles; a job that the
     /// built volume cannot hold goes up into fresh layers, as many as it
-    /// takes. On a board with more slots than the order's
-    /// [`crate::guarantee::Width::slots`], the pack does not get stuck.
+    /// takes. On a board with free outputs and more slots than the order's
+    /// [`crate::guarantee::width`], the pack does not get stuck.
     pub safe: bool,
     /// A spider takes its T and S states only once all its wires are made
     /// (its last neighbour joined), so the rest of its life is waiting.
@@ -386,6 +386,8 @@ pub struct Placed {
     spiders: Vec<Sp>,
     hpipes: Vec<(u32, u32, u32)>,
     injections: Vec<Injection>,
+    /// The tile each qubit's output ended on.
+    outputs: Vec<u32>,
     /// Hadamard flag per wire.
     had: Vec<bool>,
 
@@ -440,6 +442,10 @@ struct Vol<'a> {
     in_flag: Vec<u8>,
     /// Output Hadamard flag (`FREE`: not an output), per spider.
     out_flag: Vec<u8>,
+    /// Per output spider, its Hadamard flag. `out_flag` takes it at once on
+    /// a fixed output tile; a free output only when all its other work is
+    /// done ([`Vol::settle_output`]).
+    out_want: Vec<u8>,
     /// Lane tiles a column may take now (set per grow, only when no slot
     /// is free): ones whose loss keeps the lanes connected and touching
     /// every slot, port, source and column.
@@ -548,7 +554,10 @@ impl<'a> Vol<'a> {
             cls[b.idx(p.pos)] = Class::Port(i as u32);
         }
         let n = d.n();
-        if b.inputs.len() < d.inputs.len() || b.outputs.len() < d.outputs.len() {
+        // A board without output tiles leaves the outputs free: each ends on
+        // whichever slot suits it.
+        let free_out = b.outputs.is_empty();
+        if b.inputs.len() < d.inputs.len() || (!free_out && b.outputs.len() < d.outputs.len()) {
             return Err("the board has too few input or output tiles".into());
         }
         let mut res = vec![NONE; a];
@@ -556,7 +565,8 @@ impl<'a> Vol<'a> {
         for (q, &(s, _)) in d.inputs.iter().enumerate() {
             res[b.idx(b.inputs[q])] = s;
         }
-        for (q, &(s, _)) in d.outputs.iter().enumerate() {
+        let pinned = if free_out { 0 } else { d.outputs.len() };
+        for (q, &(s, _)) in d.outputs.iter().enumerate().take(pinned) {
             let i = b.idx(b.outputs[q]);
             if res[i] != NONE && res[i] != s {
                 return Err("an input and an output tile coincide".into());
@@ -627,6 +637,7 @@ impl<'a> Vol<'a> {
             journal: Vec::new(),
             in_flag: vec![FREE; a],
             out_flag: vec![FREE; n],
+            out_want: vec![FREE; n],
             lane_ok: Vec::new(),
             memo: RefCell::new(Vec::new()),
             memo_gen: std::cell::Cell::new(1),
@@ -644,7 +655,10 @@ impl<'a> Vol<'a> {
             v.in_flag[b.idx(b.inputs[q])] = u8::from(h);
         }
         for &(s, h) in &d.outputs {
-            v.out_flag[s as usize] = u8::from(h);
+            v.out_want[s as usize] = u8::from(h);
+        }
+        if !free_out {
+            v.out_flag.clone_from(&v.out_want);
         }
         for s in 0..n {
             v.sp[s].pending = d.spider_wires[s].clone();
@@ -744,6 +758,10 @@ impl<'a> Vol<'a> {
     fn column_ok_in(&self, v: u32, xy: u32, lanes: bool) -> bool {
         if let Some(o) = self.out_tile[v as usize] {
             return xy == o;
+        }
+        // A free output ends on a slot.
+        if self.out_flag[v as usize] != FREE {
+            return self.cls[xy as usize] == Class::Slot && self.res[xy as usize] == NONE;
         }
         let own = self.sp[v as usize].col == Some(xy);
         let xy = xy as usize;
@@ -1685,7 +1703,7 @@ impl<'a> Vol<'a> {
                 Owed::FIX,
             )
             | bit(d.needs_s(v) && !sp.s_done, Owed::S)
-            | bit(self.out_tile[v as usize].is_some(), Owed::OUTPUT)
+            | bit(d.is_output[v as usize], Owed::OUTPUT)
             | bit(
                 d.r13_preds[v as usize]
                     .iter()
@@ -1728,7 +1746,7 @@ impl<'a> Vol<'a> {
             })
         });
         let keeps_tile = self.o.safe && col_before.is_some_and(|xy| self.res[xy as usize] == v);
-        if self.out_flag[v as usize] == FREE && !keeps_tile && (elsewhere || reroute) {
+        if self.out_tile[v as usize].is_none() && !keeps_tile && (elsewhere || reroute) {
             self.sp[v as usize].col = None;
             if reroute && col_before.is_some() {
                 let floor = self.r13_floor(v).max(tmin);
@@ -2290,6 +2308,17 @@ impl<'a> Vol<'a> {
                     self.log(v, "close");
                     changed = true;
                 }
+                if self.out_flag[v as usize] == FREE
+                    && self.sp[v as usize].placed
+                    && self.sp[v as usize].fail_top < self.top
+                    && self.owed(v).0 == Owed::OUTPUT
+                {
+                    if self.settle_output(v) {
+                        changed = true;
+                    } else {
+                        self.sp[v as usize].fail_top = self.top;
+                    }
+                }
             }
             if !changed {
                 return;
@@ -2678,16 +2707,42 @@ impl<'a> Vol<'a> {
             b(!self.owed(v).has(Owed::R13)),
             (self.d.r10_succ[v as usize].len() as f64 / 4.0).min(1.0),
             f64::from(v) / self.sp.len().max(1) as f64,
-            b(self.out_tile[v as usize].is_some()),
+            b(self.d.is_output[v as usize]),
             col_delta * tight,
         ]
     }
 
     /// A placed output spider whose only work left is keeping its column,
-    /// which is on its output tile.
+    /// which is on its output tile, or, for a free output, on any slot with
+    /// the patch turned as the output needs it.
     fn only_output(&self, v: u32) -> bool {
         let sp = &self.sp[v as usize];
-        sp.placed && self.owed(v).0 == Owed::OUTPUT && sp.col == self.out_tile[v as usize]
+        sp.placed
+            && self.owed(v).0 == Owed::OUTPUT
+            && self.out_flag[v as usize] != FREE
+            && (self.out_tile[v as usize].is_none() || sp.col == self.out_tile[v as usize])
+    }
+
+    /// A free output with nothing else left to do: fix its patch's
+    /// orientation, on its slot if that has the right one, else on a slot
+    /// its column can reach turned the right way (often its own again).
+    fn settle_output(&mut self, v: u32) -> bool {
+        let Some(xy) = self.sp[v as usize].col else {
+            return false;
+        };
+        let c = self.cell(xy, self.top);
+        self.out_flag[v as usize] = self.out_want[v as usize];
+        self.fresh();
+        if self.cls[xy as usize] == Class::Slot && self.cell_ok(c) {
+            return true;
+        }
+        if self.grow_in(v, self.tmin(), true).is_ok() {
+            self.log(v, "turn");
+            return true;
+        }
+        self.out_flag[v as usize] = FREE;
+        self.fresh();
+        false
     }
 
     /// Block types for every owned cell: solve the frame bits of all links
@@ -2828,7 +2883,7 @@ impl<'a> Vol<'a> {
     fn kept_legs(&self, c: u32) -> u8 {
         let m = self.legmask(c);
         match self.virt(c) {
-            Some(FREE) => m & !(1 << UP),
+            Some(FREE) if !self.d.is_output[self.owner[c as usize] as usize] => m & !(1 << UP),
             _ => m,
         }
     }
@@ -2883,6 +2938,12 @@ impl<'a> Vol<'a> {
             }
         }
         let kinds = self.block_types()?;
+        let outputs = self
+            .d
+            .outputs
+            .iter()
+            .map(|&(s, _)| self.sp[s as usize].col.expect("an output keeps its column"))
+            .collect();
         let used = self.owner.iter().filter(|&&o| o != NONE).count();
         Ok(Placed {
             order: self.o.order.label(),
@@ -2898,6 +2959,7 @@ impl<'a> Vol<'a> {
             hpipes: self.hpipes,
             injections: self.injections,
             kinds,
+            outputs,
             had: self.d.wires.iter().map(|w| w.2).collect(),
         })
     }
@@ -3026,7 +3088,14 @@ impl Placed {
     /// (the Python schedule writer adds them): board, diagram, every spider's cells and
     /// pipes, the Hadamard pipe of each wire, the injections.
     pub fn to_json(&self, board_json: &str, diagram_json: &str) -> Result<Value, String> {
-        let board: Value = serde_json::from_str(board_json).map_err(|e| e.to_string())?;
+        let mut board: Value = serde_json::from_str(board_json).map_err(|e| e.to_string())?;
+        // The schedule's board says where each output ended.
+        let w = self.width as u32;
+        board["outputs"] = json!(self
+            .outputs
+            .iter()
+            .map(|&xy| [xy % w, xy / w])
+            .collect::<Vec<_>>());
         let diagram: Value = serde_json::from_str(diagram_json).map_err(|e| e.to_string())?;
         let spiders: Vec<Value> = self
             .spiders
