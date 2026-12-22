@@ -331,9 +331,11 @@ const edgeType = (kind, upright, open) => (open ? flip((kind || "ZX")[upright ? 
 function drawBoard(r, view) {
   // Drawn as in Litinski's "A Game of Surface Codes": patches with solid
   // (Z) and dashed (X) edges, a blue rectangle where two are merged.
-  const cv = view.board, W = r.W, H = r.H, ox = 26, oy = 2, below = 18;
+  const cv = view.board, W = r.W, H = r.H, below = 18;
+  // Tiles and insets fall on whole screen pixels, or joined tiles show a hairline.
+  const dpr = window.devicePixelRatio || 1, snap = (x, f = Math.round) => Math.max(1, f(x * dpr)) / dpr, ox = snap(26), oy = snap(2);
   const fitW = (cv.parentElement.clientWidth - ox - 4) / W, fitH = Math.max(240, innerHeight * 0.5) / H;
-  const ts = Math.max(6, Math.floor(Math.min(104, fitW, Math.max(fitH, 15)))), o = ts * 0.07;
+  const ts = snap(Math.max(6, Math.min(104, fitW, Math.max(fitH, 15))), Math.floor), o = snap(ts * 0.07);
   const step = S.step, g = setupCanvas(cv, ox + ts * W + 4, oy + ts * H + below);
   Object.assign(view, { ts, ox, oy });
   const ink = css("--b-ink"), patch = css("--b-patch"), merge = css("--b-merge"), muted = css("--text-secondary"), sel = css("--select");
