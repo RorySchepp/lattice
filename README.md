@@ -14,7 +14,7 @@ it with the input.
 * File formats: [`docs/formats.md`](docs/formats.md)
 * Training the board network: [`docs/board-net.md`](docs/board-net.md)
 * Training the price network: [`docs/price-net.md`](docs/price-net.md)
-* The ZX network, and training it: [`docs/zx-net.md`](docs/zx-net.md)
+* How the ZX diagram is made: [`docs/zx-auto.md`](docs/zx-auto.md)
 
 ```text
 crates/lattice-weave/     the Rust core

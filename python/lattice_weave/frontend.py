@@ -6,8 +6,8 @@ fallback's flow order, so ``order == [0, 1, ..., n-1]``.
 
 Three simplification levels (spec, Section "Circuit and front end"):
 
-* ``auto``     phases merged, and Clifford spiders removed as far as a
-  network picks for the circuit (``zx_rewrite``, ``zx_net``).
+* ``auto``     phases merged, and Clifford spiders removed where that adds
+  no wires (``zx_rewrite``).
 * ``fusion``   graph-like form, same-colour fusion only.
 * ``clifford`` additionally local complementation and pivoting on interior
   Clifford spiders. If the result has no XY-plane gflow, the front end falls
@@ -73,11 +73,18 @@ def _graph_like(g: zx.Graph) -> None:
 
 
 def simplify(circuit: zx.Circuit, level: str) -> zx.Graph:
-    if level not in LEVELS[1:]:
+    if level not in LEVELS:
         raise ValueError(f"unknown level {level!r}; expected one of {LEVELS}")
+    if level == "auto":
+        from . import zx_rewrite
+
+        circuit = zx_rewrite.merge_phases(circuit)
     g = circuit.to_graph()
     _graph_like(g)
-    if level == "clifford":
+    if level == "auto":
+        g = zx_rewrite.remove_cliffords(g)
+        _graph_like(g)
+    elif level == "clifford":
         zx.simplify.interior_clifford_simp(g)
         _graph_like(g)
     return g
@@ -253,29 +260,16 @@ def circuit_to_diagram(circuit: zx.Circuit, level: str = "fusion", name: str | N
     ``report(step, detail)``, if given, is called as the ZX simplification
     (``"zx"``) and the flow (``"flow"``) finish."""
     used, fallback = level, None
-    if level == "auto":
-        from . import zx_net, zx_rewrite
-
-        g = zx_rewrite.start(circuit)
-        net = zx_net.load()
-        setting = net.pick(g) if net else zx_rewrite.DEFAULT
-        d = diagram_of(zx_rewrite.apply(g, setting))
-        if d is None:
-            raise FrontendError("no XY-plane gflow at auto level")
-        d["rewrites"] = zx_rewrite.describe(setting)
-        if report:
-            report("zx", f"{d['rewrites']} ({'the network' if net else 'the default'})")
-    else:
-        g = simplify(circuit, level)
-        if report:
-            report("zx", f"{g.num_vertices()} vertices, {g.num_edges()} edges at {level} level")
-        d = diagram_of(g)
-        if d is None and level == "clifford":
-            fallback = "no XY-plane gflow at clifford level; fell back to fusion"
-            used = "fusion"
-            d = diagram_of(simplify(circuit, "fusion"))
-        if d is None:
-            raise FrontendError(f"no XY-plane gflow at {used} level")
+    g = simplify(circuit, level)
+    if report:
+        report("zx", f"{g.num_vertices()} vertices, {g.num_edges()} edges at {level} level")
+    d = diagram_of(g)
+    if d is None and level != "fusion":
+        fallback = f"no XY-plane gflow at {level} level; fell back to fusion"
+        used = "fusion"
+        d = diagram_of(simplify(circuit, "fusion"))
+    if d is None:
+        raise FrontendError(f"no XY-plane gflow at {used} level")
     if report:
         report("flow", "XY-plane gflow found" + (f" ({fallback})" if fallback else ""))
     d["level"] = used

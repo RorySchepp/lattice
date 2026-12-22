@@ -1,13 +1,10 @@
-"""How a circuit's ZX diagram is simplified at the ``auto`` level.
+"""The ``auto`` level: a small ZX diagram of a circuit, made once.
 
 1. **Merge phases** in the circuit (``merge_phases``): fewer T.
-2. **Remove Clifford spiders** (``rewrite``): local complementations and
-   pivots, the one that adds the fewest wires first, as long as one adds no
-   more than a limit. The limit is the setting (``SETTINGS``): a low one
-   keeps wires few, a high one removes more spiders.
-
-One setting is picked before anything is rewritten, by the network
-(``zx_net``) or else ``DEFAULT``, and only that one is computed."""
+2. **Remove Clifford spiders** (``remove_cliffords``) by local
+   complementations and pivots, the one that saves the most wires first,
+   and only while that adds none. Removing them all, as PyZX does, can add
+   thousands of wires to a big circuit."""
 
 from __future__ import annotations
 
@@ -17,20 +14,6 @@ from typing import Any
 
 import pyzx as zx
 from pyzx.utils import EdgeType, VertexType
-
-SETTINGS = (None, -1, 0, 2, 5, 10, 10**9)
-"""How many wires removing a spider may add; ``None``: remove none."""
-DEFAULT = SETTINGS.index(0)
-
-
-def describe(setting: int) -> str:
-    limit = SETTINGS[setting]
-    if limit is None:
-        return "Clifford spiders kept"
-    if limit == SETTINGS[-1]:
-        return "all Clifford spiders removed"
-    return "Clifford spiders removed where that " + (
-        "saves wires" if limit < 0 else "adds no wires" if limit == 0 else f"adds up to {limit} wires")
 
 
 def merge_phases(c: zx.Circuit) -> zx.Circuit:
@@ -120,20 +103,17 @@ class Links:
                 - len(adj[x[0]]) - len(adj[x[1]]) + 1)
 
 
-def rewrite(g: Any, limit: int, growth: float = 2.0) -> Any:
+def remove_cliffords(g: Any) -> Any:
     """A copy of the graph-like ``g`` with interior Clifford spiders removed
-    while a removal adds at most ``limit`` wires, the cheapest first. It
-    stops before the wires pass ``growth`` times those of ``g``."""
+    while a removal adds no wires, the one that saves the most first."""
     s = Links(g)
     adj, k, ends, cost = s.adj, s.k, s.ends, s.cost
     seen = dict.fromkeys(k, 0)  # rises when a spider changes
-    wires = g.num_edges()
-    most = growth * wires + 50
 
     heap: list[tuple[int, tuple, tuple]] = []
 
     def offer(x: tuple) -> None:
-        if (c := cost(x)) <= limit:
+        if (c := cost(x)) <= 0:
             heapq.heappush(heap, (c, x, tuple(seen[v] for v in x)))
 
     def look(v: int) -> None:
@@ -151,12 +131,9 @@ def rewrite(g: Any, limit: int, growth: float = 2.0) -> Any:
         if any(v not in k for v in x) or tuple(seen[v] for v in x) != at:
             continue
         if (now := cost(x)) > c:  # wires between its neighbours changed
-            if now <= limit:
+            if now <= 0:
                 heapq.heappush(heap, (now, x, at))
             continue
-        if wires + now > most:
-            break
-        wires += now
         if len(x) == 1:
             near = sorted(adj[x[0]])
             for i, a in enumerate(near):
@@ -194,21 +171,4 @@ def rewrite(g: Any, limit: int, growth: float = 2.0) -> Any:
                 h.add_edge((new[u], new[v]), own)
     h.set_inputs(tuple(new[b] for b in g.inputs()))
     h.set_outputs(tuple(new[b] for b in g.outputs()))
-    return h
-
-
-def start(circuit: zx.Circuit) -> Any:
-    """The diagram every setting starts from, which the network reads."""
-    from .frontend import simplify
-
-    return simplify(merge_phases(circuit), "fusion")
-
-
-def apply(g: Any, setting: int) -> Any:
-    from .frontend import _graph_like
-
-    if SETTINGS[setting] is None:
-        return g
-    h = rewrite(g, SETTINGS[setting])
-    _graph_like(h)
     return h
