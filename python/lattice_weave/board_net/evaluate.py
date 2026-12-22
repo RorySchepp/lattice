@@ -1,14 +1,11 @@
-"""The test: circuits never trained on, one pack each way.
+"""The test: circuits never trained on, in the greedy order, one pack each way.
 
-    today             the learned order, today's picker
-    greedy + picker   the greedy order, today's picker
-    greedy + net      the greedy order, the network's board
-    net               the network's order and board
+    picker  today's picker's board
+    net     the network's board
 
-The network passes when its pairs beat greedy with today's picker overall
-(the whole 95% interval below zero) and on average in no size of circuit do
-worse. Every pack of its pairs is also checked by the separate volume
-checker."""
+The network passes when its boards beat today's picker's overall (the whole
+95% interval below zero) and on average in no size of circuit do worse.
+Every pack of its boards is also checked by the separate volume checker."""
 
 from __future__ import annotations
 
@@ -18,7 +15,7 @@ import random
 from pathlib import Path
 from typing import Any
 
-from .. import single
+from .. import core, single
 from ..volume_check import check_volume
 from . import circuits, data
 
@@ -28,27 +25,17 @@ Json = dict[str, Any]
 def one(job: Json, o: Json) -> Json:
     d, period = circuits.diagram(job), o["period"]
     text, out = json.dumps(d), {}
-    net = data.scorer(o["model"])
-    orders = single.greedy_orders(d)
-
-    def pack(way: str, order: list[int], k: Json) -> Json:
-        sch = data.pack(d, text, k, order, period)
-        out[way] = sch["volume"]
-        return sch
-
-    if o["first"]:
-        for kind in ["learned"] * bool(o["order_model"]) + ["greedy"]:
-            order = orders[0] if kind == "greedy" else data.order_model(o["order_model"]).order(d)
-            need = single.need_slots(d, order)[1]
-            pack("today" if kind == "learned" else "greedy + picker", order,
-                 single._pick(d, data.scorer(o["first"]), need, period, order)[0])
-    pack("greedy + net", orders[0], single.score_pairs(d, net, orders[:1], period)[0][2])
-    _, i, k = single.choose_pair(d, net, orders, period)
-    findings = [f"{x['rule']}: {x['message']}" for x in check_volume(pack("net", orders[i], k))]
+    order = core.greedy_order(d)
+    need = single.need_slots(d, order)[1]
+    for way, model in (("picker", o["first"]), ("net", o["model"])):
+        if model:
+            sch = data.pack(d, text, single._pick(d, data.scorer(model), need, period, order)[0], order, period)
+            out[way] = sch["volume"]
+    findings = [f"{x['rule']}: {x['message']}" for x in check_volume(sch)]
     n = len(d["spiders"])
     size = ("structured" if job["kind"] != "random" else
             "small, under 60 spiders" if n < 60 else "medium, 60-249 spiders" if n < 250 else "large, 250+ spiders")
-    return {"name": job["name"], "round": 0, "size": size, "spiders": n, "volumes": out, "other_order": i > 0,
+    return {"name": job["name"], "round": 0, "size": size, "spiders": n, "volumes": out,
             "findings": findings}
 
 
@@ -67,27 +54,23 @@ def interval(rs: list[Json], a: str, b: str) -> tuple[float, float]:
 def report(rs: list[Json], o: Json) -> tuple[str, bool]:
     ok = [r for r in rs if "error" not in r]
     ways = list(ok[0]["volumes"]) if ok else []
-    pairs = [("net", b) for b in ("greedy + picker", "greedy + net", "today") if b in ways]
-    if "greedy + picker" not in ways:
+    if "picker" not in ways:
         return "Nothing to compare the network with (no other picker given).\n", False
+    a, b = "net", "picker"
     sizes = sorted({r["size"] for r in ok})
     pct = lambda x: f"{100 * x:+.1f}%"  # noqa: E731
     out = ["# Board network test", "", f"{len(ok)} circuits it never trained on, one pack each way. "
-           "Below zero is smaller. (Today: the learned order and today's picker.) The network took another order "
-           f"than greedy on {sum(r['other_order'] for r in ok)}.", "",
-           "| | circuits | " + " | ".join(f"{a} against {b}" for a, b in pairs) + " |",
-           "|---|---:|" + "---:|" * len(pairs)]
+           f"Below zero is smaller. Today's picker: {Path(o['first']).name}.", "",
+           "| | circuits | network against today's picker |", "|---|---:|---:|"]
     for s in sizes:
         q = [r for r in ok if r["size"] == s]
-        out.append(f"| {s} | {len(q)} | " + " | ".join(pct(change(q, a, b)) for a, b in pairs) + " |")
-    ci = [interval(ok, a, b) for a, b in pairs]
-    out.append(f"| **all** | {len(ok)} | " + " | ".join(
-        f"**{pct(change(ok, a, b))}** ({pct(lo)} to {pct(hi)})" for (a, b), (lo, hi) in zip(pairs, ci)) + " |")
-    a, b = pairs[0]
+        out.append(f"| {s} | {len(q)} | {pct(change(q, a, b))} |")
+    lo, hi = interval(ok, a, b)
+    out.append(f"| **all** | {len(ok)} | **{pct(change(ok, a, b))}** ({pct(lo)} to {pct(hi)}) |")
     worse = [s for s in sizes if change([r for r in ok if r["size"] == s], a, b) > 0]
     findings, failed = sum(bool(r["findings"]) for r in ok), len(rs) - len(ok)
     why = [f"{failed} circuits failed"] * bool(failed) + [f"the checker found problems in {findings}"] * bool(findings)
-    why += [f"the gain is not certain ({pct(ci[0][0])} to {pct(ci[0][1])})"] * (ci[0][1] >= 0)
+    why += [f"the gain is not certain ({pct(lo)} to {pct(hi)})"] * (hi >= 0)
     why += [f"worse on {s}" for s in worse]
     out += ["", f"Volume checker: problems in {findings} circuits. Circuits that failed: {failed}.", "",
             "**PASS**: use this network." if not why else "**NOT YET**: " + "; ".join(why) + "."]

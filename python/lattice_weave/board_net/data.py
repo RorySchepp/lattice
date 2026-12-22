@@ -1,10 +1,10 @@
-"""The packs the network learns from: every circuit, in up to six spider
-orders, on a dozen safe boards each, with the one-pass packer.
+"""The packs the network learns from: every circuit, in the greedy spider
+order, on two dozen safe boards, with the one-pass packer.
 
 Round 0 packs boards a first guess likes (today's picker, or the smallest
 boards), some it likes less, and some at random. Later rounds pack the
-pairs of an order and a board the network trained so far likes best, which
-is where its mistakes matter. A board whose pack grows past ``CUT`` times
+boards the network trained so far likes best, which is where its
+mistakes matter. A board whose pack grows past ``CUT`` times
 the first one's volume
 is stopped there: the network only needs to know that it is bad."""
 
@@ -35,11 +35,6 @@ KEY = ("cols", "rows", "c", "r", "t_factories")
 @functools.lru_cache(maxsize=4)
 def scorer(path: str) -> Any:
     return single.load_scorer(path)
-
-
-@functools.lru_cache(maxsize=2)
-def order_model(path: str) -> Any:
-    return single.load_order_model(path)
 
 
 def pack(d: Json, text: str, key: Json, order: list[int], period: int, max_steps: int = 0) -> Json:
@@ -81,59 +76,32 @@ def start(job: Json, o: Json) -> Json:
     """Round 0 of one circuit."""
     d = circuits.diagram(job)
     rng = random.Random(job["name"])
-    kinds = ["greedy"] + ["greedy-random"] * (o["orders"] - 2)
-    kinds += [rng.choice(["frontier"] + (["learned"] if o["order_model"] else []))] * (o["orders"] > 1)
-    groups: list[Json] = []
-    first = None
-    for kind in kinds:
-        om = order_model(o["order_model"]) if kind == "learned" else None
-        order = single.order_for(d, kind, rng.randrange(100, 10**6), model=om)
-        if any(g["order"] == order for g in groups):
-            continue
-        keys = safe(d, order, o["period"])
-        if o["first"]:
-            y = predict(scorer(o["first"]), d, keys, o["period"], order)
-        else:
-            y = [k["width"] * k["height"] + FACTORY_TILES * k["t_factories"] for k in keys]
-        rank = sorted(range(len(keys)), key=lambda i: y[i])
-        n = o["boards"]
-        near = rank[n // 3:4 * n]
-        pick = rank[:n // 3] + rng.sample(near, min(len(near), n // 2))
-        rest = sorted(set(rank) - set(pick))
-        pick += rng.sample(rest, min(len(rest), n - n // 3 - n // 2))
-        groups.append({"kind": kind, "order": order,
-                       "boards": pack_all(d, order, [keys[i] for i in pick], o["period"], first)})
-        first = first or groups[0]["boards"][0]["volume"]
-    return {"name": job["name"], "round": 0, "diagram": d, "groups": groups}
+    order = core.greedy_order(d)
+    keys = safe(d, order, o["period"])
+    if o["first"]:
+        y = predict(scorer(o["first"]), d, keys, o["period"], order)
+    else:
+        y = [k["width"] * k["height"] + FACTORY_TILES * k["t_factories"] for k in keys]
+    rank = sorted(range(len(keys)), key=lambda i: y[i])
+    n = o["boards"]
+    near = rank[n // 3:4 * n]
+    pick = rank[:n // 3] + rng.sample(near, min(len(near), n // 2))
+    rest = sorted(set(rank) - set(pick))
+    pick += rng.sample(rest, min(len(rest), n - n // 3 - n // 2))
+    return {"name": job["name"], "round": 0, "diagram": d, "order": order,
+            "boards": pack_all(d, order, [keys[i] for i in pick], o["period"], None)}
 
 
 def more(job: Json, o: Json) -> Json:
-    """A later round of one circuit: the pairs the network likes best, a
-    few at most in one order, and its favourite boards for greedy."""
-    d, period = job["diagram"], o["period"]
-    orders = [g["order"] for g in job["groups"]]
-    orders += [x for x in single.greedy_orders(d) if x not in orders]
-    done = {(i, *(b[k] for k in KEY)) for i, g in enumerate(job["groups"]) for b in g["boards"]}
-    best = min(b["volume"] for g in job["groups"] for b in g["boards"])
-    take: dict[int, list[Json]] = {}
-    total = greedy = 0
-    t = list(core.T_CHOICES) if core.needs_t(d) else [0]
-    for _, i, k in single.score_pairs(d, scorer(o["model"]), orders, period, t):
-        mine = take.setdefault(i, [])
-        wanted = total < o["top"] and len(mine) < 3
-        if wanted or (i == 0 and greedy < o["top"] // 2):
-            total += wanted
-            greedy += i == 0
-            mine.append(k)
-        elif total >= o["top"] and greedy >= o["top"] // 2:
-            break
-    groups = []
-    for i, keys in take.items():
-        keys = [k for k in keys if (i, *(k[x] for x in KEY)) not in done]
-        if keys:
-            kind = job["groups"][i]["kind"] if i < len(job["groups"]) else "greedy-random"
-            groups.append({"kind": kind, "order": orders[i], "boards": pack_all(d, orders[i], keys, period, best)})
-    return {"name": job["name"], "round": o["round"], "groups": groups}
+    """A later round of one circuit: the boards the network likes best."""
+    d, order, period = job["diagram"], job["order"], o["period"]
+    keys = safe(d, order, period)
+    y = predict(scorer(o["model"]), d, keys, period, order)
+    done = {tuple(b[k] for k in KEY) for b in job["boards"]}
+    top = [keys[i] for i in sorted(range(len(keys)), key=lambda i: y[i])[:o["top"]]]
+    new = [k for k in top if tuple(k[x] for x in KEY) not in done]
+    best = min(b["volume"] for b in job["boards"])
+    return {"name": job["name"], "round": o["round"], "boards": pack_all(d, order, new, period, best)}
 
 
 def _try(f: Callable[[Json, Json], Json], job: Json, o: Json) -> Json:
@@ -196,14 +164,9 @@ def extend(path: Path, f: Callable[[Json, Json], Json], jobs: list[Json], o: Jso
 
 
 def merged(records: list[Json]) -> list[Json]:
-    """One record per circuit, with every round's orders and boards."""
+    """One record per circuit, with every round's boards."""
     out = {r["name"]: r for r in records if r["round"] == 0 and "error" not in r}
     for r in records:
         if r["round"] and "error" not in r and r["name"] in out:
-            have = {tuple(g["order"]): g for g in out[r["name"]]["groups"]}
-            for new in r["groups"]:
-                if g := have.get(tuple(new["order"])):
-                    g["boards"] = g["boards"] + new["boards"]
-                else:
-                    out[r["name"]]["groups"].append(new)
+            out[r["name"]]["boards"] = out[r["name"]]["boards"] + r["boards"]
     return list(out.values())

@@ -257,7 +257,7 @@ class App:
             raise ApiError(f"the input layout is one of {', '.join(single.INPUTS)}")
         scorer = None if spec else self.scorer(str(a.get("model") or self.model or ""))
         costs, routing = self.routing(a)
-        kind = a.get("order") or "auto"
+        kind = a.get("order") or "greedy"
         if kind not in single.ORDERS:
             raise ApiError(f"the spider order is one of {', '.join(single.ORDERS)}")
         given = None
@@ -281,7 +281,7 @@ class App:
                        + (f", inputs: {single.INPUTS[sm['inputs']].lower()}" if where == "best" else ""))
         J.board = {"board": b, "label": sm["label"]}
         info = {"mode": "placement", "diagram": e["name"], "board": sm["label"], "seconds": time.time() - t0}
-        extra = [] if kind == "auto" else [sm["order"].replace(" (fixed)", "")]
+        extra = [] if kind == "greedy" else [sm["order"].replace(" (fixed)", "")]
         extra += ["your board"] if spec else []
         extra += [] if where in ("spread", "board") else [f"inputs {where}"]
         extra += [] if routing == "learned weights" else [routing]

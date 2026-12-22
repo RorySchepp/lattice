@@ -38,7 +38,7 @@ python/lattice_weave/
   readers.py              board and diagram readers for the checker
   models.py               finds the files in models/
   route_costs.py          the router's weight files
-  board_net/              the board network: chooses order and board together
+  board_net/              the board network: chooses the board
   board_model/            the boards to choose among, input layouts, the first picker
   order_model/            the learned spider order
   viz/                    GUI page and the viewer (board by step, 3D volume)
@@ -70,12 +70,10 @@ uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
 
 A browser page served on this machine (127.0.0.1 only). It shows a compile's
 steps, then its schedule. Outputs have no tiles of their own: each ends on any
-slot, and the schedule says which. Three steps have choices, each starting on
-the learned one:
+slot, and the schedule says which. Three steps have choices:
 
-* **Spider order:** automatic (a board network chooses it with the board;
-  greedy without one), greedy, learned, greedy with random ties, frontier, flow
-  or a priority list.
+* **Spider order:** greedy, or greedy with random ties (a new seed gives another
+  order). `weave place --order` has more.
 * **Board:** the learned picker's choice among every board with one to three
   times the needed slots; or your own, by size or from a board file. A board
   of your own needs enough slots, lanes on both axes of every slot and, if
@@ -107,8 +105,7 @@ Options: `--port 8765`, `--examples DIR` (default: the test fixtures).
 
 The models are files in `models/board` and `models/order` (`.npz`) and
 `models/route` (`.json`), and run without PyTorch. `--models DIR` uses another
-folder; `--model FILE` and `--order-model FILE` set the files selected at the
-start.
+folder; `--model FILE` sets the board picker selected at the start.
 
 ### Command line
 
@@ -182,7 +179,7 @@ was last used (`--period`).
 
 ### Board network
 
-Chooses the spider order and the board together, for one pack, and learns
+Chooses the board for the greedy order, for one pack, and learns
 from the one-pass packer. One command makes the data, trains and tests it, and can be
 stopped and carried on ([`docs/board-net.md`](docs/board-net.md)):
 

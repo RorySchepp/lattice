@@ -72,21 +72,21 @@ async function compile(page, label, setup) {
   // White, not off-white, and the learned choices first.
   const bg = await page.evaluate(() => ["body", "aside"].map((q) => getComputedStyle(document.querySelector(q)).backgroundColor));
   if (bg.some((c) => c !== "rgb(255, 255, 255)")) { console.log(`FAIL the page is not white: ${bg.join(", ")}`); bad++; }
-  for (const [id, first] of [["order", "auto"], ["board-kind", "learned"], ["route-kind", "learned"]]) {
+  for (const [id, first] of [["order", "greedy"], ["board-kind", "learned"], ["route-kind", "learned"]]) {
     const v = await page.inputValue(`#${id}`);
     if (v !== first) { console.log(`FAIL #${id} starts at ${v}, not ${first}`); bad++; }
   }
   // Each choice shows only its own settings; constant weight has none.
   for (const [pick, own] of [["board-kind", { learned: "board-learned", size: "board-size", file: "board-file-row" }],
     ["route-kind", { constant: null, set: "route-set", learned: "route-learned" }],
-    ["order", { auto: null, greedy: null, "greedy-random": "seed-row", given: "given-row", learned: "order-model" }]]) {
+    ["order", { greedy: null, "greedy-random": "seed-row" }]]) {
     for (const [value, shown] of Object.entries(own)) {
       await page.selectOption(`#${pick}`, value);
       for (const id of Object.values(own).filter(Boolean)) {
         if ((await page.locator(`#${id}`).isVisible()) !== (id === shown)) { console.log(`FAIL ${pick} ${value}: #${id} should ${id === shown ? "" : "not "}show`); bad++; }
       }
     }
-    await page.selectOption(`#${pick}`, pick === "order" ? "auto" : "learned");
+    await page.selectOption(`#${pick}`, pick === "order" ? "greedy" : "learned");
   }
   bad += await compile(page, "example, the defaults", async () => {});
   bad += await compile(page, "random circuit, new seed", async (p) => {
@@ -99,13 +99,8 @@ async function compile(page, label, setup) {
     await p.selectOption("#source", "c-qasm");
     await p.selectOption("#level", "clifford");
   });
-  bad += await compile(page, "example, frontier order", async (p) => {
+  bad += await compile(page, "example, constant weight", async (p) => {
     await p.selectOption("#source", "c-example");
-    await p.selectOption("#order", "frontier");
-  });
-  bad += await compile(page, "example, learned order, constant weight", async (p) => {
-    await p.selectOption("#order", "learned");
-    if (!(await p.locator("#o-path").isVisible())) errors.push("learned order: the model file is not shown");
     await p.selectOption("#route-kind", "constant");
   });
   bad += await compile(page, "example, a safe board of my own, set weights", async (p) => {

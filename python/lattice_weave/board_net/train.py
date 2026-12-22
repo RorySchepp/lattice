@@ -1,12 +1,11 @@
 """Fit the board network to the packs.
 
-The loss is about choosing, not about guessing volumes: among the boards of
-one order, and among all pairs of an order and a board of one circuit. For
-each it has the extra volume expected if one is drawn with the network's
-preferences (what we want small) and the match between the network's ranking
-and the true one; a little of the plain volume error keeps the scale right.
-The network kept is the one whose chosen pairs have the least extra volume
-on the validation circuits."""
+The loss is about choosing a circuit's board, not about guessing volumes: the
+extra volume expected if a board is drawn with the network's preferences
+(what we want small) and the match between the network's ranking and the true
+one; a little of the plain volume error keeps the scale right. The network
+kept is the one whose boards have the least extra volume on the validation
+circuits."""
 
 from __future__ import annotations
 
@@ -31,18 +30,14 @@ TEMP = 0.03
 """Volumes this far apart (in log, about 3%) clearly differ."""
 
 
-class Group:
-    """One circuit in one order, with the boards packed."""
+class Circuit:
+    """One circuit, with the boards packed."""
 
-    def __init__(self, d: Json, g: Json, period: int, shared: features.Circuit):
-        self.case = features.case(d, g["order"], shared)
-        self.boards, self.base = features.boards(self.case, g["boards"], period)
-        self.y = np.log([b["volume"] for b in g["boards"]]).astype(np.float32)
-        self.cut = np.array([b["cut"] for b in g["boards"]])
-
-
-Circuit = list[Group]
-"""A circuit's orders."""
+    def __init__(self, r: Json, period: int):
+        self.case = features.case(r["diagram"], r["order"])
+        self.boards, self.base = features.boards(self.case, r["boards"], period)
+        self.y = np.log([b["volume"] for b in r["boards"]]).astype(np.float32)
+        self.cut = np.array([b["cut"] for b in r["boards"]])
 
 
 def choice(p: torch.Tensor, y: torch.Tensor, real: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -57,28 +52,19 @@ def choice(p: torch.Tensor, y: torch.Tensor, real: torch.Tensor) -> tuple[torch.
 
 
 def loss(m: BoardNet, cs: list[Circuit], device: Any) -> tuple[torch.Tensor, list[float]]:
-    """The loss, and the extra volume of the pair chosen for each circuit."""
-    groups = [g for c in cs for g in c]
-    n = max(len(g.y) for g in groups)
-    y, base, cut, real = (np.zeros((len(groups), n), t) for t in (np.float32, np.float32, bool, bool))
-    for i, g in enumerate(groups):
-        k = len(g.y)
-        y[i, :k], base[i, :k], cut[i, :k], real[i, :k] = g.y, g.base, g.cut, True
-    # Each circuit's rows side by side: all its pairs.
-    rows = np.zeros((len(cs), max(len(c) for c in cs)), np.int64)
-    has = np.zeros(rows.shape, bool)
-    at = 0
+    """The loss, and the extra volume of the board chosen for each circuit."""
+    n = max(len(c.y) for c in cs)
+    y, base, cut, real = (np.zeros((len(cs), n), t) for t in (np.float32, np.float32, bool, bool))
     for i, c in enumerate(cs):
-        rows[i, :len(c)], has[i, :len(c)] = range(at, at + len(c)), True
-        at += len(c)
-    y, base, cut, real, rows, has = (torch.from_numpy(a).to(device) for a in (y, base, cut, real, rows, has))
-    p = m(Batch([(g.case, g.boards) for g in groups], device)) + base
-    boards, _ = choice(p, y, real)
-    pairs, extra = choice(p[rows].flatten(1), y[rows].flatten(1), (real[rows] & has[..., None]).flatten(1))
+        k = len(c.y)
+        y[i, :k], base[i, :k], cut[i, :k], real[i, :k] = c.y, c.base, c.cut, True
+    y, base, cut, real = (torch.from_numpy(a).to(device) for a in (y, base, cut, real))
+    p = m(Batch([(g.case, g.boards) for g in cs], device)) + base
+    choosing, extra = choice(p, y, real)
     # A stopped board is at least this large: predicting more is no error.
     err = torch.where(cut, (y - p).clamp_min(0), p - y) * real
     square = torch.nn.functional.huber_loss(err, torch.zeros_like(err), reduction="sum", delta=0.5) / real.sum()
-    return boards / 2 + pairs / 2 + square, extra.tolist()
+    return choosing + square, extra.tolist()
 
 
 def fit(train: list[Circuit], val: list[Circuit], a: Any, seed: int, device: Any) -> tuple[dict, Json]:
@@ -86,15 +72,14 @@ def fit(train: list[Circuit], val: list[Circuit], a: Any, seed: int, device: Any
     torch.manual_seed(seed)
     rng = random.Random(seed)
     m = BoardNet(a.hidden, a.layers)
-    every = [g for c in train for g in c]
-    m.set_scaling("node", np.concatenate([g.case.x for g in every]))
-    m.set_scaling("circuit", np.stack([g.case.side for g in every]))
-    m.set_scaling("board", np.concatenate([g.boards for g in every]))
+    m.set_scaling("node", np.concatenate([g.case.x for g in train]))
+    m.set_scaling("circuit", np.stack([g.case.side for g in train]))
+    m.set_scaling("board", np.concatenate([g.boards for g in train]))
     with torch.no_grad():
-        m.out[-1].bias.fill_(float(np.mean(np.concatenate([(g.y - g.base)[~g.cut] for g in every]))))
+        m.out[-1].bias.fill_(float(np.mean(np.concatenate([(g.y - g.base)[~g.cut] for g in train]))))
     m.to(device)
     opt = torch.optim.AdamW(m.parameters(), lr=a.lr, weight_decay=1e-3)
-    train = sorted(train, key=lambda c: len(c[0].case.x))  # like sizes together: less padding
+    train = sorted(train, key=lambda c: len(c.case.x))  # like sizes together: less padding
     steps = a.epochs * math.ceil(len(train) / a.batch)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps)
     best, kept, history, t0 = math.inf, None, [], time.time()
@@ -129,37 +114,13 @@ def fit(train: list[Circuit], val: list[Circuit], a: Any, seed: int, device: Any
 
 
 def circuits_of(records: list[Json], period: int) -> tuple[list[Circuit], list[Circuit]]:
-    """Training and validation circuits; an order needs two boards packed
+    """Training and validation circuits, with two boards or more packed
     through."""
     out: dict[str, list[Circuit]] = {"train": [], "val": []}
     for r in records:
-        shared = features.Circuit(r["diagram"])
-        gs = [Group(r["diagram"], g, period, shared) for g in r["groups"] if sum(not b["cut"] for b in g["boards"]) > 1]
-        if gs:
-            out[circuits.split(r["name"])].append(gs)
+        if sum(not b["cut"] for b in r["boards"]) > 1:
+            out[circuits.split(r["name"])].append(Circuit(r, period))
     return out["train"], out["val"]
-
-
-MARGINS = (0.0, 0.005, 0.01, 0.02, 0.03, 0.05, 0.1, 9.0)
-
-
-def margin(val: list[Circuit], members: list[dict], config: Json) -> tuple[float, dict[str, float]]:
-    """How much smaller than greedy's an order's volume must be predicted
-    before it is taken: the margin whose picks have the least extra volume
-    on the validation circuits (9: always greedy)."""
-    picks = []
-    for c in val:
-        best = []
-        for g in c:
-            p = g.base + sum(scorer.forward(w, config, g.case, g.boards) for w in members) / len(members)
-            i = int(p.argmin())
-            best.append((float(p[i]), float(g.y[i])))
-        c[0].case.circuit._links = None  # large, and only wanted here
-        picks.append((best[0], min(best), min(float(g.y.min()) for g in c)))
-    cost = {m: float(np.mean([math.expm1((x if x[0] < g[0] - m else g)[1] - low) for g, x, low in picks]))
-            for m in MARGINS}
-    # On a tie the larger margin: closer to greedy.
-    return min(MARGINS, key=lambda m: (cost[m], -m)), {str(m): c for m, c in cost.items()}
 
 
 def train(records: list[Json], path: Path, a: Any, seeds: int) -> None:
@@ -169,14 +130,10 @@ def train(records: list[Json], path: Path, a: Any, seeds: int) -> None:
     tr, va = circuits_of(records, a.period)
     if not tr or not va:
         raise SystemExit("too few circuits: no training or no validation data")
-    print(f"  {len(tr)} training and {len(va)} validation circuits, {sum(len(c) for c in tr + va)} orders, "
-          f"{sum(len(g.y) for c in tr + va for g in c)} packs, on {device}", file=sys.stderr, flush=True)
+    print(f"  {len(tr)} training and {len(va)} validation circuits, "
+          f"{sum(len(c.y) for c in tr + va)} packs, on {device}", file=sys.stderr, flush=True)
     fits = [fit(tr, va, a, a.seed + s, device) for s in range(seeds)]
     config = BoardNet(a.hidden, a.layers).config
-    keep, costs = margin(va, [w for w, _ in fits], config)
-    print("  another order than greedy is taken when predicted "
-          + (f"{100 * keep:g}% smaller" if keep < 1 else "never: the network cannot judge orders yet"),
-          file=sys.stderr, flush=True)
     scorer.save(path, config, [w for w, _ in fits],
-                {"t_factories": list(core.T_CHOICES), "margin": keep, "margins": costs, "fits": [f for _, f in fits],
+                {"t_factories": list(core.T_CHOICES), "fits": [f for _, f in fits],
                  "args": json.loads(json.dumps(vars(a), default=str))})

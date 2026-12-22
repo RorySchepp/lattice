@@ -59,11 +59,10 @@ def test_structured_circuits_become_diagrams(kind, q):
 def test_a_stopped_line_is_dropped_and_rounds_merge(tmp_path):
     f = tmp_path / "data.jsonl"
     b = lambda v: {"volume": v, "cut": False}  # noqa: E731
-    f.write_text(json.dumps({"name": "a", "round": 0, "groups": [{"order": [0, 1], "boards": [b(1)]}]}) + "\n"
-                 + json.dumps({"name": "a", "round": 1, "groups": [{"order": [1, 0], "boards": [b(3)]},
-                                                                {"order": [0, 1], "boards": [b(2)]}]}) + '\n{"name": "b", "ro')
+    f.write_text(json.dumps({"name": "a", "round": 0, "boards": [b(1)]}) + "\n"
+                 + json.dumps({"name": "a", "round": 1, "boards": [b(2)]}) + '\n{"name": "b", "ro')
     r = data.merged(data.read(f))
-    assert len(r) == 1 and [[x["volume"] for x in g["boards"]] for g in r[0]["groups"]] == [[1, 2], [3]]
+    assert len(r) == 1 and [x["volume"] for x in r[0]["boards"]] == [1, 2]
 
 
 @needs_torch

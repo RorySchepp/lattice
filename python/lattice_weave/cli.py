@@ -1,7 +1,7 @@
 """``weave``, the Lattice Weave command line.
 
     weave place DIAGRAM [-o SCHEDULE] [--viz PAGE] [--check]
-                [--order auto|greedy|frontier|...] [--given 3,0,1,...] [--board FILE]
+                [--order greedy|auto|frontier|...] [--given 3,0,1,...] [--board FILE]
     weave viz SCHEDULE [SCHEDULE] -o PAGE
     weave board check FILE...
     weave board show FILE
@@ -130,8 +130,8 @@ def cmd_bench(a: argparse.Namespace) -> int:
 
 
 def _compile_options(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--order", default="auto", choices=[k for k in single.ORDERS if k != "given"],
-                   help="the spider order (default auto: a board network chooses it with the board; greedy without one)")
+    p.add_argument("--order", default="greedy", choices=[k for k in single.ORDERS if k != "given"],
+                   help="the spider order (default greedy; auto: a network trained on orders chooses it with the board)")
     p.add_argument("--given", metavar="IDS", help="a spider priority list, comma-separated (overrides --order)")
     p.add_argument("--seed", type=int, default=1, help="for --order greedy-random")
     p.add_argument("--board", metavar="FILE", help="pack on this board (lattice-board) instead of the picker's choice")
