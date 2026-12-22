@@ -4,8 +4,10 @@ The output is a plain JSON diagram (see docs/formats.md) that the compiled
 core, the checker and the visualizer read. Spider ids are assigned in the
 fallback's flow order, so ``order == [0, 1, ..., n-1]``.
 
-Two simplification levels (spec, Section "Circuit and front end"):
+Three simplification levels (spec, Section "Circuit and front end"):
 
+* ``auto``     several diagrams of the circuit, and the one a judge expects
+  to pack smallest (``zx_versions``).
 * ``fusion``   graph-like form, same-colour fusion only.
 * ``clifford`` additionally local complementation and pivoting on interior
   Clifford spiders. If the result has no XY-plane gflow, the front end falls
@@ -27,7 +29,7 @@ from pyzx.utils import EdgeType, VertexType
 
 FORMAT = "lattice-diagram"
 VERSION = 1
-LEVELS = ("fusion", "clifford")
+LEVELS = ("auto", "fusion", "clifford")
 
 
 class FrontendError(Exception):
@@ -70,7 +72,7 @@ def _graph_like(g: zx.Graph) -> None:
 
 
 def simplify(circuit: zx.Circuit, level: str) -> zx.Graph:
-    if level not in LEVELS:
+    if level not in LEVELS[1:]:
         raise ValueError(f"unknown level {level!r}; expected one of {LEVELS}")
     g = circuit.to_graph()
     _graph_like(g)
@@ -233,31 +235,46 @@ def extract(g: zx.Graph, flow: tuple[dict, dict]) -> dict[str, Any]:
     return diagram
 
 
+def diagram_of(g: zx.Graph) -> dict[str, Any] | None:
+    """The diagram dict of a graph-like graph; ``None`` without a gflow."""
+    flow = _gflow(g)
+    if flow is None:
+        return None
+    # Fixed qubits: keep the moved boundaries only if a gflow remains.
+    fixed = _fix_qubits(g)
+    fixed_flow = _gflow(fixed)
+    return extract(g, flow) if fixed_flow is None else extract(fixed, fixed_flow)
+
+
 def circuit_to_diagram(circuit: zx.Circuit, level: str = "fusion", name: str | None = None,
                        report: Any = None) -> dict[str, Any]:
     """Simplify, compute gflow, and return the verified diagram dict.
     ``report(step, detail)``, if given, is called as the ZX simplification
     (``"zx"``) and the flow (``"flow"``) finish."""
     used, fallback = level, None
-    g = simplify(circuit, level)
-    if report:
-        report("zx", f"{g.num_vertices()} vertices, {g.num_edges()} edges at {level} level")
-    flow = _gflow(g)
-    if flow is None and level == "clifford":
-        fallback = "no XY-plane gflow at clifford level; fell back to fusion"
-        used = "fusion"
-        g = simplify(circuit, "fusion")
-        flow = _gflow(g)
-    if flow is None:
-        raise FrontendError(f"no XY-plane gflow at {used} level")
-    # Fixed qubits: keep the moved boundaries only if a gflow remains.
-    fixed = _fix_qubits(g)
-    fixed_flow = _gflow(fixed)
-    if fixed_flow is not None:
-        g, flow = fixed, fixed_flow
+    if level == "auto":
+        from . import zx_versions
+
+        vs = zx_versions.versions(circuit)
+        if not vs:
+            raise FrontendError("no version of the circuit has an XY-plane gflow")
+        what, d = vs[zx_versions.pick([d for _, d in vs], zx_versions.judge())]
+        d["rewrites"] = what
+        if report:
+            report("zx", f"best of {len(vs)} diagrams: {what}")
+    else:
+        g = simplify(circuit, level)
+        if report:
+            report("zx", f"{g.num_vertices()} vertices, {g.num_edges()} edges at {level} level")
+        d = diagram_of(g)
+        if d is None and level == "clifford":
+            fallback = "no XY-plane gflow at clifford level; fell back to fusion"
+            used = "fusion"
+            d = diagram_of(simplify(circuit, "fusion"))
+        if d is None:
+            raise FrontendError(f"no XY-plane gflow at {used} level")
     if report:
         report("flow", "XY-plane gflow found" + (f" ({fallback})" if fallback else ""))
-    d = extract(g, flow)
     d["level"] = used
     d["requested_level"] = level
     d["fallback"] = fallback
@@ -407,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("circuit", nargs="?", help="circuit file (OpenQASM 2, .qc, .qsim)")
     src.add_argument("--random", nargs=3, type=int, metavar=("QUBITS", "DEPTH", "SEED"),
                      help="random Clifford+T circuit instead of a file")
-    ap.add_argument("--level", choices=LEVELS, default="fusion")
+    ap.add_argument("--level", choices=LEVELS, default="auto")
     ap.add_argument("-o", "--output", help="diagram JSON file (default: stdout)")
     ap.add_argument("--check-matrix", action="store_true", help="compare matrices with the circuit (<= 8 qubits)")
     a = ap.parse_args(argv)

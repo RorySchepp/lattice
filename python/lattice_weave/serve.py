@@ -165,9 +165,9 @@ class App:
 
     def compile(self, a: dict, report: Any = None) -> dict:
         from . import frontend
-        level = a.get("level", "fusion")
-        if level not in ("fusion", "clifford"):
-            raise ApiError("level is fusion or clifford")
+        level = a.get("level", "auto")
+        if level not in frontend.LEVELS:
+            raise ApiError("level is " + ", ".join(frontend.LEVELS))
         if a.get("random"):
             q, depth, seed = (int(x) for x in a["random"])
             name = f"random-{q}q-{depth}d-s{seed}"
