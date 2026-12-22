@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -95,16 +97,22 @@ def test_cutting_orders_short_keeps_the_best_volume():
 
     items = costs.items([], ["scale"], 8, 10, 4)
     tune._init(items)
-    for i, it in enumerate(items):
-        full = []
-        for o in core.portfolio():
-            # One order can get stuck on a recorded board (the safe pass is
-            # the one that always finishes); the cut keeps the best of the rest.
-            try:
-                full.append(core.place(it["diagram"], it["board"], order=o, instructions=False)["volume"])
-            except ValueError:
-                pass
-        assert tune.pack((i, None, core.portfolio(), it["cap_steps"]))[0] == min(full)
+
+    def volume(it, o):
+        # One order can get stuck on a recorded board (only the one-pass
+        # packer always finishes); the cut keeps the best of the rest.
+        try:
+            return core.place(it["diagram"], it["board"], order=o, instructions=False)["volume"]
+        except ValueError:
+            return None
+
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        full = [[pool.submit(volume, it, o) for o in core.portfolio()] for it in items]
+        cut = [pool.submit(tune.pack, (i, None, core.portfolio(), it["cap_steps"]))
+               for i, it in enumerate(items)]
+        for f, c in zip(full, cut):
+            assert c.result()[0] == min(v for v in (x.result() for x in f) if v is not None)
+
 
 def test_learned_step_order_passes_both_checks():
     from lattice_weave.schedule_replay import check as replay

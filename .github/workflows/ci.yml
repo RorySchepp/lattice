@@ -52,7 +52,7 @@ jobs:
           - part: schedule
             tests: python/tests/test_schedule.py
           - part: route-model
-            tests: python/tests/test_route_model.py
+            tests: -n 4 python/tests/test_route_model.py
           - part: rest
             tests: --ignore=python/tests/test_schedule.py --ignore=python/tests/test_route_model.py
     name: python (${{ matrix.part }})

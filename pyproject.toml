@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 dependencies = ["pyzx>=0.10", "numpy"]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "pytest-xdist"]
 # The learned models (lattice_weave.board_model, order_model): training and use.
 ml = ["torch>=2.2"]
 
