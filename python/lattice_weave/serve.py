@@ -165,7 +165,7 @@ class App:
 
     def compile(self, a: dict, report: Any = None) -> dict:
         from . import frontend
-        level = a.get("level", "auto")
+        level = a.get("level", "partial-clifford")
         if level not in frontend.LEVELS:
             raise ApiError("level is " + ", ".join(frontend.LEVELS))
         if a.get("random"):
@@ -186,8 +186,6 @@ class App:
             raise ApiError(f"front end failed: {e}") from None
         st = d["stats"]
         msg = f"{name}: {st['spiders']} spiders, {st['wires']} wires, {st['t_spiders']} T, level {d['level']}"
-        if d.get("fallback"):
-            msg += f" ({d['fallback']})"
         if a.get("check_matrix") and circ.qubits <= 8 and not frontend.matches_circuit(d, circ):
             raise ApiError("front end: the diagram does not match the circuit's matrix")
         info = self.add_diagram(name, json.dumps(d))

@@ -1,7 +1,7 @@
 # The ZX diagram
 
-A circuit has many equal ZX diagrams, and some pack much smaller. The `auto`
-level (the default) makes one, in two steps:
+A circuit has many equal ZX diagrams, and some pack much smaller. The
+`partial-clifford` level (the default) makes one, in two steps:
 
 1. Phases on the same parity are merged, which removes T states.
 2. Clifford spiders are removed by local complementation and pivoting, but

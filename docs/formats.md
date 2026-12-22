@@ -11,7 +11,7 @@ green spiders, Hadamard wires between spiders, and an XY-plane gflow.
 ```json
 {
   "format": "lattice-diagram", "version": 1,
-  "level": "fusion", "requested_level": "clifford", "fallback": "no XY-plane gflow at clifford level; fell back to fusion",
+  "level": "partial-clifford",
   "source": {"name": "qft4", "qubits": 4, "gates": 31, "t_count": 12, "qasm": "OPENQASM 2.0;\n..."},
   "stats": {"spiders": 20, "wires": 27, "t_spiders": 12, "s_spiders": 2, "inputs": 4, "outputs": 4},
   "spiders": [{"id": 0, "k": 1}, ...],
@@ -29,11 +29,11 @@ green spiders, Hadamard wires between spiders, and an XY-plane gflow.
 | `spiders[i].k` | Phase `k·π/4`, `k` in 0..7. Odd: one T piece. 2 or 6: one S piece. 0 or 4: nothing. |
 | `wires` | Wires between spiders, `a < b`, no parallel wires. Always Hadamard in graph-like form. |
 | `inputs`, `outputs` | One per qubit, in qubit order. `hadamard` is whether the boundary wire carries a Hadamard (touched on the rough edge). A spider can carry several boundary wires. |
-| `order` | The fallback's total order. Spider ids are assigned in this order, so it is always `0..n-1`. |
+| `order` | The flow's total order. Spider ids are assigned in this order, so it is always `0..n-1`. |
 | `corr[v]` | XY-plane gflow correction set `g(v)`. Empty for output spiders (spiders with an output wire). |
 | `odd_corr[v]` | `Odd(corr(v))` over spider wires only (boundaries excluded). |
 | `source` | The input circuit: name, qubit and gate counts, T count, and the circuit itself as OpenQASM 2 (`qasm`), which the viewer draws. |
-| `fallback` | Set when the auto or clifford level had no XY-plane gflow and fusion was used instead. |
+| `level` | The simplification: `partial-clifford`, `fusion` or `clifford`. |
 
 Guarantees, checked by `lattice_weave.frontend.verify`, independently of PyZX:
 for every non-output spider `v`, `corr[v]` is non-empty, excludes `v` and

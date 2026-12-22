@@ -17,7 +17,7 @@ def test_random_circuits_match_matrix_and_verify(level, q, depth, seed):
     d = f.circuit_to_diagram(c, level)
     assert f.verify(d) == []
     assert f.matches_circuit(d, c)
-    assert d["level"] == level and d["fallback"] is None
+    assert d["level"] == level
     assert len(d["inputs"]) == len(d["outputs"]) == q
 
 
@@ -91,20 +91,11 @@ def test_order_is_identity_and_corrections_point_forward():
             assert all(w > v for w in set(d["corr"][v]) | set(d["odd_corr"][v]) - {v})
 
 
-def test_clifford_falls_back_to_fusion_without_gflow(monkeypatch):
-    c = f.random_clifford_t(3, 20, 5)
-    real = f._gflow
-    calls = []
-
-    def fake(g):
-        calls.append(1)
-        return None if len(calls) == 1 else real(g)
-
-    monkeypatch.setattr(f, "_gflow", fake)
-    d = f.circuit_to_diagram(c, "clifford")
-    assert d["level"] == "fusion" and d["requested_level"] == "clifford"
-    assert "fell back" in d["fallback"]
-    assert f.matches_circuit(d, c)
+@pytest.mark.parametrize("level", f.LEVELS)
+def test_a_diagram_without_gflow_is_an_error(monkeypatch, level):
+    monkeypatch.setattr(f, "_gflow", lambda g: None)
+    with pytest.raises(f.FrontendError, match=f"no XY-plane gflow at {level} level"):
+        f.circuit_to_diagram(f.random_clifford_t(3, 20, 5), level)
 
 
 # ------------------------------------------------- the checks must catch errors
@@ -199,7 +190,7 @@ h q[0]; h q[1]; h q[3];
 def test_the_matrix_check_ignores_scale_and_sees_a_wrong_phase():
     # This diagram's matrix is tiny: PyZX's comparison calls it wrong.
     c = f.random_clifford_t(6, 132, 354843295)
-    d = f.circuit_to_diagram(c, "auto")
+    d = f.circuit_to_diagram(c, "partial-clifford")
     assert f.matches_circuit(d, c)
     for s in d["spiders"][::7]:
         wrong = {**d, "spiders": [{**x, "k": (x["k"] + (x is s)) % 8} for x in d["spiders"]]}

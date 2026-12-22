@@ -2,16 +2,17 @@
 
 The output is a plain JSON diagram (see docs/formats.md) that the compiled
 core, the checker and the visualizer read. Spider ids are assigned in the
-fallback's flow order, so ``order == [0, 1, ..., n-1]``.
+flow's order, so ``order == [0, 1, ..., n-1]``.
 
 Three simplification levels (spec, Section "Circuit and front end"):
 
-* ``auto``     phases merged, and Clifford spiders removed where that adds
-  no wires (``zx_rewrite``).
+* ``partial-clifford`` phases merged, and Clifford spiders removed where that
+  adds no wires (``zx_rewrite``).
 * ``fusion``   graph-like form, same-colour fusion only.
 * ``clifford`` additionally local complementation and pivoting on interior
-  Clifford spiders. If the result has no XY-plane gflow, the front end falls
-  back to ``fusion`` and records why.
+  Clifford spiders.
+
+Every level keeps the circuit's gflow; a diagram without one is an error.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from pyzx.utils import EdgeType, VertexType
 
 FORMAT = "lattice-diagram"
 VERSION = 1
-LEVELS = ("auto", "fusion", "clifford")
+LEVELS = ("partial-clifford", "fusion", "clifford")
 
 
 class FrontendError(Exception):
@@ -75,13 +76,13 @@ def _graph_like(g: zx.Graph) -> None:
 def simplify(circuit: zx.Circuit, level: str) -> zx.Graph:
     if level not in LEVELS:
         raise ValueError(f"unknown level {level!r}; expected one of {LEVELS}")
-    if level == "auto":
+    if level == "partial-clifford":
         from . import zx_rewrite
 
         circuit = zx_rewrite.merge_phases(circuit)
     g = circuit.to_graph()
     _graph_like(g)
-    if level == "auto":
+    if level == "partial-clifford":
         g = zx_rewrite.remove_cliffords(g)
         _graph_like(g)
     elif level == "clifford":
@@ -259,22 +260,15 @@ def circuit_to_diagram(circuit: zx.Circuit, level: str = "fusion", name: str | N
     """Simplify, compute gflow, and return the verified diagram dict.
     ``report(step, detail)``, if given, is called as the ZX simplification
     (``"zx"``) and the flow (``"flow"``) finish."""
-    used, fallback = level, None
     g = simplify(circuit, level)
     if report:
         report("zx", f"{g.num_vertices()} vertices, {g.num_edges()} edges at {level} level")
     d = diagram_of(g)
-    if d is None and level != "fusion":
-        fallback = f"no XY-plane gflow at {level} level; fell back to fusion"
-        used = "fusion"
-        d = diagram_of(simplify(circuit, "fusion"))
     if d is None:
-        raise FrontendError(f"no XY-plane gflow at {used} level")
+        raise FrontendError(f"no XY-plane gflow at {level} level")
     if report:
-        report("flow", "XY-plane gflow found" + (f" ({fallback})" if fallback else ""))
-    d["level"] = used
-    d["requested_level"] = level
-    d["fallback"] = fallback
+        report("flow", "XY-plane gflow found")
+    d["level"] = level
     d["source"] = {
         "name": name,
         "qubits": circuit.qubits,
@@ -426,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("circuit", nargs="?", help="circuit file (OpenQASM 2, .qc, .qsim)")
     src.add_argument("--random", nargs=3, type=int, metavar=("QUBITS", "DEPTH", "SEED"),
                      help="random Clifford+T circuit instead of a file")
-    ap.add_argument("--level", choices=LEVELS, default="auto")
+    ap.add_argument("--level", choices=LEVELS, default="partial-clifford")
     ap.add_argument("-o", "--output", help="diagram JSON file (default: stdout)")
     ap.add_argument("--check-matrix", action="store_true", help="compare matrices with the circuit (<= 8 qubits)")
     a = ap.parse_args(argv)
@@ -453,8 +447,6 @@ def main(argv: list[str] | None = None) -> int:
         Path(a.output).write_text(text + "\n")
         st = d["stats"]
         msg = f"{name}: {st['spiders']} spiders, {st['wires']} wires, {st['t_spiders']} T, level {d['level']}"
-        if d["fallback"]:
-            msg += f" ({d['fallback']})"
         print(msg, file=sys.stderr)
     else:
         print(text)

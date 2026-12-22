@@ -1,4 +1,4 @@
-"""The ``auto`` ZX diagram is the same circuit, with no more T and no more wires."""
+"""The ``partial-clifford`` ZX diagram is the same circuit, with no more T and no more wires."""
 
 import random
 
@@ -25,8 +25,8 @@ def test_it_is_the_circuit_with_no_more_t_or_wires(c):
     g = frontend.simplify(merged, "fusion")
     h = zx_rewrite.remove_cliffords(g)
     assert h.num_edges() <= g.num_edges() and h.num_vertices() <= g.num_vertices()
-    d = frontend.circuit_to_diagram(c, "auto")
-    assert d["level"] == "auto" and frontend.verify(d) == [] and frontend.matches_circuit(d, c)
+    d = frontend.circuit_to_diagram(c, "partial-clifford")
+    assert d["level"] == "partial-clifford" and frontend.verify(d) == [] and frontend.matches_circuit(d, c)
 
 
 def test_phases_merge_across_flips_and_other_phases_survive():

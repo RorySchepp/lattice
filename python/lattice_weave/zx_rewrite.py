@@ -1,4 +1,4 @@
-"""The ``auto`` level: a small ZX diagram of a circuit, made once.
+"""The ``partial-clifford`` level: a small ZX diagram of a circuit, made once.
 
 1. **Merge phases** in the circuit (``merge_phases``): fewer T.
 2. **Remove Clifford spiders** (``remove_cliffords``) by local

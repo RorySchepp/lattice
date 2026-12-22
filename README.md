@@ -13,7 +13,7 @@ it with the input.
 * Design: [`docs/spider-packer.md`](docs/spider-packer.md)
 * File formats: [`docs/formats.md`](docs/formats.md)
 * Training the board network: [`docs/board-net.md`](docs/board-net.md)
-* How the ZX diagram is made: [`docs/zx-auto.md`](docs/zx-auto.md)
+* How the ZX diagram is made: [`docs/zx-partial-clifford.md`](docs/zx-partial-clifford.md)
 
 ```text
 crates/lattice-weave/     the Rust core
