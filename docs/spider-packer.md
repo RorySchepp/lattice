@@ -228,7 +228,8 @@ layers goes (the first 8 with one, spiders nearest to closing first).
    close, and none is undone.
 
 Fact 1 is checked case by case; 2 and 3 are arguments, tested by
-`tests/onepass.rs`: 3,360 packs, greedy and random orders, half on boards
+`tests/onepass.rs`: 3,360 packs (33,248 in the long version), greedy and
+   random orders, half on boards
 with the fewest slots that hold the order and half on twice that, with
 searched routes and with the proof's routes only (`proof_only`).
 

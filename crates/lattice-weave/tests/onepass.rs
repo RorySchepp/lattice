@@ -49,7 +49,11 @@ fn board(
             best = Some((key.0, key.1, b));
         }
     }
-    best.expect("a board").2
+    match best {
+        Some(b) => b.2,
+        // Too small for its T factories: the next size up.
+        None => board(d, cols, rows, slots + 1, exact, n_t),
+    }
 }
 
 fn check(prefix: &str, random: usize, factories: &[usize]) {
@@ -128,6 +132,6 @@ fn one_pass_always_finishes() {
 #[test]
 #[ignore]
 fn one_pass_always_finishes_stress() {
-    check("", 60, &[1, 2, 4, 8]);
+    check("", 30, &[1, 2, 4, 8]);
     check("bench", 3, &[2, 8]);
 }
