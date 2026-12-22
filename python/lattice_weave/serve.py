@@ -5,7 +5,6 @@ this process. State (diagrams, runs) lives in memory."""
 from __future__ import annotations
 
 import json
-import math
 import threading
 import time
 import webbrowser
@@ -14,7 +13,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import core
 from . import models as model_files
 from .pages import layers_page, page
 
@@ -76,13 +74,10 @@ class _NoJob(Job):
 
 
 class App:
-    def __init__(self, fixtures: Path | None, model: str | None = None, models: str | Path | None = None,
-                 order_model: str | None = None):
+    def __init__(self, fixtures: Path | None, model: str | None = None, models: str | Path | None = None):
         self.fixtures = fixtures
         self.models = Path(models).expanduser().resolve() if models else model_files.FOLDER
-        self.model = model_files.default(model_files.BOARD, model, self.models)
-        self.order_model = model_files.default(model_files.ORDER, order_model, self.models)
-        self.route_model = model_files.default(model_files.ROUTE, None, self.models)
+        self.model = model_files.default(model, self.models)
         self.scorers: dict[tuple, Any] = {}
         self.lock = threading.Lock()
         self.diagrams: list[dict] = []   # {id, name, text, json}
@@ -113,14 +108,9 @@ class App:
         return v
 
     def state(self, a: dict) -> dict:
-        from . import single
         names = sorted(p.stem for p in self.fixtures.glob("*.json")) if self.fixtures else []
         with self.lock:
-            return {"model_files": model_files.files(model_files.BOARD, self.models), "model": self.model,
-                    "order_files": model_files.files(model_files.ORDER, self.models), "order_model": self.order_model,
-                    "route_files": model_files.files(model_files.ROUTE, self.models), "route_model": self.route_model,
-                    "route_features": core.route_features(), "route_weights": self.route_weights(),
-                    "orders": single.ORDERS, "inputs": single.INPUTS, "fixtures": names,
+            return {"model_files": model_files.files(self.models), "model": self.model, "fixtures": names,
                     "diagrams": [self.diagram_info(e) for e in self.diagrams],
                     "runs": [self.run_info(r) for r in self.runs]}
 
@@ -192,58 +182,26 @@ class App:
         info["message"] = msg
         return info
 
-    def scorer(self, path: str, what: str = "board picker") -> Any:
-        """The board picker (or the order model) in an exported file, loaded
-        once per file and version on disk."""
+    def scorer(self, path: str) -> Any:
+        """The board network in an exported file, loaded once per file and
+        version on disk."""
         if not path:
-            raise ApiError(f"no {what} given: choose its .npz file")
+            raise ApiError("no board network given: choose its .npz file")
         p = Path(path).expanduser()
         if not p.is_file():
-            raise ApiError(f"no {what} at {p}")
-        key = (what, str(p.resolve()), p.stat().st_mtime)
+            raise ApiError(f"no board network at {p}")
+        key = (str(p.resolve()), p.stat().st_mtime)
         with self.lock:
             if key in self.scorers:
                 return self.scorers[key]
         from . import single
         try:
-            m = single.load_scorer(p) if what == "board picker" else single.load_order_model(p)
+            m = single.load_scorer(p)
         except Exception as e:  # noqa: BLE001 - a bad file is the user's to fix
-            raise ApiError(f"cannot load the {what} {p}: {e}") from None
+            raise ApiError(f"cannot load the board network {p}: {e}") from None
         with self.lock:
             self.scorers[key] = m
         return m
-
-    def route_weights(self, path: str | None = None) -> list[float] | None:
-        """The router's learned weights in a file (the default one if none
-        is given; None, the packer's built-in ones, if there is no file)."""
-        from . import route_costs
-        p = path or self.route_model
-        if not p:
-            return None
-        try:
-            return route_costs.load(Path(p).expanduser())
-        except (OSError, ValueError, KeyError, TypeError) as e:
-            raise ApiError(f"cannot load the router weights {p}: {e}") from None
-
-    def routing(self, a: dict) -> tuple[list[float] | None, str]:
-        """The router's cell weights a request asks for (``routing``:
-        "learned", with a file in ``route_model``; "set", the numbers in
-        ``route_costs``; "constant", every built cell alike) and their name."""
-        kind = a.get("routing") or "learned"
-        n = len(core.route_features())
-        if kind == "learned":
-            return self.route_weights(a.get("route_model")), "learned weights"
-        if kind == "constant":
-            return [0.0] * n, "constant weight"
-        if kind != "set":
-            raise ApiError("routing is learned, set or constant")
-        try:
-            w = [float(x) for x in a.get("route_costs") or []]
-        except (TypeError, ValueError):
-            w = []
-        if len(w) != n or not all(math.isfinite(x) for x in w):
-            raise ApiError(f"set weights are {n} numbers")
-        return w, "set weights"
 
     def run(self, a: dict, job: Job | None = None) -> dict:
         """One compile of a diagram: order, width, safe board, one
@@ -251,41 +209,21 @@ class App:
         from . import single
         J = job or _NoJob()
         e = self.get_diagram(a)
-        spec = a.get("board")
-        where = a.get("inputs") or "spread"
-        if where not in single.INPUTS and not (where == "board" and spec):
-            raise ApiError(f"the input layout is one of {', '.join(single.INPUTS)}")
-        scorer = None if spec else self.scorer(str(a.get("model") or self.model or ""))
-        costs, routing = self.routing(a)
         kind = a.get("order") or "greedy"
         if kind not in single.ORDERS:
             raise ApiError(f"the spider order is one of {', '.join(single.ORDERS)}")
-        given = None
-        if kind == "given":
-            try:
-                given = [int(x) for x in a.get("given") or []]
-            except (TypeError, ValueError):
-                raise ApiError("a priority list is spider ids, comma-separated") from None
-        om = (self.scorer(str(a.get("order_model") or self.order_model or ""), "order model")
-              if kind == "learned" else None)
+        scorer = self.scorer(str(a.get("model") or self.model or ""))
         t0 = time.time()
         J.set("order", "running")
         try:
-            board = single.user_board(e["json"], spec) if spec else None
-            r = single.compile_safe(e["json"], scorer, report=J.done, order=kind, board=board, route_costs=costs, inputs=where,
-                                    seed=int(a.get("seed") or 1), given=given, order_model=om)
+            r = single.compile_safe(e["json"], scorer, report=J.done, order=kind, seed=int(a.get("seed") or 1))
         except ValueError as err:
             raise ApiError(str(err)) from None
         sch, b, sm = r["schedule"], r["board"], r["summary"]
-        J.done("pack", f"{routing}: volume {sch['volume']}, {sch['steps']} steps"
-                       + (f", inputs: {single.INPUTS[sm['inputs']].lower()}" if where == "best" else ""))
+        J.done("pack", f"volume {sch['volume']}, {sch['steps']} steps")
         J.board = {"board": b, "label": sm["label"]}
         info = {"mode": "placement", "diagram": e["name"], "board": sm["label"], "seconds": time.time() - t0}
-        extra = [] if kind == "greedy" else [sm["order"].replace(" (fixed)", "")]
-        extra += ["your board"] if spec else []
-        extra += [] if where in ("spread", "board") else [f"inputs {where}"]
-        extra += [] if routing == "learned weights" else [routing]
-        name = " · ".join([e["name"], *extra])
+        name = e["name"] if kind == "greedy" else f"{e['name']} · {sm['order']}"
         return self.add_run(a.get("name") or name, sch, info)
 
     # ------------------------------------------------------------ jobs
@@ -453,9 +391,9 @@ def handler(app: App):
 
 
 def serve(port: int = 8765, examples: str | None = None, open_browser: bool = False,
-          model: str | None = None, models: str | None = None, order_model: str | None = None) -> None:
+          model: str | None = None, models: str | None = None) -> None:
     fixtures = Path(examples) if examples else (REPO_FIXTURES if REPO_FIXTURES.is_dir() else None)
-    app = App(fixtures, model, models, order_model)
+    app = App(fixtures, model, models)
     srv = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
     url = f"http://127.0.0.1:{port}/"
     print(f"GUI at {url}  (Ctrl-C to stop)")
@@ -463,9 +401,7 @@ def serve(port: int = 8765, examples: str | None = None, open_browser: bool = Fa
         print(f"  example diagrams: {fixtures}")
     print(f"  models folder: {app.models}")
     if app.model:
-        print(f"  board picker: {app.model}" + ("" if Path(app.model).is_file() else "  (not found)"))
-    if app.order_model:
-        print(f"  order model: {app.order_model}" + ("" if Path(app.order_model).is_file() else "  (not found)"))
+        print(f"  board network: {app.model}" + ("" if Path(app.model).is_file() else "  (not found)"))
     if open_browser:
         webbrowser.open(url)
     try:

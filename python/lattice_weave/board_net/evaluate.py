@@ -29,7 +29,7 @@ def one(job: Json, o: Json) -> Json:
     need = single.need_slots(d, order)[1]
     for way, model in (("picker", o["first"]), ("net", o["model"])):
         if model:
-            sch = data.pack(d, text, single._pick(d, data.scorer(model), need, period, order)[0], order, period)
+            sch = data.pack(d, text, single.pick_board(d, data.scorer(model), need, period, order)[0], order, period)
             out[way] = sch["volume"]
     findings = [f"{x['rule']}: {x['message']}" for x in check_volume(sch)]
     n = len(d["spiders"])

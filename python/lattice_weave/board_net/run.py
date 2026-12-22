@@ -57,7 +57,7 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--gates", type=_range, default=(10, 1200), help="random circuits' gates (default 10-1200)")
         p.add_argument("--period", type=int, default=10, help="T factory period (default 10)")
         p.add_argument("--seed", type=int, default=0)
-        p.add_argument("--picker", default=models.default(models.BOARD) or "none",
+        p.add_argument("--picker", default=models.default() or "none",
                        help="the picker to start from and beat (or none)")
     run.add_argument("--quick", action="store_true", help="a tiny run, to see that everything works")
     run.add_argument("--circuits", type=int, default=3000, help="training and validation circuits (default 3000)")

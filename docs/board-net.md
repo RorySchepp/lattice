@@ -78,7 +78,7 @@ A folder holds one run's settings; use another folder to change them.
 * **It reads the order.** Besides each spider's own numbers, it sees when the
   spider is placed, how long it stays open and how many are open with it;
   and for the whole order, curves of the open spiders, the T states used and
-  the wires. The older picker saw the circuit only.
+  the wires.
 * **Spiders share what they know** with their neighbours for four rounds:
   along wires, along the flow both ways, and with the spiders placed just
   before and after.

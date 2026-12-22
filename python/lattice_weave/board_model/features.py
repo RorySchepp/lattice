@@ -1,8 +1,4 @@
-"""Numbers that describe a diagram and a board, for the board model.
-
-Plain Python (no PyTorch), so the data set records them and they can be
-recomputed when the lists change: the data set keeps each diagram too.
-"""
+"""Numbers that describe a diagram, for the board network (plain Python)."""
 
 from __future__ import annotations
 
@@ -15,11 +11,6 @@ DIAGRAM_FEATURES = [
     "spiders", "wires", "inputs", "outputs", "t_spiders", "s_spiders",
     "boundary_hadamards", "degree_mean", "degree_max", "degree_std",
     "cut_max", "cut_mean", "flow_depth", "t_depth", "clifford",
-]
-
-BOARD_FEATURES = [
-    "cols_paired", "rows_paired", "c", "r", "width", "height", "area",
-    "slots", "t_factories", "period",
 ]
 
 
@@ -82,26 +73,3 @@ def diagram_features(d: Json) -> Json:
         "clifford": int(d.get("level") == "clifford"),
     }
 
-
-def board_features(key: Json, t_factories: int, period: int) -> Json:
-    """Features of a family board: ``key`` holds cols, rows, c, r, width
-    and height (as ``space.candidates`` and the data set give them)."""
-    return {
-        "cols_paired": int(key["cols"] == "paired"),
-        "rows_paired": int(key["rows"] == "paired"),
-        "c": key["c"],
-        "r": key["r"],
-        "width": key["width"],
-        "height": key["height"],
-        "area": key["width"] * key["height"],
-        "slots": key["c"] * key["r"],
-        "t_factories": t_factories,
-        "period": period,
-    }
-
-
-def vector(diagram_feats: Json, board_feats: Json) -> list[float]:
-    """The model's input before scaling: ``log1p`` of every feature (all
-    are counts or sizes, spread over orders of magnitude)."""
-    vals = [diagram_feats[f] for f in DIAGRAM_FEATURES] + [board_feats[f] for f in BOARD_FEATURES]
-    return [math.log1p(float(x)) for x in vals]

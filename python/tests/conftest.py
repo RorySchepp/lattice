@@ -13,6 +13,6 @@ def volumes() -> dict[str, dict]:
     (the packer's own output)."""
     pytest.importorskip("lattice_weave._core")
     from lattice_weave import models, single
-    picker = single.load_scorer(models.default(models.BOARD))
+    picker = single.load_scorer(models.default())
     return {p.stem: single.compile_safe(json.loads(p.read_text()), picker, instructions=False)["schedule"]
             for p in sorted(FIXTURES.glob("[cf]*.json"))}

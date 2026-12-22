@@ -7,7 +7,7 @@ use std::collections::BinaryHeap;
 use super::frames::Leg;
 use super::{Pack, NONE};
 use crate::board::Tile;
-use crate::volume::tc;
+use crate::volume::{tc, ROUTE_COSTS};
 
 /// `parent` of a search state that starts at source `x - SRC`.
 const SRC: u32 = 1 << 31;
@@ -361,7 +361,7 @@ impl Pack<'_> {
             (0..4).filter(|&f| owned(f)).count() as f64 / 4.0,
             (4..6).filter(|&f| owned(f)).count() as f64 / 2.0,
         ];
-        let x: f64 = self.o.route_costs.iter().zip(f).map(|(a, b)| a * b).sum();
+        let x: f64 = ROUTE_COSTS.iter().zip(f).map(|(a, b)| a * b).sum();
         (
             (l + 1).saturating_sub(self.built) as u32,
             (1.0 + x).max(0.05),

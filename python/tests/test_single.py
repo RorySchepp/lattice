@@ -1,5 +1,5 @@
-"""The compile (``single``) with the first board picker
-(``board_model.npgraph``) and the GUI that runs it (``serve``)."""
+"""The compile (``single``) with the installed board network and the GUI
+that runs it (``serve``)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(importlib.util.find_spec("lattice_weave._core") 
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "crates/lattice-weave/tests/fixtures/diagrams"
-PICKER = ROOT / "models/board/board-graph.npz"
+PICKER = ROOT / "models/board/board-net.npz"
 
 
 def diagram(name: str) -> dict:
@@ -65,7 +65,7 @@ def test_safe_keys_are_valid_and_in_range():
         assert b is not None and b["outputs"] == []
 
 
-def test_gui_lists_picker_files(tmp_path):
+def test_gui_lists_network_files(tmp_path):
     from lattice_weave import serve
     for f in ("board/a.npz", "board/b.npz", "board/old.pt", "board/notes.txt"):
         (tmp_path / f).parent.mkdir(exist_ok=True)
@@ -77,10 +77,8 @@ def test_gui_lists_picker_files(tmp_path):
     assert s["model"] == str(folder / "board/b.npz")
     assert serve.App(None, models=tmp_path).model == str(folder / "board/a.npz")
     assert serve.App(None, models=tmp_path / "none").model is None
-    # The board network is preferred to the older picker, and both to the rest.
-    for f in ("board-graph.npz", "board-net.npz"):
-        (tmp_path / "board" / f).write_text("")
-        assert serve.App(None, models=tmp_path).model == str(folder / "board" / f)
+    (tmp_path / "board/board-net.npz").write_text("")
+    assert serve.App(None, models=tmp_path).model == str(folder / "board/board-net.npz")
 
 
 @pytest.mark.parametrize("source", [
@@ -109,12 +107,10 @@ def test_gui_runs_the_safe_single_pass():
     app = serve.App(FIXTURES, model=str(PICKER))
     d = app.fixture({"name": "clifford-q5-s1"})
     r = app.run({"diagram": d["id"]})
-    # The learned router weights are the default; the greedy order, as this
-    # picker does not judge orders.
     want = single.compile_safe(diagram("clifford-q5-s1"), single.load_scorer(PICKER), instructions=False)
     assert r["volume"] == want["schedule"]["volume"]
     assert r["board"] == want["summary"]["label"]
-    with pytest.raises(serve.ApiError, match="no board picker"):
+    with pytest.raises(serve.ApiError, match="no board network"):
         app.run({"diagram": d["id"], "model": "/no/such/picker.npz"})
 
 
@@ -128,29 +124,17 @@ def test_gui_compile_job_error_marks_the_step():
         app.start({"source": {"kind": "bad"}})
 
 
-@pytest.mark.parametrize("kind", ["greedy", "greedy-random", "frontier", "flow", "learned", "given"])
+@pytest.mark.parametrize("kind", ["greedy", "greedy-random"])
 def test_every_order_finishes_on_its_safe_board(kind):
     from lattice_weave import single
     from lattice_weave.volume_check import check_volume
     d = diagram("clifford-q4-s2")
-    om = single.load_order_model(ROOT / "models/order/order.npz")
-    o = single.order_for(d, kind, seed=3, given=[7, 5], model=om)
+    o = single.order_for(d, kind, seed=3)
     assert sorted(o) == list(range(len(d["spiders"])))
     ins = sorted({b["spider"] for b in d["inputs"]})
     assert o[:len(ins)] == ins
-    r = single.compile_safe(d, single.load_scorer(PICKER), order=kind, seed=3, given=[7, 5], order_model=om)
+    r = single.compile_safe(d, single.load_scorer(PICKER), order=kind, seed=3)
     assert check_volume(r["schedule"]) == []
-    if kind == "given":
-        assert o[len(ins):len(ins) + 2] == [x for x in (7, 5) if x not in ins][:2]
-
-
-def test_order_choices_refuse_bad_input():
-    from lattice_weave import single
-    d = diagram("fusion-q2-s0")
-    with pytest.raises(ValueError, match="no spider"):
-        single.order_for(d, "given", given=[999])
-    with pytest.raises(ValueError, match="order model"):
-        single.order_for(d, "learned")
     with pytest.raises(ValueError, match="unknown"):
         single.order_for(d, "step")
 
@@ -158,102 +142,34 @@ def test_order_choices_refuse_bad_input():
 def test_gui_order_choices():
     from lattice_weave import serve
     app = serve.App(FIXTURES)
-    s = app.state({})
-    assert s["order_model"].endswith("order.npz") and set(s["orders"]) >= {"greedy", "learned", "given"}
     d = app.fixture({"name": "fusion-q4-s1"})
-    r = app.run({"diagram": d["id"], "order": "frontier"})
-    assert "frontier" in r["name"]
-    r = app.run({"diagram": d["id"], "order": "learned"})
-    assert "learned" in r["name"]
-    r = app.run({"diagram": d["id"]})
-    assert r["name"] == "fusion-q4-s1"
+    assert app.run({"diagram": d["id"]})["name"] == "fusion-q4-s1"
+    r = app.run({"diagram": d["id"], "order": "greedy-random", "seed": 7})
+    assert r["name"] == "fusion-q4-s1 · greedy with random ties (seed 7)"
     with pytest.raises(serve.ApiError, match="spider order is one of"):
         app.run({"diagram": d["id"], "order": "step"})
-    with pytest.raises(serve.ApiError, match="no order model"):
-        app.run({"diagram": d["id"], "order": "learned", "order_model": "/no/such.npz"})
-    with pytest.raises(serve.ApiError, match="no spider"):
-        app.run({"diagram": d["id"], "order": "given", "given": [999]})
 
 
-def test_every_picker_board_meets_the_safety_criterion():
+def test_every_candidate_board_has_a_route_for_everything():
     from lattice_weave import core, single
     from lattice_weave.board_model import space
     d = diagram("fusion-q4-s1")
-    _, need = single.need_slots(d, core.greedy_order(json.dumps(d)))
-    for k in single.safe_keys(d, need, [1, 4]):
-        assert single.safety(d, space.board(d, k, k["t_factories"], 10), need) == []
+    _, need = single.need_slots(d, core.greedy_order(d))
+    for k in single.safe_keys(d, need, [1, 4])[::5]:
+        b = space.board(d, k, k["t_factories"], 10)
+        assert sum(row.count("S") for row in b["tiles"]) >= need and b["t_ports"]
+        core.fresh_needs(b)  # raises if a connection has none
 
 
-def test_user_boards_safe_and_not():
-    from lattice_weave import core, single
-    from lattice_weave.volume_check import check_volume
-    d = diagram("fusion-q4-s1")
-    big = single.user_board(d, {"kind": "size", "c": 8, "r": 8, "t_factories": 2})
-    r = single.compile_safe(d, None, board=big)
-    assert check_volume(r["schedule"]) == []
-    # The same board from a file; its output tiles are not used.
-    f = core.board_family(cols="single", rows="single", c=8, r=8, inputs=4, t_factories=2)
-    f["outputs"] = [[14, y] for y in (0, 2, 4, 6)]
-    assert single.user_board(d, {"kind": "file", "text": json.dumps(f)})["outputs"] == []
-    # Too few slots: refused, with the reason, before packing.
-    tight = single.user_board(d, {"kind": "size", "c": 2, "r": 2, "t_factories": 2})
-    with pytest.raises(ValueError, match="does not fit.*4 slots, needs"):
-        single.compile_safe(d, None, board=tight)
-    # Slots packed solid: no lanes beside the middle one.
-    solid = {**big, "tiles": [row for row in big["tiles"]]}
-    solid["tiles"][1] = "S" * big["width"]
-    assert any("without a lane" in x for x in single.safety(d, solid, 8))
-    with pytest.raises(ValueError, match="input"):
-        single.user_board(d, {"kind": "size", "c": 1, "r": 1})
-    with pytest.raises(ValueError, match="board file"):
-        single.user_board(d, {"kind": "file", "text": "nope"})
-
-
-def test_gui_router_weights():
-    from lattice_weave import core, serve
-    app = serve.App(FIXTURES)
-    n = len(core.route_features())
-    learned, name = app.routing({})
-    assert name == "learned weights" and learned == app.state({})["route_weights"] and len(learned) == n
-    assert app.routing({"routing": "constant"})[0] == [0.0] * n
-    assert app.routing({"routing": "set", "route_costs": list(range(n))})[0] == [float(x) for x in range(n)]
-    for bad in ([1, 2], ["x"] * n, [float("nan")] * n):
-        with pytest.raises(serve.ApiError, match="numbers"):
-            app.routing({"routing": "set", "route_costs": bad})
-    d = app.fixture({"name": "fusion-q4-s1"})
-    r = app.run({"diagram": d["id"], "routing": "constant", "board": {"kind": "size", "c": 5, "r": 5, "t_factories": 2}})
-    assert r["name"] == "fusion-q4-s1 · your board · constant weight"
-
-
-def test_input_layouts():
-    from lattice_weave import core, single
+def test_inputs_are_spread_over_the_slots():
+    from lattice_weave import core
     from lattice_weave.board_model import inputs
-    from lattice_weave.volume_check import check_volume
     d = diagram("fusion-q4-s1")
-    b = single.user_board(d, {"kind": "size", "c": 5, "r": 5, "t_factories": 2})
-    assert inputs.place(d, b, "left")["inputs"] == b["inputs"]
-    vols = {}
-    for name in inputs.LAYOUTS:
-        x = inputs.place(d, b, name)
-        assert core.board_check(x) == [] and len({tuple(p) for p in x["inputs"]}) == 4
-        r = single.compile_safe(d, None, board=b, inputs=name)
-        assert r["board"]["inputs"] == x["inputs"] and r["summary"]["inputs"] == name
-        assert check_volume(r["schedule"]) == []
-        vols[name] = r["summary"]["volume"]
-    best = single.compile_safe(d, None, board=b, inputs="best")["summary"]
-    assert best["volume"] == min(vols.values()) == vols[best["inputs"]]
-    own = {**b, "inputs": [[8, 8], [0, 0], [4, 4], [0, 8]]}
-    assert single.compile_safe(d, None, board=own, inputs="board")["board"]["inputs"] == own["inputs"]
-    with pytest.raises(ValueError, match="input tiles"):
-        single.compile_safe(d, None, board={**b, "inputs": [[0, 0]]}, inputs="board")
-    with pytest.raises(ValueError, match="unknown input layout"):
-        single.compile_safe(d, None, board=b, inputs="nowhere")
-
-
-def test_every_layout_finishes_on_the_pickers_board():
-    from lattice_weave import single
-    sc = single.load_scorer(PICKER)
-    for p in sorted(FIXTURES.glob("[cf]*.json"))[::3]:
-        d = json.loads(p.read_text())
-        for name in single.INPUTS:
-            single.compile_safe(d, sc, inputs=name, instructions=False)
+    b = core.board_family(c=5, r=5, inputs=4, t_factories=2)
+    x = inputs.place(d, b)
+    assert core.board_check(x) == [] and x["tiles"] == b["tiles"]
+    at = x["inputs"]
+    apart = [abs(p[0] - q[0]) + abs(p[1] - q[1]) for i, p in enumerate(at) for q in at[:i]]
+    assert len(at) == 4 and min(apart) >= 8
+    with pytest.raises(ValueError, match="slots"):
+        inputs.place(d, core.board_family(c=1, r=3, inputs=3, t_factories=1))

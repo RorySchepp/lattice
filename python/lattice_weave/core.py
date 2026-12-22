@@ -2,8 +2,7 @@
 diagrams and schedules as dicts, as in their files (docs/formats.md).
 
 ``single.compile_safe`` is the whole compile; ``pack`` here is its last
-step, one spider order on one board (or several of each, the smallest
-volume kept)."""
+step, one spider order on one board."""
 
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from .schedule import schedule_file
 Json = dict[str, Any]
 
 T_CHOICES = (1, 2, 4, 8, 16)
-"""The T factory counts a board picker chooses among."""
+"""The T factory counts the board network chooses among."""
 
 SAFE_SPARE = 1
 """Slots a board needs beyond the order's width."""
@@ -31,10 +30,6 @@ def board_check(board: Json | str) -> list[str]:
     return _core.board_check(_text(board))
 
 
-def board_render(board: Json | str) -> str:
-    return _core.board_render(_text(board))
-
-
 def board_family(**spec: Any) -> Json:
     """A board of the family: cols, rows ("single" or "paired"), c, r,
     inputs, t_factories, period (steps per T state). Its outputs are free:
@@ -42,43 +37,25 @@ def board_family(**spec: Any) -> Json:
     return json.loads(_core.board_family(json.dumps(spec)))
 
 
-def pack(diagram: Json | str, boards: list[Json | str], orders: list[list[int]],
-         instructions: bool = True, max_steps: int = 0, route_costs: list[float] | None = None,
-         threads: int = 0, prune: bool = True, proof_only: bool = False) -> Json:
-    """Pack the diagram on every board with every order (spider ids;
-    any left out come last), in parallel threads (0: one per core), and keep the smallest
-    volume (ties: fewer steps, fewer cells, then the earlier board and
-    order). A pack always finishes on a board with ``SAFE_SPARE`` slots more
-    than the order's width.
+def pack(diagram: Json | str, board: Json | str, order: list[int], instructions: bool = True,
+         max_steps: int = 0, proof_only: bool = False) -> Json:
+    """The schedule of the diagram packed on the board in the order (spider
+    ids; any left out come last). A pack always finishes on a board with
+    ``SAFE_SPARE`` slots more than the order's width; otherwise ValueError
+    says why not.
 
-    ``route_costs``: the router's cell costs, one weight per
-    ``route_features()`` (None: the built-in learned ones). ``max_steps``:
-    give up above that many steps. ``prune``: a pack stops once it cannot
-    beat the best so far. ``proof_only``: only the routes of the proof
-    (``fresh_needs``), a test of the guarantee. ``instructions=False`` skips
-    the schedule writer (faster, for loops that only want the volume).
-
-    Returns ``{"board": index, "schedule", "jobs"}``: ``jobs`` lists each
-    pack's board index, volume, steps and error. Raises ValueError when
-    nothing packs."""
-    r = json.loads(_core.pack(_text(diagram), [_text(b) for b in boards], orders, max_steps,
-                              None if route_costs is None else [float(x) for x in route_costs],
-                              threads, prune, proof_only))
-    if r["volume"] is None:
-        why = "; ".join(sorted({j["error"] for j in r["jobs"] if j["error"]})[:3])
-        raise ValueError(f"packing failed ({why})")
-    sch = schedule_file(r["volume"]) if instructions else r["volume"]
-    return {"board": r["best"] // len(orders), "schedule": sch, "jobs": r["jobs"]}
-
-
-def route_features() -> list[str]:
-    """The cell features ``route_costs`` weighs, in order (each 0..1)."""
-    return _core.route_features()
+    ``max_steps``: give up above that many steps. ``proof_only``: only the
+    routes of the proof (``fresh_needs``), a test of the guarantee.
+    ``instructions=False`` skips the schedule writer (faster, for loops that
+    only want the volume)."""
+    volume = json.loads(_core.pack(_text(diagram), _text(board), [int(x) for x in order], max_steps, proof_only))
+    return schedule_file(volume) if instructions else volume
 
 
 def greedy_order(diagram: Json | str, seed: int | None = None) -> list[int]:
-    """The greedy spider order, fixed before packing: inputs first, then the spider that adds the fewest open spiders (``seed``: ties
-    broken at random)."""
+    """The greedy spider order, fixed before packing: inputs first, then
+    the spider that adds the fewest open spiders (``seed``: ties broken at
+    random)."""
     return _core.greedy_order(_text(diagram), seed)
 
 

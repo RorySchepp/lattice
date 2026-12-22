@@ -1,10 +1,8 @@
 """``weave``, the Lattice Weave command line.
 
     weave place DIAGRAM [-o SCHEDULE] [--viz PAGE] [--check]
-                [--order greedy|auto|frontier|...] [--given 3,0,1,...] [--board FILE]
+                [--order greedy|greedy-random] [--seed N]
     weave viz SCHEDULE [SCHEDULE] -o PAGE
-    weave board check FILE...
-    weave board show FILE
     weave serve [--port 8765] [--open]
     weave bench [--set fixtures|scale|all] [-o RESULTS]
 
@@ -21,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import core, models, single
+from . import models, single
 from .pages import layers_page
 
 
@@ -35,23 +33,10 @@ def _write(path: str, text: str) -> None:
 
 def compile_file(diagram: str, a: argparse.Namespace) -> dict:
     """Compile a diagram (JSON text) with the options of ``_compile_options``."""
-    d = json.loads(diagram)
-    board = single.user_board(d, {"kind": "file", "text": _read(a.board)}) if a.board else None
-    scorer = None
-    if board is None:
-        path = models.default(models.BOARD, a.model)
-        if not path:
-            raise ValueError("no board picker file: give one with --model")
-        scorer = single.load_scorer(path)
-    given = [int(x) for x in a.given.split(",")] if a.given else None
-    order = "given" if given else a.order
-    path = models.default(models.ORDER, a.order_model) if order == "learned" else None
-    costs = None
-    if a.route_costs:
-        from .route_costs import load
-        costs = load(a.route_costs)
-    return single.compile_safe(d, scorer, a.period, costs, order=order, seed=a.seed, given=given, board=board,
-                               order_model=single.load_order_model(path) if path else None, inputs=a.inputs)
+    path = models.default(a.model)
+    if not path:
+        raise ValueError("no board network file: give one with --model")
+    return single.compile_safe(diagram, single.load_scorer(path), a.period, order=a.order, seed=a.seed)
 
 
 def check_schedule(sch: dict) -> tuple[list[str], tuple[str, str]]:
@@ -70,8 +55,6 @@ def cmd_place(a: argparse.Namespace) -> int:
         _write(a.output, json.dumps(sch) + "\n")
     if a.lli:
         _write(a.lli, "\n".join(sch["instructions"]) + "\n")
-    if a.board_out:
-        _write(a.board_out, json.dumps(board) + "\n")
     if a.viz:
         _write(a.viz, layers_page([(Path(a.diagram).name, sch)]))
     findings, replay = check_schedule(sch) if a.check else (None, None)
@@ -82,7 +65,7 @@ def cmd_place(a: argparse.Namespace) -> int:
                           "summary": summary, "findings": findings, "replay": replay}))
         return int(bad)
     print(f"{a.diagram}: volume {sch['volume']}, {sch['steps']} steps "
-          f"({summary['order'].removesuffix(' (fixed)')}; {summary['label']}; {sch['operations']} operations; {secs:.1f} s)")
+          f"({summary['order']}; {summary['label']}; {sch['operations']} operations; {secs:.1f} s)")
     if findings is not None:
         print(f"  checker: {len(findings)} findings" + (f" (first: {findings[0]})" if findings else ""))
         print(f"  replay: {replay[1]}")
@@ -100,27 +83,9 @@ def cmd_viz(a: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_board(a: argparse.Namespace) -> int:
-    bad = 0
-    for f in a.files if a.what == "check" else a.files[:1]:
-        text = _read(f)
-        try:
-            problems = core.board_check(text)
-        except ValueError as e:
-            problems = [str(e)]
-        if a.what == "show" and not problems:
-            print(core.board_render(text), end="")
-        for p in problems:
-            print(f"{f}: {p}")
-        if a.what == "check" and not problems:
-            print(f"{f}: ok")
-        bad += bool(problems)
-    return 1 if bad else 0
-
-
 def cmd_serve(a: argparse.Namespace) -> int:
     from .serve import serve
-    serve(a.port, a.examples, a.open, a.model, a.models, a.order_model)
+    serve(a.port, a.examples, a.open, a.model, a.models)
     return 0
 
 
@@ -130,17 +95,10 @@ def cmd_bench(a: argparse.Namespace) -> int:
 
 
 def _compile_options(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--order", default="greedy", choices=[k for k in single.ORDERS if k != "given"],
-                   help="the spider order (default greedy; auto: a network trained on orders chooses it with the board)")
-    p.add_argument("--given", metavar="IDS", help="a spider priority list, comma-separated (overrides --order)")
+    p.add_argument("--order", default="greedy", choices=list(single.ORDERS), help="the spider order (default greedy)")
     p.add_argument("--seed", type=int, default=1, help="for --order greedy-random")
-    p.add_argument("--board", metavar="FILE", help="pack on this board (lattice-board) instead of the picker's choice")
-    p.add_argument("--inputs", default="spread", choices=[*single.INPUTS, "board"],
-                   help="where the inputs go (best: packs each layout; board: the board file's own; default spread)")
     p.add_argument("--period", type=int, default=10, help="steps a T factory takes per state (default 10)")
-    p.add_argument("--model", metavar="FILE", help="board picker (.npz; default: the repository's)")
-    p.add_argument("--order-model", metavar="FILE", help="for --order learned (.npz; default: the repository's)")
-    p.add_argument("--route-costs", metavar="FILE", help="router weights (default: the built-in learned ones)")
+    p.add_argument("--model", metavar="FILE", help="board network (.npz; default: the repository's)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -152,7 +110,6 @@ def main(argv: list[str] | None = None) -> int:
     _compile_options(p)
     p.add_argument("-o", "--output", help="write the schedule (JSON) here")
     p.add_argument("--lli", help="write the instruction list (text) here")
-    p.add_argument("--board-out", help="write the board here")
     p.add_argument("--viz", help="write a viewer page here")
     p.add_argument("--check", action="store_true", help="run the volume checker and the replay")
     p.add_argument("--json", action="store_true", help="print a JSON summary")
@@ -163,22 +120,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", default="view.html")
     p.set_defaults(fn=cmd_viz)
 
-    p = sub.add_parser("board", help="check or show board files")
-    p.add_argument("what", choices=["check", "show"])
-    p.add_argument("files", nargs="+")
-    p.set_defaults(fn=cmd_board)
-
     p = sub.add_parser("serve", help="the GUI in the browser (http://127.0.0.1:PORT/)")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--examples", help="directory of example diagrams (default: the repository's fixtures)")
     p.add_argument("--open", action="store_true", help="open the page in the default browser")
     p.add_argument("--models", metavar="DIR",
-                   help="folder whose board folder holds the board picker files (.npz) the page lists "
+                   help="folder whose board folder holds the board network files (.npz) the page lists "
                    "(default: the repository's models)")
-    p.add_argument("--model", metavar="FILE", help="the board picker selected at the start: a path, or a "
-                   "file name in the models folder's board folder (default: board-graph.npz)")
-    p.add_argument("--order-model", metavar="FILE", help="the same for the learned spider order, in the order "
-                   "folder (default: order.npz)")
+    p.add_argument("--model", metavar="FILE", help="the board network selected at the start: a path, or a "
+                   "file name in the models folder's board folder (default: board-net.npz)")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("bench", help="compile the benchmark diagrams, check them and report")

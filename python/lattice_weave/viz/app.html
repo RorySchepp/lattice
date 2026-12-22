@@ -51,14 +51,12 @@ button.name::after { content: "›"; display: inline-block; margin-left: 6px; co
 .chip.error ~ .prog { color: var(--bad); }
 .opts { grid-column: 2 / 4; display: none; gap: 6px; padding: 5px 0 6px; }
 .step.open .opts { display: grid; }
-.opts > div:not([hidden]):not(.weights):not(.row) { display: grid; gap: 6px; }
+.opts > div:not([hidden]) { display: grid; gap: 6px; }
 .pane { display: none !important; } .pane.on { display: grid !important; }
 .f { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 8px; align-items: center; }
 .f > label { color: var(--ink-2); font-size: 11.5px; } .f > input:nth-of-type(n+2) { grid-column: 2; }
 label.check { display: flex; gap: 6px; align-items: center; }
 .seed { display: flex; gap: 6px; } .seed input { flex: 1; min-width: 84px; }
-.weights { display: grid; grid-template-columns: minmax(0, 1fr) 76px; gap: 4px 8px; align-items: center; } .weights[hidden] { display: none; }
-.weights label { color: var(--ink-2); font-size: 11px; }
 .schedules { border-top: 1px solid var(--rule); margin-top: 6px; padding-bottom: 8px; }
 .runs { list-style: none; margin: 0; padding: 0; }
 .runs li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 8px; padding: 4px 14px; align-items: center; }
@@ -121,27 +119,12 @@ h q[2];
       </div></section>
     <section class="step" data-step="width"><span class="chip" id="chip-width"></span><span class="name" style="line-height:24px">Width</span>
       <div class="prog" id="prog-width"></div></section>
-    <section class="step" data-step="board"><span class="chip" id="chip-board"></span><button class="name" data-open aria-expanded="false">Board</button><select id="board-kind" aria-label="Board">
-      <option value="learned" selected>Learned</option>
-      <option value="size">Set size</option>
-      <option value="file">Board file</option>
-    </select>
+    <section class="step" data-step="board"><span class="chip" id="chip-board"></span><button class="name" data-open aria-expanded="false">Board</button>
       <div class="prog" id="prog-board"></div><div class="opts">
-        <div id="board-learned"><div class="f"><label for="m-path">Model</label><select id="m-path"></select><input type="text" id="m-path-other" hidden placeholder="/path/to/board-graph.npz" aria-label="Path of another board picker"></div></div>
-        <div id="board-size" hidden><div class="f"><label for="b-c">Slot columns</label><input type="number" id="b-c" value="6" min="1" max="64"><label for="b-r">Slot rows</label><input type="number" id="b-r" value="6" min="1" max="64" style="grid-column:2"><label for="b-t">T factories</label><input type="number" id="b-t" value="4" min="1" max="32">
-          <label for="b-cols">Columns</label><select id="b-cols"><option>single</option><option>paired</option></select><label for="b-rows">Rows</label><select id="b-rows"><option>single</option><option>paired</option></select></div></div>
-        <div id="board-file-row" hidden><input type="file" id="board-file" accept=".json" aria-label="Board file"></div>
-        <div class="f"><label for="inputs">Inputs</label><select id="inputs"></select></div>
+        <div class="f"><label for="m-path">Network</label><select id="m-path"></select><input type="text" id="m-path-other" hidden placeholder="/path/to/board-net.npz" aria-label="Path of another board network"></div>
       </div></section>
-    <section class="step" data-step="pack"><span class="chip" id="chip-pack"></span><button class="name" data-open aria-expanded="false">Pack</button><select id="route-kind" aria-label="Router weights">
-      <option value="learned" selected>Learned</option>
-      <option value="set">Set weights</option>
-      <option value="constant">Constant</option>
-    </select>
-      <div class="prog" id="prog-pack"></div><div class="opts">
-        <div id="route-learned"><div class="f"><label for="w-path">Model</label><select id="w-path"></select><input type="text" id="w-path-other" hidden placeholder="/path/to/route.json" aria-label="Path of other router weights"></div></div>
-        <div id="route-set" class="weights" hidden></div>
-      </div></section>
+    <section class="step" data-step="pack"><span class="chip" id="chip-pack"></span><span class="name" style="line-height:24px">Pack</span>
+      <div class="prog" id="prog-pack"></div></section>
     <section class="step" data-step="check"><span class="chip" id="chip-check"></span><span class="name" style="line-height:24px">Check</span><input type="checkbox" id="auto-check" checked aria-label="Check the schedule">
       <div class="prog" id="prog-check"></div></section>
     <div class="schedules">
@@ -184,7 +167,7 @@ function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const setOpen = (step, open) => { step.classList.toggle("open", open); step.querySelector("[data-open]").setAttribute("aria-expanded", open); };
 document.querySelectorAll("[data-open]").forEach((b) => { const s = b.closest(".step"); b.onclick = () => setOpen(s, !s.classList.contains("open")); });
 // A choice that needs settings of its own opens its row.
-const NEEDS = ["c-example", "c-qasm", "c-random", "c-file", "greedy-random", "size", "file", "set"];
+const NEEDS = ["c-example", "c-qasm", "c-random", "c-file", "greedy-random"];
 document.querySelectorAll(".step > select").forEach((el) => el.addEventListener("change", () => { if (NEEDS.includes(el.value)) setOpen(el.closest(".step"), true); }));
 const circPane = () => $("source").value;
 $("source").addEventListener("change", () => {
@@ -220,12 +203,6 @@ const modelPath = (id) => {
 async function refresh() {
   S = { ...S, ...(await api("state")) };
   fillModels("m-path", S.model_files, S.model);
-  fillModels("w-path", S.route_files, S.route_model);
-  if (!$("inputs").options.length) for (const [k, t] of Object.entries(S.inputs)) $("inputs").add(new Option(t, k));
-  if (!$("route-set").children.length) {
-    $("route-set").innerHTML = S.route_features.map((n, i) => `<label for="w-${i}">${esc(n.replaceAll("_", " "))}</label>` +
-      `<input type="number" step="any" id="w-${i}" value="${S.route_weights ? +S.route_weights[i].toFixed(3) : 0}">`).join("");
-  }
   const f = $("fixture");
   if (!f.options.length) {
     f.innerHTML = S.fixtures.map((n) => `<option>${esc(n)}</option>`).join("");
@@ -269,45 +246,6 @@ function orderArgs() {
   return a;
 }
 
-// ---------------------------------------------------------------- board
-let boardFile = null;  // the text of the board file
-$("board-file").onchange = async (e) => { const f = e.target.files[0]; boardFile = f ? await f.text() : null; };
-function showBoard() {
-  const v = $("board-kind").value;
-  // A board file can keep its own input tiles.
-  const own = $("inputs").querySelector('[value="board"]');
-  if (v === "file" && !own) { $("inputs").add(new Option("From the file", "board"), 0); $("inputs").value = "board"; }
-  if (v !== "file" && own) { const was = $("inputs").value === "board"; own.remove(); if (was) $("inputs").value = "spread"; }
-  $("board-learned").hidden = v !== "learned"; $("board-size").hidden = v !== "size"; $("board-file-row").hidden = v !== "file";
-}
-$("board-kind").onchange = showBoard; showBoard();
-function boardArgs() {
-  const v = $("board-kind").value;
-  if (v === "learned") return { model: modelPath("m-path") };
-  if (v === "file") {
-    if (!boardFile) throw new Error("Choose a board file first.");
-    return { board: { kind: "file", text: boardFile } };
-  }
-  return { board: { kind: "size", c: +$("b-c").value, r: +$("b-r").value, t_factories: +$("b-t").value, cols: $("b-cols").value, rows: $("b-rows").value } };
-}
-
-// ---------------------------------------------------------------- router
-function showRoute() {
-  const v = $("route-kind").value;
-  $("route-learned").hidden = v !== "learned"; $("route-set").hidden = v !== "set";
-}
-$("route-kind").onchange = showRoute; showRoute();
-function routeArgs() {
-  const v = $("route-kind").value, a = { routing: v };
-  if (v === "learned" && $("w-path").value) a.route_model = modelPath("w-path");
-  if (v === "set") {
-    const w = S.route_features.map((_, i) => $(`w-${i}`).value.trim());
-    if (w.some((x) => x === "" || !Number.isFinite(+x))) throw new Error("Give every router weight a number.");
-    a.route_costs = w.map(Number);
-  }
-  return a;
-}
-
 // ---------------------------------------------------------------- progress
 const STATE_TEXT = { pending: "", running: "working", waiting: "waiting", done: "done", skipped: "skipped", error: "failed" };
 function showProgress(steps) {
@@ -326,7 +264,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   resetProgress(); $("took").textContent = "";
   const t0 = performance.now();
-  const args = { source: circuitSource(), ...boardArgs(), inputs: $("inputs").value, ...orderArgs(), ...routeArgs(), check: $("auto-check").checked };
+  const args = { source: circuitSource(), model: modelPath("m-path"), ...orderArgs(), check: $("auto-check").checked };
   const { job } = await api("start", args);
   let p;
   for (;;) {

@@ -2,8 +2,8 @@
 //!
 //! Every function takes and returns JSON text (the repository's file
 //! formats), so the Python side (`lattice_weave.core`) is a thin layer and
-//! a learning loop can call the packer many times without files. Long
-//! calls release the GIL.
+//! training can call the packer many times without files. Long calls
+//! release the GIL.
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 use lattice_weave::board::FACTORY_PERIOD;
 use lattice_weave::diagram::Diagram;
 use lattice_weave::generate::{self, FamilySpec, Pattern};
-use lattice_weave::volume::{pack_all, PackOptions, DEFAULT_ROUTE_COSTS, ROUTE_FEATURES};
+use lattice_weave::onepass;
+use lattice_weave::volume::PackOptions;
 use lattice_weave::Board;
 
 fn err(e: impl ToString) -> PyErr {
@@ -49,12 +50,6 @@ fn board_check(board: &str) -> PyResult<Vec<String>> {
     Ok(b.validate().iter().map(|v| v.to_string()).collect())
 }
 
-/// The board as text, one row per line.
-#[pyfunction]
-fn board_render(board: &str) -> PyResult<String> {
-    Ok(Board::from_json(board).map_err(err)?.render())
-}
-
 /// A board of the family: `spec` is JSON with cols, rows (single or
 /// paired), c, r, inputs, t_factories and period (steps per T state).
 #[pyfunction]
@@ -71,25 +66,6 @@ fn board_family(spec: &str) -> PyResult<String> {
     })
     .map_err(err)?;
     Ok(b.to_json())
-}
-
-/// Router costs: one finite weight per feature (`None`: the default
-/// weights, [`DEFAULT_ROUTE_COSTS`]).
-fn check_costs(c: Option<Vec<f64>>) -> PyResult<[f64; 7]> {
-    let Some(c) = c else {
-        return Ok(DEFAULT_ROUTE_COSTS);
-    };
-    if let Some(x) = c.iter().find(|x| !x.is_finite()) {
-        return Err(err(format!("route_costs must be finite numbers, not {x}")));
-    }
-    c.as_slice().try_into().map_err(|_| {
-        err(format!(
-            "route_costs needs {} weights ({}), not {}",
-            ROUTE_FEATURES.len(),
-            ROUTE_FEATURES.join(", "),
-            c.len()
-        ))
-    })
 }
 
 /// The greedy spider order, fixed before packing
@@ -175,97 +151,40 @@ fn fresh_route(
     .to_string())
 }
 
-/// The names of the cell features `route_costs` weighs, in order.
+/// Pack one board in one order (spider ids; any left out come last). Returns
+/// the pack as a lattice-schedule without instructions. ValueError: why it
+/// did not pack.
 #[pyfunction]
-fn route_features() -> Vec<&'static str> {
-    ROUTE_FEATURES.to_vec()
-}
-
-/// Pack every board with every order, in parallel, and keep the smallest
-/// volume (ties: fewer steps, fewer cells, then the earlier job; jobs run
-/// board by board, each board's orders in turn). `boards` are board files,
-/// `orders` lists of spider ids (any left out come last). With `prune`, a pack stops once it cannot
-/// beat the best volume so far (its error then starts "over the volume to
-/// beat"). Returns JSON: `{"best": job index or null, "volume": the best
-/// pack as a lattice-schedule without instructions or null, "jobs":
-/// [{"board", "volume", "steps", "error"}]}`.
-#[pyfunction]
-#[pyo3(signature = (diagram, boards, orders, max_steps=0, route_costs=None, threads=0, prune=true, proof_only=false))]
-#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (diagram, board, order, max_steps=0, proof_only=false))]
 fn pack(
     py: Python<'_>,
     diagram: &str,
-    boards: Vec<String>,
-    orders: Vec<Vec<u32>>,
+    board: &str,
+    order: Vec<u32>,
     max_steps: u32,
-    route_costs: Option<Vec<f64>>,
-    threads: usize,
-    prune: bool,
     proof_only: bool,
 ) -> PyResult<String> {
     let d = Diagram::from_json(diagram).map_err(err)?;
-    let bs: Vec<Board> = boards
-        .iter()
-        .map(|t| Board::from_json(t))
-        .collect::<Result<_, _>>()
-        .map_err(err)?;
-    for b in &bs {
-        if let Some(p) = b.validate().first() {
-            return Err(err(format!("a board is invalid: {p}")));
-        }
+    let b = Board::from_json(board).map_err(err)?;
+    if let Some(p) = b.validate().first() {
+        return Err(err(format!("the board is invalid: {p}")));
     }
     let o = PackOptions {
         max_steps,
-        route_costs: check_costs(route_costs)?,
         proof_only,
-        ..PackOptions::default()
     };
-    let jobs: Vec<(&Board, &[u32])> = bs
-        .iter()
-        .flat_map(|b| orders.iter().map(move |o| (b, o.as_slice())))
-        .collect();
-    let threads = if threads == 0 {
-        std::thread::available_parallelism().map_or(1, |n| n.get())
-    } else {
-        threads
-    };
-    let res = py.detach(|| pack_all(&d, &jobs, &o, threads, prune));
-    let best = res
-        .iter()
-        .enumerate()
-        .filter_map(|(i, r)| {
-            let p = r.as_ref().ok()?;
-            Some(((p.volume, p.steps, p.cells_used, i), p))
-        })
-        .min_by_key(|x| x.0)
-        .map(|(k, p)| (k.3, p));
-    let n = orders.len().max(1);
-    let rows: Vec<Value> = res
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            json!({
-                "board": i / n,
-                "volume": r.as_ref().ok().map(|p| p.volume),
-                "steps": r.as_ref().ok().map(|p| p.steps),
-                "error": r.as_ref().err(),
-            })
-        })
-        .collect();
-    let volume = match best {
-        Some((i, p)) => p.to_json(&bs[i / n].to_json(), diagram).map_err(err)?,
-        None => Value::Null,
-    };
-    Ok(json!({"best": best.map(|b| b.0), "volume": volume, "jobs": rows}).to_string())
+    let p = py
+        .detach(|| onepass::pack(&d, &b, &order, &o))
+        .map_err(|e| err(format!("packing failed ({e})")))?;
+    let volume = p.to_json(&b.to_json(), diagram).map_err(err)?;
+    Ok(volume.to_string())
 }
 
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(board_check, m)?)?;
-    m.add_function(wrap_pyfunction!(board_render, m)?)?;
     m.add_function(wrap_pyfunction!(board_family, m)?)?;
     m.add_function(wrap_pyfunction!(pack, m)?)?;
-    m.add_function(wrap_pyfunction!(route_features, m)?)?;
     m.add_function(wrap_pyfunction!(greedy_order, m)?)?;
     m.add_function(wrap_pyfunction!(order_width, m)?)?;
     m.add_function(wrap_pyfunction!(fresh_needs, m)?)?;

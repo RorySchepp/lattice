@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Viewer acceptance: schedules of every example diagram (on the board
-# the picker chooses, on a large fixed board, two side by side) open in the
+# the network chooses, on a large fixed board, two side by side) open in the
 # layer viewer and replay every step in every view without errors; the 3D
 # viewer opens a few. Needs the package installed (pip install -e .) and
 # node with playwright.
@@ -28,24 +28,20 @@ for d in "$F"/*.json; do
   pages+=("$out/$name.html")
 done
 printf '%s\0' "${fixtures[@]}" | xargs -0 -P "$jobs" -I{} bash -euo pipefail -c 'one "$1" "$2"' _ {} "$out"
-# Large: a fixed 66x49 board, 59 spiders, 509 wires.
-python3 - "$F/bench20-clifford.json" "$out/big-board.json" <<'PY'
+# On fixed boards: a large one (66x49, 59 spiders, 509 wires), and one to show
+# side by side with the network's for the same circuit.
+python3 - "$F" "$out" <<'PY'
 import json, sys
 from lattice_weave import core
-d = json.load(open(sys.argv[1]))
-b = core.board_family(c=30, r=20, inputs=len(d["inputs"]), t_factories=4)
-json.dump(b, open(sys.argv[2], "w"))
+from lattice_weave.board_model import inputs
+for name, out, c, r, t in (("bench20-clifford", "big", 30, 20, 4), ("fusion-q4-s0", "cmp-b", 8, 8, 2)):
+    d = json.load(open(f"{sys.argv[1]}/{name}.json"))
+    b = inputs.place(d, core.board_family(c=c, r=r, inputs=len(d["inputs"]), t_factories=t))
+    json.dump(core.pack(d, b, core.greedy_order(d)), open(f"{sys.argv[2]}/{out}.json", "w"))
 PY
-weave place "$F/bench20-clifford.json" --board "$out/big-board.json" -o "$out/big.json" >/dev/null
 weave viz "$out/big.json" -o "$out/big.html" >/dev/null
-pages+=("$out/big.html")
-# Two schedules of one circuit side by side: on the picker's board and on a fixed one.
-python3 -c "
-import json; from lattice_weave import core
-json.dump(core.board_family(c=8, r=8, inputs=4, t_factories=2), open('$out/square-board.json', 'w'))"
-weave place "$F/fusion-q4-s0.json" --board "$out/square-board.json" -o "$out/cmp-b.json" >/dev/null
 weave viz "$out/fusion-q4-s0.json" "$out/cmp-b.json" -o "$out/compare.html" >/dev/null
-pages+=("$out/compare.html")
+pages+=("$out/big.html" "$out/compare.html")
 # Pages in parallel, a few per browser; xargs fails if any check does.
 printf '%s\0' "${pages[@]}" | xargs -0 -P "$jobs" -n 6 node "$root/tools/check.js"
 # The GUI: a few compiles through all eight steps, with live progress.

@@ -38,10 +38,9 @@ def scorer(path: str) -> Any:
 
 
 def pack(d: Json, text: str, key: Json, order: list[int], period: int, max_steps: int = 0) -> Json:
-    """The one-pass packer's schedule, inputs spread (the GUI's defaults)."""
+    """The one-pass packer's schedule, as the compile makes it."""
     b = space.board(d, key, key["t_factories"], period)
-    return core.pack(text, [inputs.place(d, b, "spread")], [order], instructions=False, threads=1,
-                     max_steps=max_steps)["schedule"]
+    return core.pack(text, inputs.place(d, b), order, instructions=False, max_steps=max_steps)
 
 
 def pack_all(d: Json, order: list[int], keys: list[Json], period: int, first: int | None) -> list[Json]:
@@ -68,10 +67,6 @@ def safe(d: Json, order: list[int], period: int) -> list[Json]:
     return single.safe_keys(d, single.need_slots(d, order)[1], t, period)
 
 
-def predict(s: Any, d: Json, keys: list[Json], period: int, order: list[int]) -> list[float]:
-    return s.predict(d, keys, period, order) if getattr(s, "reads_order", False) else s.predict(d, keys, period)
-
-
 def start(job: Json, o: Json) -> Json:
     """Round 0 of one circuit."""
     d = circuits.diagram(job)
@@ -79,7 +74,7 @@ def start(job: Json, o: Json) -> Json:
     order = core.greedy_order(d)
     keys = safe(d, order, o["period"])
     if o["first"]:
-        y = predict(scorer(o["first"]), d, keys, o["period"], order)
+        y = scorer(o["first"]).predict(d, keys, o["period"], order)
     else:
         y = [k["width"] * k["height"] + FACTORY_TILES * k["t_factories"] for k in keys]
     rank = sorted(range(len(keys)), key=lambda i: y[i])
@@ -96,7 +91,7 @@ def more(job: Json, o: Json) -> Json:
     """A later round of one circuit: the boards the network likes best."""
     d, order, period = job["diagram"], job["order"], o["period"]
     keys = safe(d, order, period)
-    y = predict(scorer(o["model"]), d, keys, period, order)
+    y = scorer(o["model"]).predict(d, keys, period, order)
     done = {tuple(b[k] for k in KEY) for b in job["boards"]}
     top = [keys[i] for i in sorted(range(len(keys)), key=lambda i: y[i])[:o["top"]]]
     new = [k for k in top if tuple(k[x] for x in KEY) not in done]

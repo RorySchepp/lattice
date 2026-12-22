@@ -37,10 +37,8 @@ def test_every_volume_is_right(path):
         need = core.order_width(d, order) + core.SAFE_SPARE
         for i, b in enumerate(boards(d, need, 2 if core.needs_t(d) else 0)):
             for proof in (False, True):
-                for costs in (None, [0.0] * 7) if not proof else (None,):
-                    s = core.pack(d, [b], [order], instructions=False, proof_only=proof,
-                                  route_costs=costs)["schedule"]
-                    assert check_volume(s) == [], (i, proof, costs)
+                s = core.pack(d, b, order, instructions=False, proof_only=proof)
+                assert check_volume(s) == [], (i, proof)
 
 
 def test_too_few_slots_is_said():
@@ -48,4 +46,4 @@ def test_too_few_slots_is_said():
     order = core.greedy_order(d)
     small = core.board_family(c=1, r=len(d["inputs"]), inputs=len(d["inputs"]), t_factories=2)
     with pytest.raises(ValueError, match="too few slots"):
-        core.pack(d, [small], [order])
+        core.pack(d, small, order)

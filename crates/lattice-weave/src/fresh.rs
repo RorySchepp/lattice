@@ -4,7 +4,7 @@
 //! over the lanes makes one connection: a wire to another column, a T or S
 //! state, or the column's own turn to the other orientation.
 //!
-//! A column's orientation is one bit (its frame, see [`crate::place`]): it
+//! A column's orientation is one bit (its frame, see [`crate::volume`]): it
 //! fixes the axis its side links leave along, y for 0 and x for 1. A link
 //! at a column's side always has frame 0, turns inside a layer keep the
 //! frame, and a step between layers flips it exactly when the path arrives

@@ -51,7 +51,7 @@ async function compile(page, label, setup) {
   await page.waitForFunction(() => document.querySelectorAll("#fixture option").length > 0);
   let bad = 0;
   // Each step's own settings open by its name; the circuit's by its choice.
-  for (const k of ["zx", "order", "board", "pack"]) {
+  for (const k of ["zx", "order", "board"]) {
     const opts = page.locator(`[data-step="${k}"] .opts`);
     if (await opts.isVisible()) { console.log(`FAIL the ${k} step starts open`); bad++; }
     await page.click(`[data-step="${k}"] [data-open]`);
@@ -65,28 +65,18 @@ async function compile(page, label, setup) {
   await page.selectOption("#source", "c-random");
   const seedW = (await page.locator("#r-s").boundingBox()).width;
   if (seedW < 80) { console.log(`FAIL the circuit's seed box is ${seedW} px wide`); bad++; }
-  for (const id of ["b-kind", "routing", "s-fin", "b-t-mode", "rt-path", "st-path"]) {
+  for (const id of ["board-kind", "route-kind", "inputs", "w-path"]) {
     if (await page.locator(`#${id}`).count()) { console.log(`FAIL the page still has #${id}`); bad++; }
   }
   await page.selectOption("#source", "c-example");
-  // White, not off-white, and the learned choices first.
+  // White, not off-white, and the greedy order first.
   const bg = await page.evaluate(() => ["body", "aside"].map((q) => getComputedStyle(document.querySelector(q)).backgroundColor));
   if (bg.some((c) => c !== "rgb(255, 255, 255)")) { console.log(`FAIL the page is not white: ${bg.join(", ")}`); bad++; }
-  for (const [id, first] of [["order", "greedy"], ["board-kind", "learned"], ["route-kind", "learned"]]) {
-    const v = await page.inputValue(`#${id}`);
-    if (v !== first) { console.log(`FAIL #${id} starts at ${v}, not ${first}`); bad++; }
-  }
-  // Each choice shows only its own settings; constant weight has none.
-  for (const [pick, own] of [["board-kind", { learned: "board-learned", size: "board-size", file: "board-file-row" }],
-    ["route-kind", { constant: null, set: "route-set", learned: "route-learned" }],
-    ["order", { greedy: null, "greedy-random": "seed-row" }]]) {
-    for (const [value, shown] of Object.entries(own)) {
-      await page.selectOption(`#${pick}`, value);
-      for (const id of Object.values(own).filter(Boolean)) {
-        if ((await page.locator(`#${id}`).isVisible()) !== (id === shown)) { console.log(`FAIL ${pick} ${value}: #${id} should ${id === shown ? "" : "not "}show`); bad++; }
-      }
-    }
-    await page.selectOption(`#${pick}`, pick === "order" ? "greedy" : "learned");
+  // Greedy is the default order; only random ties have a seed.
+  if ((await page.inputValue("#order")) !== "greedy") { console.log("FAIL the order does not start at greedy"); bad++; }
+  for (const [value, shown] of [["greedy", false], ["greedy-random", true], ["greedy", false]]) {
+    await page.selectOption("#order", value);
+    if ((await page.locator("#seed-row").isVisible()) !== shown) { console.log(`FAIL order ${value}: the seed should ${shown ? "" : "not "}show`); bad++; }
   }
   bad += await compile(page, "example, the defaults", async () => {});
   bad += await compile(page, "random circuit, new seed", async (p) => {
@@ -99,32 +89,6 @@ async function compile(page, label, setup) {
     await p.selectOption("#source", "c-qasm");
     await p.selectOption("#level", "clifford");
   });
-  bad += await compile(page, "example, constant weight", async (p) => {
-    await p.selectOption("#source", "c-example");
-    await p.selectOption("#route-kind", "constant");
-  });
-  bad += await compile(page, "example, a safe board of my own, set weights", async (p) => {
-    await p.selectOption("#board-kind", "size");
-    await p.fill("#b-c", "8"); await p.fill("#b-r", "8");
-    await p.selectOption("#route-kind", "set");
-    await p.fill("#w-0", "2.5");
-  });
-  // A board with too few slots is refused at the board step, with the reason.
-  await page.fill("#b-c", "2"); await page.fill("#b-r", "3");
-  await page.click("#compile");
-  await page.waitForFunction(() => /error/.test(document.getElementById("chip-board").className), null, { timeout: 60000 });
-  const why = await page.locator("#prog-board").textContent();
-  if (!/6 slots, needs \d+/.test(why)) { console.log(`FAIL a board that is too small reads "${why}"`); bad++; }
-  await page.waitForFunction(() => !document.getElementById("compile").disabled);
-  await page.selectOption("#route-kind", "learned");
-  bad += await compile(page, "example, best of all input layouts", async (p) => {
-    await p.selectOption("#board-kind", "learned");
-    await p.selectOption("#inputs", "best");
-  });
-  const packed = await page.locator("#prog-pack").textContent();
-  if (!/inputs: /.test(packed)) { console.log(`FAIL the pack step does not name the best layout: "${packed}"`); bad++; }
-  await page.selectOption("#inputs", "spread");
-  await page.selectOption("#board-kind", "learned");
   bad += await compile(page, "random circuit, greedy with random ties, new seed", async (p) => {
     await p.selectOption("#source", "c-random");
     await p.selectOption("#order", "greedy-random");
@@ -134,7 +98,7 @@ async function compile(page, label, setup) {
   });
   const named = await page.locator("#runs li").first().textContent();
   if (!/random ties/.test(named)) { console.log(`FAIL the newest schedule does not name its order: "${named.trim().slice(0, 80)}"`); bad++; }
-  for (const [k, re] of [["width", /open at once/], ["board", /safe boards/], ["pack", /learned weights/]]) {
+  for (const [k, re] of [["width", /open at once/], ["board", /safe boards/], ["pack", /volume \d+/]]) {
     const t = await page.locator(`#prog-${k}`).textContent();
     if (!re.test(t)) { console.log(`FAIL the ${k} step reads "${t}"`); bad++; }
   }

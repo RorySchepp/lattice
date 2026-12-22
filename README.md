@@ -23,7 +23,7 @@ crates/lattice-weave/     the Rust core
   src/guarantee.rs        the greedy spider order and an order's width
   src/fresh.rs            the route proof
   src/onepass/            the packer: mod (what next), search, route, build, grid, frames
-  src/volume.rs           the packed volume, pack options, parallel packs
+  src/volume.rs           the packed volume, pack options, the router's learned weights
 crates/weave-py/          Python bindings of the core (lattice_weave._core)
 python/lattice_weave/
   single.py               the compile: order, board, one pack
@@ -37,13 +37,11 @@ python/lattice_weave/
   schedule_replay.py      replays a schedule and compares it with the circuit
   readers.py              board and diagram readers for the checker
   models.py               finds the files in models/
-  route_costs.py          the router's weight files
   board_net/              the board network: chooses the board
-  board_model/            the boards to choose among, input layouts, the first picker
-  order_model/            the learned spider order
+  board_model/            the boards to choose among, where inputs go, circuit features
   viz/                    GUI page and the viewer (board by step, 3D volume)
 bench/diagrams/           scale circuits (8-32 qubits) for `weave bench`
-models/                   board picker, spider order and router weights
+models/board/             the trained board network
 tools/                    viewer and GUI checks (check-all.sh)
 ```
 
@@ -60,29 +58,24 @@ uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
 
 1. **ZX**: the circuit becomes a simplified ZX diagram.
 2. **Flow**: which spider must come before which.
-3. **Order and board**: one spider order and one board. The most spiders the
-   order holds open at once, plus one, is the number of slots the board needs;
-   only boards with that many are considered.
-4. **Pack**, once. It always finishes on such a board
-   ([`docs/spider-packer.md`](docs/spider-packer.md)).
+3. **Order**: greedy, the spider that adds the fewest open spiders next.
+4. **Width**: the most spiders the order holds open at once. A board needs that
+   many slots, plus one.
+5. **Board**: the board network's choice among every board with one to three
+   times the needed slots and 1, 2, 4, 8 or 16 T factories.
+6. **Pack**, once, with a router whose weights were learned. It always finishes
+   on such a board ([`docs/spider-packer.md`](docs/spider-packer.md)).
 
 ### Local GUI
 
 A browser page served on this machine (127.0.0.1 only). It shows a compile's
 steps, then its schedule. Outputs have no tiles of their own: each ends on any
-slot, and the schedule says which. Three steps have choices:
+slot, and the schedule says which. The choices:
 
-* **Spider order:** greedy, or greedy with random ties (a new seed gives another
-  order). `weave place --order` has more.
-* **Board:** the learned picker's choice among every board with one to three
-  times the needed slots; or your own, by size or from a board file. A board
-  of your own needs enough slots, lanes on both axes of every slot and, if
-  there are T spiders, a T factory; otherwise it is refused, with the reason.
-  The **inputs** can go on any slots: spread apart (the default), on the left,
-  in the centre, at the edge or near the T factories, or the best of all of
-  them, which packs the board once per layout.
-* **Router weights:** learned, set by hand (one per cell feature) or constant
-  (every built cell costs the same).
+* **ZX:** partial Clifford (the default), fusion or Clifford.
+* **Order:** greedy, or greedy with random ties (a new seed gives another
+  order).
+* **Board:** which trained board network to use.
 
 The board is drawn as in Litinski's *A Game of Surface Codes*: patches with
 solid (Z) and dashed (X) edges, and a blue rectangle where two are merged. A
@@ -103,9 +96,9 @@ weave serve --open
 
 Options: `--port 8765`, `--examples DIR` (default: the test fixtures).
 
-The models are files in `models/board` and `models/order` (`.npz`) and
-`models/route` (`.json`), and run without PyTorch. `--models DIR` uses another
-folder; `--model FILE` sets the board picker selected at the start.
+The board networks are the `.npz` files in `models/board`, and run without
+PyTorch. `--models DIR` uses another folder; `--model FILE` sets the one
+selected at the start.
 
 ### Command line
 
@@ -115,7 +108,7 @@ weave-frontend circuit.qasm -o diagram.json --check-matrix
 
 Compile a diagram, as the GUI does, and write the schedule with a viewer page
 and both checks (`--json` prints a summary, `--lli` writes the instructions as
-text, `--board-out` the board):
+text):
 
 ```bash
 weave place diagram.json -o schedule.json --viz view.html --check
@@ -137,42 +130,29 @@ The schedule (`lattice-schedule`, see [`docs/formats.md`](docs/formats.md))
 holds the whole volume (board, blocks, pipes, injections) and the
 instruction list, so the viewers and both checks read it alone.
 
-With an order, a priority list or a board of your own (`weave place --help`
-lists the rest):
+With random ties (`weave place --help` lists the other options):
 
 ```bash
-weave place diagram.json --order frontier -o schedule.json
-```
-
-```bash
-weave place diagram.json --given 4,0,2,1,3 -o schedule.json
-```
-
-```bash
-weave place diagram.json --board board.json -o schedule.json
-```
-
-```bash
-weave board check board.json
+weave place diagram.json --order greedy-random --seed 7 -o schedule.json
 ```
 
 ### From Python
 
 ```python
 from lattice_weave import core, models, single
-picker = single.load_scorer(models.default(models.BOARD))
-r = single.compile_safe(diagram, picker)             # {"board", "schedule", "summary"}
-s = core.pack(diagram, [r["board"]], [order], instructions=False)["schedule"]
+network = single.load_scorer(models.default())
+r = single.compile_safe(diagram, network)            # {"board", "schedule", "summary"}
+s = core.pack(diagram, r["board"], order, instructions=False)
 print(s["steps"], s["volume"])
 ```
 
-`core.pack` packs orders of your own (lists of spider ids) on boards of your
-own and keeps the smallest volume; `core.greedy_order` and `core.order_width`
-give an order and the slots it needs (width plus one).
+`core.pack` packs an order of your own (a list of spider ids) on a board;
+`core.greedy_order` and `core.order_width` give an order and the slots it needs
+(width plus one).
 
 ### T factories
 
-The picker also chooses the number of T factories (1, 2, 4, 8 or 16). Each
+The board network also chooses the number of T factories (1, 2, 4, 8 or 16). Each
 sits off the board, beside its port: a lane tile on the board's edge. A
 factory holds one T state, is empty at the start and is full 10 steps after it
 was last used (`--period`).
@@ -187,14 +167,6 @@ stopped and carried on ([`docs/board-net.md`](docs/board-net.md)):
 weave-board-net run -o runs/board-net
 ```
 
-### Older models
-
-`models/board/board-graph.npz` (the board picker used until a board network is
-installed), `models/order/order.npz` (the learned order) and
-`models/route/route-big.json` (the router's weights, also built in) were
-trained on an earlier packer. That packer, its board search and the training
-code were removed; they are in the git history up to `0b0daa6`.
-
 ### Benchmark
 
 ```bash
@@ -207,7 +179,7 @@ weave bench --set scale -o results.json
 
 Compiles each diagram, checks every schedule and prints the board, factories,
 steps, volume and time. It takes the options of `weave place`, so
-`--model FILE` measures another picker.
+`--model FILE` measures another board network.
 
 ## Tests
 

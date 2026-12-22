@@ -1,4 +1,4 @@
-"""The boards a picker chooses among: family boards (``generate.rs``) by
+"""The boards the network chooses among: family boards (``generate.rs``) by
 slot patterns and slot counts."""
 
 from __future__ import annotations

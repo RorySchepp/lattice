@@ -47,8 +47,7 @@ Derived sets used by the rules:
 
 ## Board (`lattice-board`, version 4)
 
-Made by `core.board_family`, checked by `weave board
-check`, shown by `weave board show`.
+Made by `core.board_family`, checked by `core.board_check`.
 
 ```json
 {
@@ -61,7 +60,7 @@ check`, shown by `weave board show`.
 }
 ```
 
-`weave board show` draws it with inputs `I`, outputs `O` and the T port `T`:
+Drawn with inputs `I`, outputs `O` and the T port `T`:
 
 ```
 I.O.

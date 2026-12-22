@@ -1,10 +1,9 @@
-"""Per-spider features and edges for the order model and the board networks.
+"""Per-spider features and edges for the board network (plain Python).
 
-Plain Python (no PyTorch). A diagram becomes ``Graph``: one feature row per
-spider (``SPIDER_FEATURES``), the same global row for every spider
-(``GLOBAL_FEATURES``, the diagram and the board), and two edge lists, the
-wires and the gflow dependencies (``corr`` and ``odd_corr``, from the
-corrected spider to the later one).
+A diagram becomes ``Graph``: one feature row per spider
+(``SPIDER_FEATURES``) and two edge lists, the wires and the gflow
+dependencies (``corr`` and ``odd_corr``, from the corrected spider to the
+later one).
 """
 
 from __future__ import annotations
@@ -21,33 +20,23 @@ SPIDER_FEATURES = [
     "input_neighbours", "output_neighbours", "t_neighbours", "span_mean", "span_min",
     "span_max",
 ]
-GLOBAL_FEATURES = [
-    "spiders", "wires", "qubits", "t_spiders", "flow_depth", "width", "height", "slots",
-    "t_factories", "period",
-]
 
 
 @dataclass
 class Graph:
-    """A diagram on a board, ready for a network."""
+    """A diagram, ready for a network."""
 
-    x: list[list[float]]          # per spider: SPIDER_FEATURES + GLOBAL_FEATURES
+    x: list[list[float]]          # per spider: SPIDER_FEATURES
     wires: list[tuple[int, int]]  # undirected, each once
     flow: list[tuple[int, int]]   # gflow dependency: (earlier, later)
-    inputs: set[int]              # input spiders: placed before the order starts
-
-    @property
-    def n(self) -> int:
-        return len(self.x)
 
 
 def _log(x: float) -> float:
     return math.log1p(max(0.0, float(x)))
 
 
-def graph(d: Json, board: Json | None = None, t_factories: int = 2, period: int = 10) -> Graph:
-    """Features of a ``lattice-diagram`` on a ``lattice-board`` (both as
-    dicts). Counts are ``log1p``; positions and spans are fractions of the
+def graph(d: Json) -> Graph:
+    """Features of a ``lattice-diagram``. Counts are ``log1p``; positions and spans are fractions of the
     order."""
     n = len(d["spiders"])
     k = [s["k"] for s in d["spiders"]]
@@ -88,12 +77,6 @@ def graph(d: Json, board: Json | None = None, t_factories: int = 2, period: int 
             from_start[w] = max(from_start[w], from_start[v] + 1)
     depth = max(to_end, default=1)
     scale = max(1, n - 1)
-    slots = sum(row.count("S") for row in board["tiles"]) if board else 0
-    glob = [
-        _log(n), _log(len(wires)), _log(len(d["inputs"])), _log(sum(x % 2 for x in k)),
-        _log(depth), _log(board["width"] if board else 0), _log(board["height"] if board else 0),
-        _log(slots), _log(t_factories), _log(period),
-    ]
     x = []
     for v in range(n):
         spans = [(u - v) / scale for u in nb[v]] or [0.0]
@@ -104,5 +87,5 @@ def graph(d: Json, board: Json | None = None, t_factories: int = 2, period: int 
             _log(r10[v]), _log(r13[v]), _log(sum(u in ins for u in nb[v])),
             _log(sum(u in outs for u in nb[v])), _log(sum(k[u] % 2 == 1 for u in nb[v])),
             sum(spans) / len(spans), min(spans), max(spans),
-        ] + glob)
-    return Graph(x=x, wires=wires, flow=flow, inputs=ins)
+        ])
+    return Graph(x=x, wires=wires, flow=flow)

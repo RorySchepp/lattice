@@ -30,8 +30,6 @@ def save(path: str | Path, config: Json, members: list[dict[str, np.ndarray]], m
 class NetScorer:
     """``predict(d, keys, period, order)``: each board's log volume."""
 
-    reads_order = True
-
     def __init__(self, path: str | Path):
         with np.load(path, allow_pickle=False) as z:
             m = json.loads(str(z["__meta__"]))
@@ -47,18 +45,10 @@ class NetScorer:
         self.config, self.meta, self.path = m["config"], m["meta"], str(path)
         self._last: features.Circuit | None = None
 
-    @property
-    def judges_orders(self) -> bool:
-        """Was it trained to compare spider orders too?"""
-        return "margin" in self.meta
-
     def t_counts(self) -> list[int] | None:
         return self.meta.get("t_factories") or None
 
-    def predict(self, d: Json, keys: list[Json], period: int = 10,
-                order: list[int] | None = None) -> list[float]:
-        if order is None:
-            raise ValueError("the board network reads the spider order: pass it")
+    def predict(self, d: Json, keys: list[Json], period: int, order: list[int]) -> list[float]:
         if not keys:
             return []
         if self._last is None or self._last.d is not d:  # one circuit, many orders

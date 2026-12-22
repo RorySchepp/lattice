@@ -1,8 +1,7 @@
-"""The first board picker, and what every picker shares:
+"""What the board step works with:
 
-* ``features``  numbers from a diagram and from a board
-* ``space``     the family boards a picker chooses among
+* ``features``  numbers that describe a diagram
+* ``spiders``   numbers that describe each spider, with the wires and the flow
+* ``space``     the family boards to choose among
 * ``inputs``    where the inputs go on a board
-* ``npgraph``   the first picker, a graph network that reads the diagram but
-                not the spider order (``board_net`` replaces it)
 """

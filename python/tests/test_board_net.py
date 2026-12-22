@@ -19,11 +19,11 @@ DIAGRAMS = sorted((ROOT / "crates/lattice-weave/tests/fixtures/diagrams").glob("
 needs_torch = pytest.mark.skipif(importlib.util.find_spec("torch") is None, reason="needs PyTorch")
 
 
-@pytest.mark.parametrize("kind", ["greedy", "greedy-random", "flow"])
+@pytest.mark.parametrize("kind", ["greedy", "greedy-random", "by id"])
 def test_the_open_curve_peaks_at_the_width(kind):
     for p in DIAGRAMS:
         d = json.loads(p.read_text())
-        order = single.order_for(d, kind)
+        order = list(range(len(d["spiders"]))) if kind == "by id" else single.order_for(d, kind)
         c = features.case(d, order)
         assert c.need == core.order_width(json.dumps(d), order) + core.SAFE_SPARE, p.stem
         assert np.isfinite(c.x).all() and np.isfinite(c.side).all()
@@ -92,35 +92,6 @@ def test_numpy_gives_the_pytorch_numbers_and_the_compile_takes_it(tmp_path):
     d = json.loads(DIAGRAMS[0].read_text())
     r = single.compile_safe(d, s, instructions=False)
     assert r["summary"]["t_factories"] in (0, 2, 4)
-    with pytest.raises(ValueError, match="order"):
-        s.predict(d, keys, 10)
-
-
-@needs_torch
-def test_the_network_chooses_a_pair_that_fits(tmp_path):
-    import torch
-
-    from lattice_weave.board_net import net, scorer
-
-    torch.manual_seed(2)
-    m = net.BoardNet(hidden=16, layers=1, heads=2)
-    f = tmp_path / "n.npz"
-    for margin in (0.0, 9.0):
-        scorer.save(f, m.config, [m.weights()], {"t_factories": [2, 4], "margin": margin})
-        s = single.load_scorer(f)
-        for p in DIAGRAMS[::9]:
-            d = json.loads(p.read_text())
-            orders = single.greedy_orders(d)
-            assert orders[0] == single.order_for(d, "greedy") and len({tuple(o) for o in orders}) == len(orders)
-            pairs = single.score_pairs(d, s, orders)
-            for y, i, k in pairs[:: len(pairs) // 50 + 1]:
-                assert k["c"] * k["r"] >= single.need_slots(d, orders[i])[1]
-            y, i, k = single.choose_pair(d, s, orders)
-            assert (i == 0) if margin else (y == pairs[0][0])
-            # The numbers of a shortlist are the full scan's.
-            assert s.predict(d, [k], 10, orders[i])[0] == pytest.approx(y, abs=1e-4)
-            r = single.compile_safe(d, s, instructions=False, order="auto")
-            assert r["summary"]["board"] == k and r["summary"]["order"].startswith("network's order")
 
 
 @needs_torch

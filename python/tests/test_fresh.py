@@ -146,7 +146,7 @@ def test_every_route_is_a_valid_schedule(cols, rows):
         for u, frames, g in cases(b):
             name = ("hadamard" if g["hadamard"] else "plain") if g["kind"] == "wire" else g["kind"]
             f = schedule(b, frames, u, g, needs[name])
-            assert check_volume(f) == [], (core.board_render(b), u, frames, g)
+            assert check_volume(f) == [], ("\n".join(b["tiles"]), u, frames, g)
             n += 1
     assert n > 1000
 

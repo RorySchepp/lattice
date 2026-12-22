@@ -156,10 +156,6 @@ impl Board {
         self.get(x, y) == Some(Tile::Lane)
     }
 
-    pub fn count(&self, t: Tile) -> usize {
-        self.tiles.iter().filter(|&&x| x == t).count()
-    }
-
     /// Check B1--B3 (and that the board is well formed). Empty means valid.
     pub fn validate(&self) -> Vec<Violation> {
         let mut v = Vec::new();

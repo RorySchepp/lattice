@@ -1,5 +1,5 @@
-//! What a pack takes and gives: its options and the router's cell costs,
-//! the packed volume and its JSON, and many packs run in parallel.
+//! What a pack takes and gives: its options, the router's learned cell
+//! costs, the packed volume and its JSON.
 //!
 //! The volume is a grid of cells `(x, y, t)`, `1 <= t <= steps`. Every cell
 //! is a block of lattice-surgery block diagrams: three basis letters (x, y, t
@@ -11,12 +11,8 @@
 //! pin it to their Hadamard flag.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use serde_json::{json, Value};
-
-use crate::board::Board;
-use crate::diagram::Diagram;
 
 /// The two axes across a link along each axis.
 const PERP: [[u8; 2]; 3] = [[1, 2], [0, 2], [0, 1]];
@@ -36,36 +32,25 @@ pub(crate) fn tc(a1: u8, a2: u8) -> u8 {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct PackOptions<'a> {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PackOptions {
     /// Give up once more than this many layers are needed (0: no limit).
     pub max_steps: u32,
-    /// Give up once the volume must exceed this shared bound, which other
-    /// packs running at the same time may lower ([`pack_all`]). A pack whose
-    /// volume would tie or beat it is never stopped.
-    pub beat: Option<&'a AtomicU64>,
-    /// The router's cell costs, one weight per [`ROUTE_FEATURES`] entry: a
-    /// cell of the built volume costs `max(0.05, 1 + Σ θᵢ·fᵢ)`. All zeros
-    /// price every built cell alike.
-    pub route_costs: [f64; 7],
     /// Take every route from the proof ([`crate::fresh`]) and never search
     /// (for tests).
     pub proof_only: bool,
 }
 
-impl Default for PackOptions<'_> {
-    fn default() -> Self {
-        PackOptions {
-            max_steps: 0,
-            beat: None,
-            route_costs: DEFAULT_ROUTE_COSTS,
-            proof_only: false,
-        }
-    }
-}
-
-/// The router's default cell costs, `models/route/route-big.json`.
-pub const DEFAULT_ROUTE_COSTS: [f64; 7] = [
+/// The router's learned weights θ: a cell of the built volume costs
+/// `max(0.05, 1 + Σ θᵢ·fᵢ)` over these features, each in `0..=1`:
+/// - height above the oldest layer the search sees, as a share of the
+///   window's built layers;
+/// - in the top built layer (where columns start);
+/// - the tile is a slot; the tile is a T port (else a lane);
+/// - next to a T port tile;
+/// - share of the 4 neighbours in its layer that are owned;
+/// - share of the cells above and below that are owned.
+pub(crate) const ROUTE_COSTS: [f64; 7] = [
     1.1114575730439646,
     13.656963275177223,
     -5.2265050845259555,
@@ -73,25 +58,6 @@ pub const DEFAULT_ROUTE_COSTS: [f64; 7] = [
     1.2284022944811688,
     11.903612706144933,
     4.06818217321073,
-];
-
-/// The cell features the router's learned costs weigh
-/// ([`PackOptions::route_costs`]), each in `0..=1`:
-/// - `height`: height above the oldest layer the search sees, as a share
-///   of the window's built layers;
-/// - `top_layer`: in the top built layer (where columns start);
-/// - `slot`, `port`: the tile's class (else a lane);
-/// - `beside_port`: next to a T port tile;
-/// - `crowd_plane`: share of the 4 neighbours in its layer that are owned;
-/// - `crowd_vertical`: share of the cells above and below that are owned.
-pub const ROUTE_FEATURES: [&str; 7] = [
-    "height",
-    "top_layer",
-    "slot",
-    "port",
-    "beside_port",
-    "crowd_plane",
-    "crowd_vertical",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,50 +113,6 @@ pub struct Packed {
     pub(crate) had: Vec<bool>,
     /// Block type per cell: letters for its x, y and t boundaries.
     pub(crate) kinds: HashMap<u32, [u8; 3]>,
-}
-
-/// Pack each job (a board and a spider order) on `threads` threads; the
-/// results come back in the jobs' order. With `prune`, a pack stops once its
-/// volume must exceed the smallest any pack has reached, so one that ties or
-/// wins is never stopped. `base` gives the other options.
-pub fn pack_all(
-    d: &Diagram,
-    jobs: &[(&Board, &[u32])],
-    base: &PackOptions,
-    threads: usize,
-    prune: bool,
-) -> Vec<Result<Packed, String>> {
-    let (next, beat) = (AtomicUsize::new(0), AtomicU64::new(u64::MAX));
-    let o = PackOptions {
-        beat: prune.then_some(&beat),
-        ..*base
-    };
-    let mut out: Vec<Option<Result<Packed, String>>> = (0..jobs.len()).map(|_| None).collect();
-    std::thread::scope(|sc| {
-        let handles: Vec<_> = (0..threads.clamp(1, jobs.len().max(1)))
-            .map(|_| {
-                sc.spawn(|| {
-                    let mut got = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some((b, order)) = jobs.get(i) else { break };
-                        let r = crate::onepass::pack(d, b, order, &o);
-                        if let Ok(p) = &r {
-                            beat.fetch_min(p.volume, Ordering::Relaxed);
-                        }
-                        got.push((i, r));
-                    }
-                    got
-                })
-            })
-            .collect();
-        for h in handles {
-            for (i, r) in h.join().expect("packing thread") {
-                out[i] = Some(r);
-            }
-        }
-    });
-    out.into_iter().map(|r| r.expect("every job ran")).collect()
 }
 
 impl Packed {

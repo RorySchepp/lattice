@@ -15,7 +15,7 @@ import numpy as np
 
 from .. import core
 from ..board_model import features as circuit
-from ..order_model import features as spiders
+from ..board_model import spiders
 from ..readers import FACTORY_TILES
 
 Json = dict[str, Any]
@@ -39,8 +39,8 @@ class Circuit:
     def __init__(self, d: Json):
         n = len(d["spiders"])
         self.d = d
-        g = spiders.graph(d, None, 0, 0)
-        self.x = np.asarray(g.x)[:, :len(spiders.SPIDER_FEATURES)]
+        g = spiders.graph(d)
+        self.x = np.asarray(g.x)
         wires = np.asarray(g.wires, np.int64).reshape(-1, 2)
         self.wires = np.concatenate([wires, wires[:, ::-1]]).T
         self.flow = np.asarray(g.flow, np.int64).reshape(-1, 2).T

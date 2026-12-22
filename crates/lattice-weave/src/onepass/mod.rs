@@ -98,7 +98,7 @@ struct Sp {
 struct Pack<'a> {
     d: &'a Diagram,
     b: &'a Board,
-    o: &'a PackOptions<'a>,
+    o: &'a PackOptions,
     /// Tiles per layer.
     a: usize,
     /// Per tile and face (0..4), the neighbour tile.
@@ -367,7 +367,7 @@ impl<'a> Pack<'a> {
         })
     }
 
-    /// Give up on a pack that cannot count.
+    /// Give up on a pack above the step limit.
     fn over(&self) -> Result<(), String> {
         // A later close may still lower the top.
         let sure = self
@@ -379,12 +379,6 @@ impl<'a> Pack<'a> {
             .unwrap_or(0) as u32;
         if self.o.max_steps > 0 && sure > self.o.max_steps {
             return Err(format!("over the limit of {} steps", self.o.max_steps));
-        }
-        if let Some(b) = &self.o.beat {
-            let lim = b.load(std::sync::atomic::Ordering::Relaxed);
-            if self.b.volume(sure) > lim {
-                return Err(format!("over the volume to beat ({lim})"));
-            }
         }
         Ok(())
     }

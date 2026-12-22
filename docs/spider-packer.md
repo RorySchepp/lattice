@@ -75,23 +75,19 @@ slots after step 1). The most spiders an order holds open at once is its
 Boards come from one family: slot columns and rows (each `single` or
 `paired`) with lanes between, and the T ports spread around the board's edge.
 Every family board with one to three times the needed slots is a candidate,
-with 1, 2, 4, 8 or 16 T factories. A network predicts each one's volume and the
-smallest is taken: with a board network (`docs/board-net.md`) the order is
-chosen in the same step, among greedy and 15 variations of it. The first
-picker reads only the diagram, and the order is then greedy: inputs first,
-then the spider that adds the fewest open spiders.
+with 1, 2, 4, 8 or 16 T factories. The order is greedy: inputs first, then the
+spider that adds the fewest open spiders. The board network
+(`docs/board-net.md`) reads the diagram and that order, predicts each board's
+volume, and the smallest is taken.
 
 Two things are left to the board choice rather than fixed by the circuit:
 
-- **Inputs** can go on any slots (`board_model/inputs.py`): spread apart, with
-  qubits that interact early near each other, unless told otherwise.
+- **Inputs** can go on any slots (`board_model/inputs.py`): they are spread
+  apart, with qubits that interact early near each other.
 - **Outputs** are free: an output spider's column is like any other until its
   work is done; then its patch is turned to the orientation the output needs,
   on its own slot or another one, and stays there. The schedule's board records
   the tile.
-
-A board of the user's is packed if it has the slots, lanes on both axes of
-every slot and, where needed, a T factory; otherwise it is refused.
 
 ## 5. The one-pass packer
 
@@ -130,10 +126,9 @@ half on twice that, with searched routes and with the proof's routes only
 (`proof_only`).
 
 **Cell costs.** A cell of the built volume costs `max(0.05, 1 + Σ θᵢ·fᵢ)` over
-the features in `ROUTE_FEATURES` (each `0..=1`; the first is the cell's height,
-so a positive weight sinks work into old layers). The default weights θ are
-`models/route/route-big.json`, built in as `DEFAULT_ROUTE_COSTS`; all zeros
-price every built cell alike.
+seven features (each `0..=1`; the first is the cell's height, so a positive
+weight sinks work into old layers). The weights θ were learned; they and their
+features are `ROUTE_COSTS` in `volume.rs`.
 
 ## 6. The route proof
 
