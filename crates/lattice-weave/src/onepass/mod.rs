@@ -37,12 +37,11 @@
 //! `force` one task into new layers) and writes the result. `search.rs` finds
 //! a route, `route.rs` one for a task, searched or from the proof;
 //! `build.rs` changes the volume, `grid.rs` holds its cells and columns, and
-//! `frames.rs` the orientations, `price.rs` what a cell costs.
+//! `frames.rs` the orientations.
 
 mod build;
 mod frames;
 mod grid;
-mod price;
 mod route;
 mod search;
 
@@ -122,8 +121,6 @@ struct Pack<'a> {
     /// Tasks that did not fit the built volume, and its height then.
     tried: HashMap<Task, usize>,
     scratch: Scratch,
-    /// Per tile, what is still to come ([`Pack::look`]).
-    ahead: Vec<[f32; 7]>,
 }
 
 /// Pack `d` on `b`, placing spiders in the order `order` (inputs first).
@@ -188,7 +185,6 @@ impl<'a> Pack<'a> {
             jobs: Vec::new(),
             tried: HashMap::new(),
             scratch: Scratch::default(),
-            ahead: Vec::new(),
         };
         p.reserve(1 + SPARE);
         for (q, &(s, flag)) in d.inputs.iter().enumerate() {
@@ -211,7 +207,6 @@ impl<'a> Pack<'a> {
         for (v, s) in self.sp.iter_mut().enumerate().filter(|(_, s)| s.placed) {
             s.wires.clone_from(&self.d.spider_wires[v]);
         }
-        self.look();
         let rest: Vec<u32> = (0..n as u32).collect();
         for &v in order.iter().chain(&rest) {
             if (v as usize) >= n || std::mem::replace(&mut seen[v as usize], true) {

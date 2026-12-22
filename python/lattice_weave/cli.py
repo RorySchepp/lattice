@@ -46,11 +46,10 @@ def compile_file(diagram: str, a: argparse.Namespace) -> dict:
     given = [int(x) for x in a.given.split(",")] if a.given else None
     order = "given" if given else a.order
     path = models.default(models.ORDER, a.order_model) if order == "learned" else None
-    weights = models.default(models.ROUTE, a.route_costs)
     costs = None
-    if weights:
+    if a.route_costs:
         from .route_costs import load
-        costs = load(weights)
+        costs = load(a.route_costs)
     return single.compile_safe(d, scorer, a.period, costs, order=order, seed=a.seed, given=given, board=board,
                                order_model=single.load_order_model(path) if path else None, inputs=a.inputs)
 
@@ -141,7 +140,7 @@ def _compile_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--period", type=int, default=10, help="steps a T factory takes per state (default 10)")
     p.add_argument("--model", metavar="FILE", help="board picker (.npz; default: the repository's)")
     p.add_argument("--order-model", metavar="FILE", help="for --order learned (.npz; default: the repository's)")
-    p.add_argument("--route-costs", metavar="FILE", help="router weights (default: the repository's)")
+    p.add_argument("--route-costs", metavar="FILE", help="router weights (default: the built-in learned ones)")
 
 
 def main(argv: list[str] | None = None) -> int:

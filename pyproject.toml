@@ -19,7 +19,6 @@ weave = "lattice_weave.cli:main"
 weave-frontend = "lattice_weave.frontend:main"
 weave-check = "lattice_weave.volume_check:main"
 weave-replay = "lattice_weave.schedule_replay:main"
-weave-price-net = "lattice_weave.price_net:main"
 weave-board-net = "lattice_weave.board_net.run:main"
 
 [tool.maturin]

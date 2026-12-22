@@ -12,7 +12,7 @@ FOLDER = Path(__file__).resolve().parents[2] / "models"
 # (``route_costs``).
 BOARD = ("board", ".npz", ("board-net.npz", "board-graph.npz"))
 ORDER = ("order", ".npz", ("order.npz",))
-ROUTE = ("route", ".json", ("price-net.json", "route-big.json"))
+ROUTE = ("route", ".json", ("route-big.json",))
 
 
 def files(kind: tuple, folder: Path = FOLDER) -> list[str]:

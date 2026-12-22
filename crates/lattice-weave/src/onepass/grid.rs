@@ -161,7 +161,6 @@ impl Pack<'_> {
             .max()
             .unwrap_or(0);
         self.reserve(self.built + SPARE);
-        self.look();
     }
 
     /// May a T be taken from port `p` in step `t`?
