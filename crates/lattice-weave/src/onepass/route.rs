@@ -1,0 +1,150 @@
+//! A route for a task: searched, or the one the proof gives.
+
+use super::search::{less, Goal, Route};
+use super::{Pack, Task, SPARE, UP};
+use crate::board::Tile;
+use crate::fresh;
+
+impl Pack<'_> {
+    pub(super) fn task_route(&mut self, t: Task, extra: usize) -> Option<Route> {
+        match t {
+            Task::Wire(w) => {
+                let (a, b, _) = self.d.wires[w as usize];
+                let ((ra, _), (rb, _)) = (self.flips.find(a), self.flips.find(b));
+                if ra != rb || ra == self.flips.fixed {
+                    return self.search(&[(a, None)], Goal::Wire(b, w), 0, extra);
+                }
+                // One free flip for both: a route for either value.
+                let mut best: Option<Route> = None;
+                for x in 0..2 {
+                    self.flips.assume = Some((ra, x));
+                    let r = self.search(&[(a, None)], Goal::Wire(b, w), 0, extra);
+                    if let Some(r) = r {
+                        if best.as_ref().is_none_or(|q| less(r.key, q.key)) {
+                            best = Some(r);
+                        }
+                    }
+                }
+                self.flips.assume = None;
+                best
+            }
+            Task::T(v) => {
+                let after = self.t_from(v)?;
+                // The first step a port has a state in.
+                let ready = (after..)
+                    .find(|&l| (0..self.uses.len() as u32).any(|p| self.port_ok(p, l + 1)))
+                    .unwrap();
+                let wait = (ready + 1).saturating_sub(self.built);
+                let extra = if extra == SPARE { wait + extra } else { extra };
+                if extra < wait {
+                    return None;
+                }
+                self.reserve(self.built + extra);
+                self.search(&[(v, None)], Goal::T, after, extra)
+            }
+            Task::S(v) => self.search(&[(v, None)], Goal::S, 0, extra),
+            Task::Fix(v) => {
+                let after = self.sp[v as usize].t_at? + 1;
+                self.search(&[(v, None)], Goal::Fix, after, extra)
+            }
+            Task::Turn(v) => {
+                let want = self.output_flag(v);
+                let (xy, need) = self.column_need(v)?;
+                let c = self.cell(xy, need) as usize;
+                let frame = self.vol[c].frames >> UP & 1;
+                let base = self.sp[v as usize].col.unwrap().1;
+                self.cut_column(v, need);
+                let r = self.search(&[(v, None)], Goal::Column(Some(want)), 0, extra);
+                // Only looking: the column stands again.
+                self.restore(v, xy, base, need, frame);
+                r
+            }
+        }
+    }
+
+    /// The route the proof gives ([`crate::fresh`]): from the column of the
+    /// task's spider, in the empty layers above everything built.
+    pub(super) fn proven(&mut self, t: Task) -> Result<Route, String> {
+        let (v, mut at) = match t {
+            Task::Wire(w) => (self.d.wires[w as usize].0, self.built),
+            Task::T(v) => {
+                // All factories full, whichever port the route finds.
+                let after = self.t_from(v).ok_or("internal: T too early")?;
+                let full = (0..self.uses.len())
+                    .map(|p| {
+                        let period = self.b.t_ports[p].period as usize;
+                        self.uses[p].last().map_or(period, |&u| u + period - 1)
+                    })
+                    .max()
+                    .unwrap_or(0);
+                (v, after.max(full).max(self.built))
+            }
+            Task::S(v) | Task::Turn(v) => (v, self.built),
+            Task::Fix(v) => (v, self.built.max(self.sp[v as usize].t_at.unwrap() + 1)),
+        };
+        let (xy, need) = self.column_need(v).ok_or("internal: no column")?;
+        if matches!(t, Task::Turn(_)) {
+            at = at.max(need + 1);
+        }
+        self.reserve(at + SPARE);
+        let live: Vec<bool> = self.b.tiles.iter().map(|&t| t == Tile::Slot).collect();
+        // Columns with a free flip take either frame: fix them.
+        let frame = |s: &mut Self, v: u32| -> Result<u8, String> {
+            if s.flips.of(v).is_none() {
+                s.flips.pin(v, 0)?;
+            }
+            let (xy, _) = s.sp[v as usize].col.ok_or("internal: no column")?;
+            let c = s.cell(xy, at) as usize;
+            Ok(s.vol[c].frames >> UP & 1 ^ s.flips.of(v).unwrap())
+        };
+        let from = frame(self, v)?;
+        let goal = match t {
+            Task::Wire(w) => {
+                let (_, u, hadamard) = self.d.wires[w as usize];
+                let f = frame(self, u)?;
+                fresh::Goal::Wire {
+                    to: self.sp[u as usize].col.unwrap().0 as usize,
+                    frame: f,
+                    hadamard,
+                }
+            }
+            Task::T(_) => fresh::Goal::T,
+            Task::S(_) | Task::Fix(_) => fresh::Goal::S,
+            Task::Turn(v) => fresh::Goal::Turn {
+                frame: self.output_flag(v),
+            },
+        };
+        let r = fresh::route(self.b, &live, xy as usize, from, goal, SPARE)
+            .ok_or("internal: no route through empty layers")?;
+        let mut cells: Vec<u32> = r
+            .cells
+            .iter()
+            .map(|&(i, l)| self.cell(i as u32, at + l))
+            .collect();
+        let end = self.cell(r.meets as u32, at + r.layer);
+        let turn = matches!(t, Task::Turn(_));
+        if turn {
+            // The column stands up to the route's first cell.
+            let mut up: Vec<u32> = (need + 1..at).map(|l| self.cell(xy, l)).collect();
+            up.append(&mut cells);
+            cells = up;
+        }
+        let face = |s: &Self, a: u32, b: u32| (0..6u8).find(|&f| s.nb(a, f) == Some(b)).unwrap();
+        let start = if turn {
+            self.cell(xy, need)
+        } else {
+            self.cell(xy, at + r.cells.first().map_or(r.layer, |c| c.1))
+        };
+        let f0 = face(self, start, *cells.first().unwrap_or(&end));
+        let last = *cells.last().unwrap_or(&start);
+        Ok(Route {
+            key: (0, 0.0),
+            start: (start, f0),
+            // A column's side links have frame 0; a turn goes straight up.
+            first: if turn { from } else { 0 },
+            end: (!turn).then(|| (face(self, last, end), end)),
+            cells,
+            assume: None,
+        })
+    }
+}

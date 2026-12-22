@@ -16,7 +16,7 @@ nothing that can fail. The GUI, ``weave place`` and ``weave bench`` run it.
    too (``safety``). The inputs then go on the slots a layout picks
    (``INPUTS``).
 4. **Pack.** That one board is packed once, in that one order
-   (``onepass.rs``). Only the input layout ``best`` packs more than once:
+   (``onepass/``). Only the input layout ``best`` packs more than once:
    the same board with every layout, keeping the smallest."""
 
 from __future__ import annotations

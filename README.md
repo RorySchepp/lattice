@@ -21,7 +21,7 @@ crates/lattice-weave/     the Rust core
   src/diagram.rs          diagram file
   src/guarantee.rs        the greedy spider order and an order's width
   src/fresh.rs            the route proof
-  src/onepass.rs          the packer
+  src/onepass/            the packer: mod (what next), search, route, build, grid, frames
   src/volume.rs           the packed volume, pack options, parallel packs
 crates/weave-py/          Python bindings of the core (lattice_weave._core)
 python/lattice_weave/

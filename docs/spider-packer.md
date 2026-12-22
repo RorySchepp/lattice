@@ -2,7 +2,7 @@
 
 How Lattice Weave turns a ZX diagram into a packed volume of lattice
 surgery. Code: `python/lattice_weave/single.py` (order and board),
-`crates/lattice-weave/src/onepass.rs` (the packer), `fresh.rs` (the route
+`crates/lattice-weave/src/onepass/` (the packer), `fresh.rs` (the route
 proof), `guarantee.rs` (orders and widths), `generate.rs` and `board.rs`
 (boards); the checker is `python/lattice_weave/volume_check.py`.
 
@@ -95,7 +95,7 @@ every slot and, where needed, a T factory; otherwise it is refused.
 
 ## 5. The one-pass packer
 
-`onepass.rs` builds the volume with four operations, each a single search
+`onepass/` builds the volume with four operations, each a single search
 that cannot come back empty:
 
 - **open** a spider: a wire from a placed neighbour, on to a free slot,
