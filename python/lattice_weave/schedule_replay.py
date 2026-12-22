@@ -14,16 +14,19 @@ textbook meaning on logical patches:
 - ``HGate``, ``SGate``, ``LogicalPauli p X|Z``: the gate on p;
 - ``Output q p``: patch p is circuit qubit q at the end.
 
-Every measurement is taken with outcome +1 (post-selected): this checks the
-operations and their layout, not the Pauli-frame corrections a real run
-applies after other outcomes. The result must equal the circuit's unitary
-up to a global scalar.
+- ``-> m7`` after a measurement names its outcome; ``If m7^m9&m12 G``: gate
+  G if both the parity of m7 and m9 and m12 are -1.
+
+Every measurement is taken with outcome +1 (post-selected), or, with
+``--random SEED``, with the outcomes a real run would draw, the ``If`` lines
+obeyed. The result must equal the circuit's unitary up to a global scalar.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import sys
 
@@ -64,8 +67,9 @@ class _State:
         i = self.axis(name)
         self.psi = np.moveaxis(np.tensordot(u, self.psi, axes=([1], [i])), 0, i)
 
-    def project(self, terms: list[tuple[str, str]]) -> None:
-        """Onto the +1 eigenspace of a Pauli product."""
+    def project(self, terms: list[tuple[str, str]], rng: random.Random | None = None) -> int:
+        """Onto the +1 eigenspace of a Pauli product, or with ``rng`` the
+        -1 one as often as it occurs; whether it was that."""
         if len({n for n, _ in terms}) != len(terms):
             raise ValueError("a patch appears twice in one measurement")
         for n, p in terms:
@@ -75,17 +79,24 @@ class _State:
             shape = [1] * self.psi.ndim
             shape[self.axis(n)] = 2
             parity = parity + np.arange(2).reshape(shape)
-        self.psi = np.where(parity % 2 == 0, self.psi, 0)
+        minus = 0
+        if rng:
+            odd = np.where(parity % 2 == 1, self.psi, 0)
+            minus = int(rng.random() * np.linalg.norm(self.psi) ** 2 < np.linalg.norm(odd) ** 2)
+        self.psi = np.where(parity % 2 == minus, self.psi, 0)
         for n, p in terms:
             self.gate(n, TO_Z[p].conj().T)
         self._norm()
+        return minus
 
-    def measure(self, name: str, p: str) -> None:
+    def measure(self, name: str, p: str, rng: random.Random | None = None) -> int:
+        minus = self.project([(name, p)], rng) if rng else 0
         self.gate(name, TO_Z[p])
         i = self.axis(name)
-        self.psi = np.take(self.psi, 0, axis=i)
+        self.psi = np.take(self.psi, minus, axis=i)
         self.names.pop(i)
         self._norm()
+        return minus
 
     def _norm(self) -> None:
         n = np.linalg.norm(self.psi)
@@ -107,19 +118,25 @@ def peak_patches(lines: list[str]) -> int:
     return peak
 
 
-def replay(lines: list[str], max_patches: int = 22) -> tuple[np.ndarray, int]:
+def replay(lines: list[str], max_patches: int = 22, rng: random.Random | None = None) -> tuple[np.ndarray, int]:
     """The map a schedule applies (rows: outputs, columns: inputs, qubit 0
-    most significant), up to a scalar, and the most patches alive at once."""
+    most significant), up to a scalar, and the most patches alive at once.
+    ``rng`` draws the measurement outcomes (default: all +1)."""
     if peak_patches(lines) > max_patches:
         raise MemoryError(f"{peak_patches(lines)} patches at once, more than {max_patches}")
     st = _State(max_patches)
     outs: dict[int, str] = {}
     ins: set[int] = set()
+    minus: dict[str, int] = {}
     for raw in lines:
         ln = raw.split("#")[0].strip()
         if not ln or ln.startswith("Step"):
             continue
         w = ln.split()
+        if w[0] == "If":
+            if not all(sum(minus[m] for m in part.split("^")) % 2 for part in w[1].split("&")):
+                continue
+            w = w[2:]
         op = w[0]
         if op == "Input":
             q, p = int(w[1]), w[2]
@@ -136,9 +153,9 @@ def replay(lines: list[str], max_patches: int = 22) -> tuple[np.ndarray, int]:
         elif op == "RequestYState":
             st.add(w[1], [R2, R2 * 1j])
         elif op == "MultiBodyMeasure":
-            st.project([tuple(x.split(":")) for x in w[1].split(",")])
+            minus[w[-1]] = st.project([tuple(x.split(":")) for x in w[1].split(",")], rng)
         elif op == "MeasureSinglePatch":
-            st.measure(w[1], w[2])
+            minus[w[-1]] = st.measure(w[1], w[2], rng)
         elif op == "HGate":
             st.gate(w[1], H)
         elif op == "SGate":
@@ -231,6 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("qasm", nargs="?", help="the source circuit (default: the one a lattice-schedule file carries)")
     ap.add_argument("--max-patches", type=int, default=22,
                     help="give up above this many live patches (memory grows as 2^n)")
+    ap.add_argument("--random", type=int, metavar="SEED", help="draw the measurement outcomes (default: all +1)")
     a = ap.parse_args(argv)
     lines, qasm = read_schedule(a.schedule)
     if a.qasm:
@@ -240,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{a.schedule}: no circuit to compare with (give the QASM file)")
         return 2
     try:
-        m, peak = replay(lines, a.max_patches)
+        m, peak = replay(lines, a.max_patches, None if a.random is None else random.Random(a.random))
     except MemoryError as e:
         print(f"{a.schedule}: too large to replay ({e})")
         return 2

@@ -259,12 +259,12 @@ class App:
             r = self.run(args, job)
             job.run = r
             if a.get("check"):
-                job.set("check", "running", "volume checker and replay")
+                job.set("check", "running", "volume, outcomes and replay")
                 c = self.check({"run": r["id"]})
                 f = c["check"]["findings"]
                 rep = c["replay"] or {}
                 job.set("check", "done" if not f and rep.get("status") in ("equal", "too large") else "error",
-                        ("volume checker: no findings" if not f else f"volume checker: {f} findings")
+                        ("volume and outcomes: no findings" if not f else f"volume and outcomes: {f} findings")
                         + f" · replay: {rep.get('status', '?')}")
                 job.run = c
             else:
@@ -294,11 +294,12 @@ class App:
         return self.add_run(a.get("name") or "opened", f, {"mode": "opened"})
 
     def check(self, a: dict) -> dict:
+        from .outcome_check import check_outcomes
         from .schedule_replay import check
         from .volume_check import check_volume
         with self.lock:
             r = self.get_run(int(a["run"]))
-        findings = check_volume(r["file"])
+        findings = check_volume(r["file"]) + check_outcomes(r["file"]["instructions"])
         status, message = check(r["file"])
         with self.lock:
             r["check"] = findings

@@ -41,6 +41,29 @@ async function checkLayers(page, problems) {
     const shown = await page.evaluate((ri) => document.querySelectorAll('[data-k="instr"]')[ri].textContent.length, ri);
     if (!ops[ri] || shown < 20) problems.push(`run ${ri}: step 1's instructions not shown`);
   }
+  // A step with a correction beyond its spider lists it, picks it on a
+  // click, and draws it on the board and in the diagram.
+  const fixStep = await page.evaluate(() => { const { S, render } = window.__lattice, r = S.runs[0]; const s = [...r.hard.keys()].find((s) => r.hard.get(s).some((x) => !x.fix && x.paulis.some((p) => p.spider !== x.spider))); if (s != null) { S.step = s; render(); } return s ?? null; });
+  if (fixStep != null) {
+    await drawn(page);
+    const want = await page.evaluate(() => { const { S } = window.__lattice; return S.runs[0].hard.get(S.step).length; });
+    const rows = page.locator('[data-k="corr"]').first().locator("li");
+    if (await rows.count() !== want) problems.push(`step ${fixStep} lists ${await rows.count()} corrections, not ${want}`);
+    for (const tab of ["board", "diagram"]) {
+      await openTab(page, tab);
+      const ink = () => page.evaluate((k) => {
+        const cv = document.querySelector(`canvas[data-k="${k}"]`), d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] === 0xb0 && d[i + 1] === 0x20 && d[i + 2] === 0x7a) n++;
+        return n;
+      }, tab);
+      if (!await ink()) problems.push(`step ${fixStep}'s corrections are not drawn on the ${tab}`);
+    }
+    await page.evaluate(() => document.querySelector('[data-k="corr"] li').click());
+    await drawn(page);
+    if (await page.locator('[data-k="corr"] li.current').count() !== 1) problems.push("clicking a correction does not pick it");
+    await page.evaluate(() => { window.__lattice.S.fix = null; });
+  }
   // Replay every step in every tab. Only the open one is drawn.
   const t0 = Date.now();
   await page.evaluate(() => { const { S, render } = window.__lattice; for (const tab of ["v3", "diagram", "circuit", "board"]) { S.tab = tab; for (let s = 0; s <= S.maxStep; s++) { S.step = s; render(); } } });

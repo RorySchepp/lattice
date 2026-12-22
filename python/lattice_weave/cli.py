@@ -40,10 +40,12 @@ def compile_file(diagram: str, a: argparse.Namespace) -> dict:
 
 
 def check_schedule(sch: dict) -> tuple[list[str], tuple[str, str]]:
-    """The volume checker's findings and the replay's ``(status, message)``."""
+    """The findings of the volume checker and the outcome checker, and the
+    replay's ``(status, message)``."""
+    from .outcome_check import check_outcomes
     from .schedule_replay import check
     from .volume_check import check_volume
-    return [f"{x['rule']}: {x['message']}" for x in check_volume(sch)], check(sch)
+    return [f"{x['rule']}: {x['message']}" for x in check_volume(sch) + check_outcomes(sch["instructions"])], check(sch)
 
 
 def cmd_place(a: argparse.Namespace) -> int:
@@ -111,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", help="write the schedule (JSON) here")
     p.add_argument("--lli", help="write the instruction list (text) here")
     p.add_argument("--viz", help="write a viewer page here")
-    p.add_argument("--check", action="store_true", help="run the volume checker and the replay")
+    p.add_argument("--check", action="store_true", help="run the volume checker, the outcome checker and the replay")
     p.add_argument("--json", action="store_true", help="print a JSON summary")
     p.set_defaults(fn=cmd_place)
 

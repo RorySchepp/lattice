@@ -26,6 +26,13 @@
 //! beside the neighbours it lets close). Every operation
 //! uses up a spider, a wire, a state, a turn or a close, so the pack ends.
 //!
+//! **Why every S fix can be decided in time.** Whether a T needs its S
+//! depends on measurement results. A route may dip into older layers, and
+//! what is joined there counts only once the results of the whole path are
+//! known, up to its highest layer (`grid.rs`, `known`). So a fix waits, a
+//! step longer than each, for the path of its own T and for every R10
+//! predecessor, with all their wires, to be settled (`fix_from`).
+//!
 //! **Why the blocks are valid.** Every link has a frame bit (see
 //! [`crate::volume`]). A spider with a junction, an input or an output has all
 //! its frames fixed; one without is a single chain, free up to one common
@@ -91,6 +98,14 @@ struct Sp {
     fix: bool,
     s: bool,
     end: usize,
+    /// The cell results on its region are pushed away from: where its
+    /// column first stood.
+    root: u32,
+    /// The last layer with a result its T's sign depends on.
+    t_known: usize,
+    /// The last layer with a result that can flip it: of its wires while
+    /// open, and of its R13 predecessors too once closed.
+    known: usize,
     /// The highest layer that counts as built for it.
     top: usize,
 }
@@ -193,6 +208,7 @@ impl<'a> Pack<'a> {
             }
             let xy = b.idx(b.inputs[q]) as u32;
             p.stand(s, xy, 0, u8::from(flag));
+            p.sp[s as usize].root = xy;
             p.vol[xy as usize].open |= 1 << DOWN;
             p.vol[xy as usize].frames |= u8::from(flag) << DOWN;
             p.flips.pin(s, 0)?;
@@ -365,6 +381,15 @@ impl<'a> Pack<'a> {
             let s = &self.sp[s as usize];
             s.closed.then(|| m.max(s.end + 1))
         })
+    }
+
+    /// The first layer `v`'s S fix can be decided in: every result that can
+    /// flip its T is in by then.
+    fn fix_from(&self, v: u32) -> Option<usize> {
+        let s = &self.sp[v as usize];
+        let own = s.t_known.max(s.t_at?);
+        let preds = self.d.r10_preds[v as usize].iter();
+        Some(preds.fold(own, |m, &p| m.max(self.sp[p as usize].known)) + 1)
     }
 
     /// Give up on a pack above the step limit.

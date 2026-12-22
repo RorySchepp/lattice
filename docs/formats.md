@@ -137,11 +137,8 @@ meaning (the volume read as a ZX diagram equals the input diagram). With
 `weave-replay schedule.json` reads only `instructions` and the circuit in
 `diagram.source.qasm` and shares no code with the writer.
 
-Every measurement is meant with outcome +1. `weave-replay` runs the schedule
-on a state vector with every outcome post-selected to +1 and compares the
-map with the circuit's unitary up to a scalar (`--max-patches`, default 22,
-bounds the patches alive at once). Not covered yet: other outcomes and their
-Pauli-frame corrections, and patch positions on the board.
+`weave-verify schedule.json` proves the instructions for every measurement
+result (below).
 
 ### Instructions (LS-instruction style)
 
@@ -155,13 +152,14 @@ Input 0 1
 HGate 1
 Init 2 +
 Init 3 +
-MultiBodyMeasure 2:Z,3:Z
-MultiBodyMeasure 1:Z,2:Z
-MeasureSinglePatch 2 X
+MultiBodyMeasure 2:Z,3:Z -> m1
+If m1 LogicalPauli 3 X
+MultiBodyMeasure 1:Z,2:Z -> m2
 ...
 RequestMagicState 37 37
 # spider 3: phase 1*pi/4
-Init 40 +  # fix slot of spider 3: RequestYState instead if its T measurement asks
+Init 40 +  # fix slot of spider 3
+If m7^m9 SGate 40
 ...
 Output 0 46
 ```
@@ -172,25 +170,65 @@ Output 0 46
 | `Input q p`, `Output q p` | Circuit qubit `q` enters as patch `p` / leaves as patch `p` (ours). |
 | `Init p 0\|+` | New patch in \|0> or \|+>. |
 | `RequestMagicState p p`, `RequestYState p p` | New patch in \|T> or \|Y>. |
-| `MultiBodyMeasure p:P,q:Q` | Measure the Pauli product. |
-| `MeasureSinglePatch p P` | Measure `P` on `p`; the patch ends. |
-| `HGate p`, `SGate p`, `LogicalPauli p Z` | The gate on `p` (`LogicalPauli` is a Pauli-frame correction). |
+| `MultiBodyMeasure p:P,q:Q -> m` | Measure the Pauli product; `m` names the result. |
+| `MeasureSinglePatch p P -> m` | Measure `P` on `p`; the patch ends. |
+| `HGate p`, `SGate p`, `LogicalPauli p X\|Z` | The gate on `p`. |
+| `If m... G` | Gate `G` if the results ask for it (ours). |
 
 How a volume becomes a schedule: each block is a spider of its majority
 letter (as the checker reads it). A link from the step below brings its
 patch in and a link to the step above carries one out; a link within a step
 (plain or Hadamard pipe) is a Bell pair; an injection is a T or Y state patch
-carrying the spider's phase, and a reserved fix slot is a \|+> patch (a Y
-state when the T measurement asks for the S correction; leaving it out is
-wrong whenever the slot feeds an X block). The spider fuses its incoming
+carrying the spider's phase, and a reserved fix slot is a \|+> patch (an S
+makes it a Y state when the T was turned around; leaving the slot out is
+wrong whenever it feeds an X block). The spider fuses its incoming
 patches two at a time (measure `P⊗P`, then the second patch in the other
 basis) and fans out to its outgoing ones, or is measured out.
 
-Every measurement is meant with outcome +1. `weave-replay` runs the schedule
-on a state vector with every outcome post-selected to +1 and compares the
-map with the circuit's unitary up to a scalar (`--max-patches`, default 22,
-bounds the patches alive at once). Not covered yet: other outcomes and their
-Pauli-frame corrections, and patch positions on the board.
+**Results of -1.** Every measurement names its result (`-> m7`), and the
+lines right after it undo a -1, so that the patches are again as after a +1
+and nothing is carried forward:
+
+```text
+MultiBodyMeasure 1:Z,2:Z -> m2
+If m2 LogicalPauli 2 X
+If m2 LogicalPauli 3 X
+MeasureSinglePatch 9 X -> m7
+# m7 turns the T of spider 3 into its inverse: its S fix decides by it
+...
+Init 40 +  # fix slot of spider 3
+If m7^m9 SGate 40
+MultiBodyMeasure 31:X,40:X -> m12
+If m12&m7^m9 LogicalPauli 31 Z
+```
+
+`m7^m9` holds if an odd number of them are -1, `a&b` if both sides hold.
+
+* Most corrections are *simple*: they stay on the measured spider or a wire
+  just leaving it. Others pass through a neighbour and land on other
+  spiders' patches. The viewer and `weave-verify --explain` show only those.
+* A flip that turns a T into its inverse cannot be undone by a Pauli. It
+  decides the spider's S fix instead, in a later step. The packer places the
+  fix after every result that can turn the T around.
+* The Paulis are written where they act, to show why the result is right. On
+  hardware they would be tracked in software, not applied.
+
+Three checks read the instructions alone:
+
+* The outcome checker (`outcome_check.py`; part of `weave place --check`,
+  `weave bench` and the GUI's check) proves that each -1 is undone on the
+  spot and each S fix decided in time by the right results.
+* `weave-verify` runs it, then joins the schedule with all results +1 to the
+  inverse of the circuit and reduces the ZX diagram: only plain wires left
+  means equal. Together that covers every run, at any size. The rewriting is
+  not complete, so it may also end undecided, which is not a pass.
+* `weave-replay` runs the schedule on a state vector, with all results +1 or
+  (`--random SEED`) random ones and their corrections, and compares the map
+  with the circuit's unitary up to a scalar (`--max-patches`, default 22,
+  bounds the patches alive at once).
+
+Not covered: errors and decoding, a decoder slower than one step, and patch
+positions on the board (`weave-check` has those).
 
 ## Viewer page data (`lattice-viz`, version 3)
 

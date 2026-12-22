@@ -44,6 +44,8 @@ impl Pack<'_> {
         self.sp[v as usize].placed = true;
         if let Some((r, w)) = best {
             self.build(v, &r, Goal::Column(None), Some(w))?;
+            self.sp[v as usize].root = *r.cells.last().unwrap();
+            self.joined(self.d.other(w, v), r.start.0, v, r.cells[0]);
         } else {
             // On its own: the slot free from the earliest layer on.
             let (l, xy) = (0..self.a as u32)
@@ -57,10 +59,21 @@ impl Pack<'_> {
                 .min()
                 .ok_or("no free slot")?;
             self.stand(v, xy, l, 0);
+            self.sp[v as usize].root = self.cell(xy, l);
             self.measure();
         }
         self.log(v, "open");
         Ok(())
+    }
+
+    /// A wire joins cell `a` of `u` and `b` of `v`: results on the way to
+    /// it in one spider flip the other.
+    fn joined(&mut self, u: u32, a: u32, v: u32, b: u32) {
+        let (to_v, to_u) = (self.known(u, a), self.known(v, b));
+        let s = &mut self.sp[v as usize].known;
+        *s = to_v.max(*s);
+        let s = &mut self.sp[u as usize].known;
+        *s = to_u.max(*s);
     }
 
     pub(super) fn do_task(&mut self, t: Task, r: &Route) -> Result<(), String> {
@@ -80,6 +93,12 @@ impl Pack<'_> {
             }
         };
         self.build(v, r, goal, None)?;
+        let last = r.cells.last().copied().unwrap_or(r.start.0);
+        match t {
+            Task::Wire(w) => self.joined(v, last, self.d.other(w, v), r.end.unwrap().1),
+            Task::T(_) => self.sp[v as usize].t_known = self.known(v, last),
+            _ => {}
+        }
         if let Task::Turn(v) = t {
             // Its flip is what the output needs.
             let (xy, l) = self.sp[v as usize].col.unwrap();
@@ -298,7 +317,10 @@ impl Pack<'_> {
             for c in gone {
                 self.drop_cell(c);
             }
+            let before = self.d.r13_preds[v as usize].iter();
+            let known = before.map(|&s| self.sp[s as usize].known).max();
             let s = &mut self.sp[v as usize];
+            s.known = s.known.max(end).max(known.unwrap_or(0));
             s.closed = true;
             s.end = end;
             s.top = end;

@@ -100,6 +100,10 @@ that cannot come back empty:
 - **take** a T, its S fix or an S state, or **turn** an output;
 - **close** a spider that owes nothing, cutting off what no link needs.
 
+An S fix goes in only after every result that can turn its T around: those of
+the T's own route and column, and those of the spiders that come before it in
+the flow, up to the step each of them is last measured in.
+
 A search sees the built volume and 10 empty layers above it, and ranks
 routes by new layers first and cell costs second, so a new layer is used
 only when nothing below has room. What fits goes first; when nothing does,
@@ -165,11 +169,12 @@ its phase needs, the fix after the T, factory timing and one S state per
 source per step, inputs at step 1 and outputs at step N, R10 and R13, the
 block rules, and the meaning (the volume read as a ZX diagram equals the
 input diagram). `weave-replay` runs the schedule's instructions on a state
-vector against the source circuit. Mutation tests cover each rule.
+vector against the source circuit; `weave-verify` proves them for every
+measurement result (`docs/formats.md`). Mutation tests cover each rule.
 
 ## 9. Open points
 
-- Port reaction time beyond one step; other measurement outcomes and their
-  Pauli-frame corrections in the schedule.
+- Reaction time beyond one step: a result is taken to be known in the next
+  step.
 - Factory shape and placement are fixed by the family (strips above and
   below); factories elsewhere on the board are not tried.

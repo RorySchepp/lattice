@@ -44,7 +44,7 @@ impl Pack<'_> {
             }
             Task::S(v) => self.search(&[(v, None)], Goal::S, 0, extra),
             Task::Fix(v) => {
-                let after = self.sp[v as usize].t_at? + 1;
+                let after = self.fix_from(v)?;
                 self.search(&[(v, None)], Goal::Fix, after, extra)
             }
             Task::Turn(v) => {
@@ -80,7 +80,7 @@ impl Pack<'_> {
                 (v, after.max(full).max(self.built))
             }
             Task::S(v) | Task::Turn(v) => (v, self.built),
-            Task::Fix(v) => (v, self.built.max(self.sp[v as usize].t_at.unwrap() + 1)),
+            Task::Fix(v) => (v, self.built.max(self.fix_from(v).unwrap())),
         };
         let (xy, need) = self.column_need(v).ok_or("internal: no column")?;
         if matches!(t, Task::Turn(_)) {

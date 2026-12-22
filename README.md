@@ -33,6 +33,9 @@ python/lattice_weave/
   bench.py                `weave bench`
   frontend.py             circuit -> diagram JSON (PyZX), with gflow orders
   schedule.py             volume -> instructions (LS-instruction style)
+  corrections.py          what undoes each measurement result of -1
+  outcome_check.py        checks that every one is undone, in time
+  verify.py               `weave-verify`: schedule = circuit for every result, by ZX
   volume_check.py         the checker: block rules, order, factories, meaning
   schedule_replay.py      replays a schedule and compares it with the circuit
   readers.py              board and diagram readers for the checker
@@ -107,7 +110,7 @@ weave-frontend circuit.qasm -o diagram.json --check-matrix
 ```
 
 Compile a diagram, as the GUI does, and write the schedule with a viewer page
-and both checks (`--json` prints a summary, `--lli` writes the instructions as
+and the checks (`--json` prints a summary, `--lli` writes the instructions as
 text):
 
 ```bash
@@ -126,9 +129,16 @@ weave-check schedule.json
 weave-replay schedule.json
 ```
 
+Prove a schedule of any size right whatever its measurements give, and show
+the corrections that reach beyond the spider that was measured:
+
+```bash
+weave-verify schedule.json --explain
+```
+
 The schedule (`lattice-schedule`, see [`docs/formats.md`](docs/formats.md))
 holds the whole volume (board, blocks, pipes, injections) and the
-instruction list, so the viewers and both checks read it alone.
+instruction list, so the viewers and all checks read it alone.
 
 With random ties (`weave place --help` lists the other options):
 

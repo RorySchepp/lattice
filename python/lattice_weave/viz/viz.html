@@ -20,7 +20,7 @@
   /* roles in 3D */
   --r-patch: #e6cf8f; --r-wire: #6fa9cf; --r-t: #dd7a40; --r-s: #1fab8e; --r-in: #6d55c8; --r-out: #1b1d22;
   --zx-h: #e8c200; --use: #8fa9cc;
-  --select: #c62f2f; --fault: #c2410c; --closed: #a7abb2; --open: #2459a6; --good: #2e9e6b;
+  --select: #c62f2f; --fault: #c2410c; --corr: #b0207a; --closed: #a7abb2; --open: #2459a6; --good: #2e9e6b;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -86,6 +86,7 @@ pre { margin: 0; font: 10.5px/1.55 ui-monospace, "SF Mono", Menlo, "DejaVu Sans 
 .findings li { cursor: pointer; margin: 2px 0; }
 .findings li:hover { text-decoration: underline; }
 .findings li.current { font-weight: 600; }
+.corr { color: var(--corr); }
 .fault-banner { border-left: 3px solid var(--fault); padding: 2px 8px; }
 footer { border-top: 1px solid var(--border); display: flex; gap: 16px; align-items: center; padding: 0 14px; color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
 #tooltip { position: fixed; pointer-events: none; z-index: 20; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--control); border-radius: 5px; padding: 4px 8px; font-size: 11.5px; box-shadow: 0 2px 8px rgba(0,0,0,.14); display: none; max-width: 320px; white-space: pre-line; }
@@ -128,7 +129,7 @@ footer { border-top: 1px solid var(--border); display: flex; gap: 16px; align-it
 <script>
 "use strict";
 // ---------------------------------------------------------------- state
-const S = { tab: "board", runs: [], step: 0, maxStep: 1, spider: null, tile: null /* {run, t} */, fault: null /* {run, index} */, playing: null };
+const S = { tab: "board", runs: [], step: 0, maxStep: 1, spider: null, tile: null /* {run, t} */, fault: null /* {run, index} */, fix: null /* {run, id} */, allFixes: false, playing: null };
 const $ = (id) => document.getElementById(id);
 const cssSeen = new Map(); // read once per drawing
 const css = (name) => { let v = cssSeen.get(name); if (v == null) cssSeen.set(name, (v = getComputedStyle($("root")).getPropertyValue(name).trim())); return v; };
@@ -212,8 +213,9 @@ function buildRun(name, sch, findings) {
     if (!instr.has(step)) instr.set(step, []);
     instr.get(step).push(ln);
   }
+  const fixes = readCorrections(sch.instructions || []);
   const run = {
-    name, sch, instr, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, fromPrev, toNext, use, inj, injOf, stepsOf, cellsOf,
+    name, sch, instr, ...fixes, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, fromPrev, toNext, use, inj, injOf, stepsOf, cellsOf,
     firstStep, lastStep, realisedStep, factories, tPort, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
   };
   run.layout = layoutDiagram(run, d);
@@ -222,6 +224,62 @@ function buildRun(name, sch, findings) {
 }
 
 // OpenQASM 2, the subset the front end writes: one register, standard gates.
+// The corrections in the instructions (docs/formats.md). Per result: where it
+// was measured, the Paulis that undo a -1 with the block and spider that hold
+// each patch, and the T it turns around, if any. Simple ones stay on their
+// own spider or a wire just leaving it. Per S fix: the results it is decided by.
+function readCorrections(lines) {
+  const by = new Map(), home = new Map(), hard = new Map(), turned = new Map();
+  let step = 0, block = null, spider = -1, all = 0;
+  const kept = [];
+  for (const ln of lines) {
+    let m;
+    if ((m = /^Step (\d+)/.exec(ln))) { step = +m[1]; continue; }
+    if ((m = /^# block (\d+),(\d+),(\d+) of spider (\d+)/.exec(ln))) { block = [+m[1], +m[2], +m[3]]; spider = +m[4]; continue; }
+    if ((m = /^# (m\d+) turns the T of spider (\d+)/.exec(ln))) {
+      const x = by.get(m[1]); x.turns.push(+m[2]); if (+m[2] !== spider) x.simple = false;
+      if (!turned.has(+m[2])) turned.set(+m[2], []);
+      turned.get(+m[2]).push(x);
+      continue;
+    }
+    const w = ln.split("#")[0].trim().split(/\s+/);
+    if (!w[0]) continue;
+    if (w[0] === "If" && w[2] === "SGate") {
+      const from = w[1].split("^").map((i) => by.get(i));
+      kept.push({ id: "fix" + spider, fix: true, step, block, spider, from, simple: from.every((x) => x.spider === spider) });
+    } else if (w[0] === "If") {
+      const [id, given] = w[1].split("&"), x = by.get(id), at = home.get(w[3]);
+      x.paulis.push({ pauli: w[4], patch: w[3], ...at, given: given || null });
+      if (at.spider !== spider) x.simple = false;
+    } else {
+      const ps = w[0] === "MultiBodyMeasure" ? w[1].split(",").map((x) => x.split(":")[0]) : w[0] === "Input" ? [w[2]] : w[0] === "Output" ? [] : [w[1]];
+      for (const p of ps) home.set(p, { spider, block });
+      const at = w.indexOf("->");
+      if (at > 0) { const x = { id: w[at + 1], step, block, spider, what: w.slice(1, at).join(" "), paulis: [], turns: [], simple: true }; all++; by.set(x.id, x); kept.push(x); }
+    }
+  }
+  for (const x of kept) if (!x.simple) { if (!hard.has(x.step)) hard.set(x.step, []); hard.get(x.step).push(x); }
+  const fixOf = new Map(kept.filter((x) => x.fix).map((x) => [x.spider, x]));
+  return { hard, fixOf, turned, simpleIds: new Set(kept.filter((x) => x.simple).map((x) => x.id)), results: all };
+}
+// The corrections to draw in this step: the one picked, or all that leave their spider.
+function shownFixes(r, ri) {
+  const here = ended(r) ? [] : r.hard.get(S.step) || [];
+  const one = S.fix && S.fix.run === ri && here.find((x) => x.id === S.fix.id);
+  return one ? [one] : here;
+}
+function arrow(g, x0, y0, x1, y1, cut, dash) {
+  const a = Math.atan2(y1 - y0, x1 - x0), d = Math.hypot(x1 - x0, y1 - y0);
+  if (d < 2 * cut + 4) return;
+  const bx = x0 + cut * Math.cos(a), by = y0 + cut * Math.sin(a), ex = x1 - cut * Math.cos(a), ey = y1 - cut * Math.sin(a);
+  // Bent a little, so that arrows on one line stay apart.
+  const mx = (bx + ex) / 2 - (ey - by) * 0.12, my = (by + ey) / 2 + (ex - bx) * 0.12, t = Math.atan2(ey - my, ex - mx), h = 7;
+  g.setLineDash(dash ? [5, 4] : []);
+  g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(mx, my, ex, ey); g.stroke();
+  g.setLineDash([]);
+  g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex - h * Math.cos(t - 0.45), ey - h * Math.sin(t - 0.45)); g.lineTo(ex - h * Math.cos(t + 0.45), ey - h * Math.sin(t + 0.45)); g.closePath(); g.fill();
+}
+
 function parseQasm(text) {
   let nq = 0;
   const gates = [];
@@ -442,6 +500,20 @@ function drawBoard(r, view) {
       else { const two = ts >= 44 && c.v != null; text(`|q${sub(qubit.get(t))}⟩`, x, y - (two ? ts * 0.05 : 0), 0.27, true); if (two) text(c.v, x, y + ts * 0.23, 0.15); }
     }
   }
+  // Corrections that leave their spider: from the measurement to each Pauli;
+  // dashed: from a result to the S fix it decides.
+  g.strokeStyle = g.fillStyle = css("--corr"); g.lineWidth = Math.max(1.5, lw);
+  const mid = (b) => [(b[0] + 0.5) * ts, (b[1] + 0.5) * ts], one = S.fix && S.fix.run === view.ri;
+  for (const x of shownFixes(r, view.ri)) {
+    const ends = new Map();
+    for (const p of x.paulis || []) if (p.spider !== x.spider) { const k = p.block[0] + "," + p.block[1]; ends.set(k, { b: p.block, t: (ends.get(k)?.t || "") + p.pauli }); }
+    for (const e of ends.values()) {
+      arrow(g, ...mid(x.block), ...mid(e.b), ts * 0.3, false);
+      if (one && ts >= 13) text([...new Set(e.t)].join(""), mid(e.b)[0] + ts * 0.32, mid(e.b)[1] - ts * 0.3, 0.27, true);
+      g.fillStyle = css("--corr");
+    }
+    if (x.fix) for (const m of x.from) if (m.spider !== x.spider) arrow(g, ...mid(m.block), ...mid(x.block), ts * 0.3, true);
+  }
   if (S.tile && S.tile.run === view.ri) { g.strokeStyle = sel; g.lineWidth = 1; g.strokeRect(X(S.tile.t) + 0.5, Y(S.tile.t) + 0.5, ts - 1, ts - 1); }
   g.restore();
   g.strokeStyle = ink; g.lineWidth = Math.max(1.5, lw * 0.8); roundRect(g, 0, 0, W * ts, H * ts, Math.min(6, ts * 0.2)); g.stroke();
@@ -537,6 +609,15 @@ function drawDiagram(r, view) {
     else if ((r.k[v] === 2 || r.k[v] === 6) && rad >= 4) { g.fillStyle = st === "new" ? css("--text-primary") : css("--surface-1"); g.font = `700 ${Math.round(rad * 1.2)}px Inter, system-ui, sans-serif`; g.fillText("S", X(v), Y(v) + 0.5); }
     if (active.has(v)) { g.strokeStyle = css(colourOf(v)); g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 3, 0, 2 * Math.PI); g.stroke(); }
     if (S.spider === v) { g.strokeStyle = css("--select"); g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 6, 0, 2 * Math.PI); g.stroke(); }
+  }
+  // Corrections of this step, spider to spider; dashed: into an S fix.
+  g.strokeStyle = g.fillStyle = css("--corr"); g.lineWidth = 2;
+  const drawnTo = new Set();
+  const go = (a, b, dash) => { const k = `${a},${b},${dash}`; if (a === b || drawnTo.has(k)) return; drawnTo.add(k); arrow(g, X(a), Y(a), X(b), Y(b), rad + 4, dash); };
+  for (const x of shownFixes(r, view.ri)) {
+    for (const p of x.paulis || []) go(x.spider, p.spider, false);
+    for (const t of x.turns || []) go(x.spider, t, true);
+    if (x.fix) for (const m of x.from) go(m.spider, x.spider, true);
   }
 }
 function diagramHit(r, view, e) {
@@ -692,12 +773,42 @@ function drawInstructions(r, view) {
   view.instrhead.textContent = S.step === 0 || ended(r) ? "" : `step ${S.step}`;
   if (S.step === 0 || ended(r)) { view.instr.innerHTML = `<span class="muted">${S.step === 0 ? "None" : "End state"}</span>`; return; }
   const sel = S.spider;
-  const html = lines.map((ln) => {
+  let hidden = 0;
+  const html = lines.flatMap((ln) => {
     const m = /^# block (\d+),(\d+),(\d+) of spider (\d+)/.exec(ln);
     if (m) return `<span class="muted">${escapeHtml(ln)}</span>` + (sel != null && +m[4] === sel ? " ◀" : "");
+    const f = /^(?:If|#) (m\d+)/.exec(ln);
+    if (f && !/ SGate /.test(ln)) {
+      if (!r.simpleIds.has(f[1])) return `<span class="corr">${escapeHtml(ln)}</span>`;
+      if (!S.allFixes) { hidden++; return []; }
+    }
+    if (/^If /.test(ln)) return `<span class="corr">${escapeHtml(ln)}</span>`;
     return ln.startsWith("#") ? `<span class="muted">${escapeHtml(ln)}</span>` : escapeHtml(ln);
   }).join("\n");
+  if (hidden || S.allFixes) view.instrhead.innerHTML += ` · <a href="#" data-allfixes>${S.allFixes ? "hide simple corrections" : `${hidden} simple corrections hidden`}</a>`;
   view.instr.innerHTML = lines.length ? `<pre>${html}</pre>` : `<span class="muted">None</span>`;
+}
+
+// The step's corrections that leave their spider, and the S fixes that
+// results of other spiders decide.
+function drawCorrections(r, view) {
+  view.corrcard.style.display = r.results ? "" : "none";
+  if (!r.results) return;
+  const here = ended(r) ? [] : r.hard.get(S.step) || [];
+  const steps = [...r.hard.keys()].sort((a, b) => a - b), next = steps.find((s) => s > S.step);
+  const link = (v) => `<a href="#" data-spider="${v}">spider ${v}</a>`, at = (s) => `<a href="#" data-step="${s}">step ${s}</a>`;
+  view.corrhead.textContent = here.length ? `${here.length} beyond their spider` : "";
+  const row = (x) => {
+    const on = new Map();
+    for (const p of x.paulis || []) if (p.spider !== x.spider) { const k = p.spider + "|" + (p.given || ""); if (!on.has(k)) on.set(k, { v: p.spider, given: p.given, ps: [] }); on.get(k).ps.push(p.pauli); }
+    const parts = [...on.values()].map((o) => `${o.ps.join(", ")} on ${link(o.v)}${o.given ? " if its S was used" : ""}`);
+    for (const t of x.turns || []) parts.push(`turns the T of ${link(t)} around${r.fixOf.has(t) ? `, for its S fix in ${at(r.fixOf.get(t).step)}` : ""}`);
+    const text = x.fix ? `S fix of ${link(x.spider)}: used if an odd number of these are −1: ${x.from.map((m) => `${m.id} (${link(m.spider)}, ${at(m.step)})`).join(", ")}`
+      : `If ${x.id} of ${link(x.spider)} is −1: ${parts.join("; ")}`;
+    return `<li data-fix="${x.id}" class="${S.fix && S.fix.run === view.ri && S.fix.id === x.id ? "current" : ""}">${text}</li>`;
+  };
+  view.corr.innerHTML = (here.length ? `<ol>${here.map(row).join("")}</ol>` : `<span class="muted">None in this step</span>`) +
+    (next != null ? `<p class="muted">Next in ${at(next)}</p>` : "");
 }
 
 function drawSelection(r, view) {
@@ -712,6 +823,7 @@ function drawSelection(r, view) {
     const inj = r.injOf[v].map((x) => `${x.kind === "fix" ? "fix" : x.kind} in step <a href="#" data-step="${x.step}">${x.step}</a>`).join(", ");
     lines.push(`<b>Spider ${v}</b>: phase ${r.k[v]}π/4, ${spiderStatus(r, v, S.step)}; ${r.cellsOf[v]} cells` +
       (st.length ? `, steps <a href="#" data-step="${st[0]}">${st[0]}</a>–<a href="#" data-step="${r.lastStep[v]}">${r.lastStep[v]}</a>` : "") + (inj ? `; ${inj}` : "") + ".");
+    if (r.turned.has(v) && r.fixOf.has(v)) lines.push(`S fix decided by ${r.turned.get(v).map((m) => `${m.id} (step <a href="#" data-step="${m.step}">${m.step}</a>)`).join(", ")}`);
     lines.push(`Cells in steps: ${st.map((s) => `<a href="#" data-step="${s}">${s}</a>`).join(" ") || "none"}`);
   }
   view.selection.innerHTML = lines.length ? lines.map((l) => `<p style="margin:4px 0">${l}</p>`).join("") : `<span class="muted">Click a patch</span>`;
@@ -1021,7 +1133,7 @@ function buildViews() {
       <div class="centre">
       <div data-pane="board">
         <div class="card"><h2>Board <span class="muted"><span data-k="bstep"></span></span></h2><div class="scroll"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch</span><span><i class="sw" style="background:var(--b-brief)"></i>this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>magic state port</span></div></div>
+          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch</span><span><i class="sw" style="background:var(--b-brief)"></i>this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge</span><span><i class="sw line" style="background:var(--corr)"></i>correction on another spider (dashed: decides its S fix)</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>magic state port</span></div></div>
         <div class="card"><h2>Spacetime <span class="muted" data-k="sthead"></span></h2><div><canvas data-k="st" aria-label="Tile use over time"></canvas></div></div>
         <div class="card"><h2>Tiles in use <span class="muted" data-k="usehead"></span></h2><div><canvas data-k="use" aria-label="Number of tiles in use in each step"></canvas></div></div>
       </div>
@@ -1034,7 +1146,7 @@ function buildViews() {
         <button data-k="reset">Reset view</button></div>
         <div><canvas class="v3" data-k="v3" aria-label="The volume in 3D"></canvas></div><div class="legend" data-k="v3legend"></div></div>
       <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
-        <div class="legend"><span>${dot("var(--text-primary)")}input, output</span><span>${dot("var(--surface-1)", "border:1px solid var(--text-secondary)")}not started</span><span>${dot("var(--open)")}started</span><span>${dot("var(--closed)")}ended</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire made</span><span><i class="sw" style="background:var(--zx-h);width:7px;height:7px"></i>Hadamard</span><span>ring: in this step</span></div></div>
+        <div class="legend"><span>${dot("var(--text-primary)")}input, output</span><span>${dot("var(--surface-1)", "border:1px solid var(--text-secondary)")}not started</span><span>${dot("var(--open)")}started</span><span>${dot("var(--closed)")}ended</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire made</span><span><i class="sw" style="background:var(--zx-h);width:7px;height:7px"></i>Hadamard</span><span>ring: in this step</span><span><i class="sw line" style="background:var(--corr)"></i>correction on another spider (dashed: for its S fix)</span></div></div>
       <div data-pane="circuit" class="card"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div class="scroll"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
         <div class="legend" data-k="circlegend"></div></div>
       </div>
@@ -1042,13 +1154,14 @@ function buildViews() {
         <div class="card" data-k="findings"></div>
         <div class="card"><h2>Result</h2><table class="result">${resultRows(r).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table></div>
         <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
+        <div class="card findings" data-k="corrcard"><h2 title="What undoes a result of −1, where it reaches beyond the spider that was measured. Simple ones, on the spider's own wires, are not listed.">Corrections <span class="muted" data-k="corrhead"></span></h2><div data-k="corr"></div></div>
         <div class="card"><h2>Spiders <span class="muted" data-k="spstep"></span></h2><div data-k="steptable"></div></div>
         <div class="card"><h2>Instructions <span class="muted" data-k="instrhead"></span></h2><div data-k="instr"></div></div>
       </div>`;
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
     const view = { ri, col, stepTable: q("steptable"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
-    for (const k of ["circuit", "circhead", "circlegend", "sthead", "board", "diagram", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
+    for (const k of ["circuit", "circhead", "circlegend", "sthead", "board", "diagram", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
     views.push(view);
     wireView(r, view);
     wire3d(r, view);
@@ -1072,10 +1185,12 @@ function wireView(r, view) {
   view.use.addEventListener("mouseleave", hideTip);
   view.use.addEventListener("click", (e) => { const s = useHit(view, e); if (s) { S.step = s; render(); } });
   view.col.addEventListener("click", (e) => {
-    const a = e.target.closest("[data-spider],[data-step],[data-finding]");
+    const a = e.target.closest("[data-spider],[data-step],[data-finding],[data-allfixes],[data-fix]");
     if (!a) return;
     e.preventDefault();
     if (a.dataset.finding != null) return gotoFinding(view.ri, +a.dataset.finding);
+    if (a.dataset.allfixes != null) S.allFixes = !S.allFixes;
+    if (a.dataset.fix != null) S.fix = S.fix && S.fix.run === view.ri && S.fix.id === a.dataset.fix ? null : { run: view.ri, id: a.dataset.fix };
     if (a.dataset.step != null) S.step = +a.dataset.step;
     if (a.dataset.spider != null) { S.spider = +a.dataset.spider; S.tile = null; }
     render();
@@ -1108,7 +1223,7 @@ function renderNow() {
     if (!v) return;
     v.col.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== S.tab; });
     v.bstep.textContent = `${S.step === 0 ? "Inputs · " : ended(r) ? "End state · " : ""}${r.W} × ${r.H} tiles`;
-    drawFindings(r, v); drawStepTable(r, v); drawInstructions(r, v); drawSelection(r, v);
+    drawFindings(r, v); drawStepTable(r, v); drawInstructions(r, v); drawCorrections(r, v); drawSelection(r, v);
     // Only the open tab is drawn.
     if (S.tab === "board") { drawBoard(r, v); drawSpacetime(r, v); drawUse(r, v); }
     if (S.tab === "v3") draw3d(r, v);
@@ -1120,7 +1235,7 @@ function renderNow() {
 function setRuns(list) {
   S.runs = list.map((x) => buildRun(x.name, x.schedule, x.findings ?? null));
   S.maxStep = Math.max(1, ...S.runs.map((r) => r.N)) + 1;
-  S.step = 0; S.spider = null; S.tile = null; S.fault = null;
+  S.step = 0; S.spider = null; S.tile = null; S.fault = null; S.fix = null;
   $("export").disabled = false;
   $("foot-left").textContent = S.runs.map((r) => r.name).join("  vs  ");
   buildViews();

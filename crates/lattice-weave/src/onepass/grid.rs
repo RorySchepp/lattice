@@ -102,6 +102,26 @@ impl Pack<'_> {
         self.sp[v as usize].top = self.sp[v as usize].top.max(l);
     }
 
+    /// The last layer on the way through `v`'s region from its root to `to`:
+    /// from then on every result that can flip what hangs on `to` is known.
+    pub(super) fn known(&self, v: u32, to: u32) -> usize {
+        let root = self.sp[v as usize].root;
+        let mut todo = vec![(root, NONE, self.layer(root))];
+        while let Some((c, from, top)) = todo.pop() {
+            if c == to {
+                return top;
+            }
+            let pipes = self.vol[c as usize].pipes;
+            for f in (0..6u8).filter(|&f| pipes >> f & 1 != 0) {
+                let n = self.nb(c, f).unwrap();
+                if n != from {
+                    todo.push((n, c, top.max(self.layer(n))));
+                }
+            }
+        }
+        unreachable!("a region is one tree")
+    }
+
     pub(super) fn drop_cell(&mut self, c: u32) {
         let v = self.vol[c as usize].own;
         self.sp[v as usize].cells.remove(&c);

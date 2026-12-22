@@ -12,16 +12,16 @@ checker reads it, and becomes standard operations on patches:
   half for a Hadamard pipe;
 - an injection is a ``RequestMagicState`` (T) or ``RequestYState`` (S) patch;
   the spider's phase beyond that state goes on the state's patch
-  (``SGate``, ``LogicalPauli Z``); a reserved fix slot is a |+> patch (a Y
-  state instead when the T measurement asks for the S correction); a phase
+  (``SGate``, ``LogicalPauli Z``); a reserved fix slot is a |+> patch, made a
+  Y state by an S when the results so far have turned the T around; a phase
   of π with no injection is a ``LogicalPauli Z`` (a Pauli-frame correction);
 - the spider fuses all its incoming patches into one, two at a time
   (measure P⊗P, then the second patch in the other basis), then fans out to
   its outgoing patches (initialise, measure P⊗P), or, with none, is
   measured out.
 
-Every operation is a standard one; every measurement is meant with outcome
-+1 (the Pauli-frame corrections for other outcomes are not written yet).
+Every operation is a standard one. Every measurement's result has a name,
+and what undoes a result of -1 follows it at once (``corrections.py``).
 The replay checker (``schedule_replay.py``), which shares no code with this
 file, runs the schedule and compares it with the source circuit.
 
@@ -30,7 +30,8 @@ holds (board, diagram, every block and pipe, injections) and the
 instruction list (``--lli`` writes the instruction list alone as text). The
 instruction list: one instruction per line, ``#`` starts a comment, plus
 three lines of our own: ``Step t``, ``Input q p`` (qubit q enters as patch p)
-and ``Output q p``. See ``docs/formats.md``.
+and ``Output q p``, and ``If`` before an operation some results ask for.
+See ``docs/formats.md``.
 """
 
 from __future__ import annotations
@@ -40,6 +41,8 @@ import json
 import sys
 from collections import defaultdict, deque
 from typing import Any
+
+from .corrections import add_corrections
 
 Cell = tuple[int, int, int]
 
@@ -123,7 +126,6 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
         for c in order:
             lines.append(f"# block {c[0]},{c[1]},{c[2]} of spider {owner[c]}")
             col = colour[c]
-            other = "X" if col == "Z" else "Z"
             fresh = "+" if col == "Z" else "0"
             v = owner[c]
             ins: list[int] = []
@@ -156,7 +158,7 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
             for e in injections[c]:
                 p = new()
                 if e["kind"] == "fix":
-                    lines.append(f"Init {p} +  # fix slot of spider {v}: RequestYState instead if its T measurement asks")
+                    lines.append(f"Init {p} +  # fix slot of spider {v}")
                     ins.append(p)
                     continue
                 if e["kind"] == "T":
@@ -178,6 +180,11 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
                 ins.append(p)
             if c in outputs:
                 n_out += 1
+            if len(ins) == 2 and not n_out:
+                # Two links make a plain wire in either colour. As a Z block
+                # it joins an S fix while the spider can still be corrected.
+                col = "Z"
+            other = "X" if col == "Z" else "Z"
             # The spider: fuse its incoming patches into one.
             if ins:
                 carrier = ins[0]
@@ -220,7 +227,7 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
     missing = [v for v, k in phase.items() if k not in (0,) and v not in phase_done]
     if missing:
         raise ValueError(f"spiders {missing[:8]} have a phase but no injection")
-    return lines
+    return add_corrections(lines)
 
 
 def schedule_file(f: dict[str, Any]) -> dict[str, Any]:
@@ -230,7 +237,7 @@ def schedule_file(f: dict[str, Any]) -> dict[str, Any]:
     checks. The schedule is the only file a user sees: the viewers draw it,
     the volume checker reads it, and the replay runs its instructions."""
     lines = write_schedule(f)
-    ops = sum(1 for ln in lines if ln and not ln.startswith(("#", "Step", "Input", "Output")))
+    ops = sum(1 for ln in lines if ln and not ln.startswith(("#", "Step", "Input", "Output", "If")))
     out = {k: v for k, v in f.items() if k not in ("format", "version")}
     return {"format": "lattice-schedule", "version": 5, **out, "operations": ops, "instructions": lines}
 
@@ -247,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.lli:
         lines = write_schedule(f)
         text = "\n".join(lines) + "\n"
-        ops = sum(1 for ln in lines if ln and not ln.startswith(("#", "Step", "Input", "Output")))
+        ops = sum(1 for ln in lines if ln and not ln.startswith(("#", "Step", "Input", "Output", "If")))
     else:
         sch = schedule_file(f)
         text = json.dumps(sch, separators=(",", ":")) + "\n"

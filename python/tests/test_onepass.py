@@ -11,6 +11,8 @@ pytest.importorskip("lattice_weave._core")
 
 from lattice_weave import core, single
 from lattice_weave.board_model import space
+from lattice_weave.outcome_check import check_outcomes
+from lattice_weave.schedule import write_schedule
 from lattice_weave.volume_check import check_volume
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +41,8 @@ def test_every_volume_is_right(path):
             for proof in (False, True):
                 s = core.pack(d, b, order, instructions=False, proof_only=proof)
                 assert check_volume(s) == [], (i, proof)
+                # Every result can be corrected in time, S fixes included.
+                assert check_outcomes(write_schedule(s)) == [], (i, proof)
 
 
 def test_too_few_slots_is_said():
