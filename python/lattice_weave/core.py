@@ -84,8 +84,8 @@ def place(diagram: Json | str, board: Json | str, order: str = "all", given: lis
 
 def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[int]] | None = None,
          instructions: bool = True, max_steps: int = 0, route_costs: list[float] | None = None,
-         threads: int = 0, prune: bool = True, progress: Any = None, safe: bool = False,
-         t_last: bool = False, one_pass: bool = False, proof_only: bool = False) -> Json:
+         threads: int = 0, prune: bool = True, progress: Any = None,
+         one_pass: bool = False, proof_only: bool = False) -> Json:
     """Pack the diagram on every board with every order (default: the
     portfolio), in parallel threads (0: one per core), and keep the
     smallest volume (ties: fewer steps, fewer cells, then the earlier board
@@ -96,7 +96,6 @@ def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[
     (``onepass.rs``), for priority lists on boards with free outputs and a
     slot more than the order's width (``proof_only``: it takes only the
     routes of the proof, ``fresh_needs``, a test of the guarantee).
-    ``safe`` and ``t_last`` are the older safe rules.
 
     Returns ``{"board": index, "schedule", "jobs"}``: ``jobs`` lists each
     pack's board index, order, volume and error. Raises ValueError when
@@ -104,7 +103,7 @@ def pack(diagram: Json | str, boards: list[Json | str], orders: list[str | list[
     orders = portfolio() if orders is None else orders
     r = json.loads(_core.pack(_text(diagram), [_text(b) for b in boards], json.dumps(orders), max_steps,
                               None if route_costs is None else [float(x) for x in route_costs],
-                              threads, prune, progress, safe, t_last, one_pass, proof_only))
+                              threads, prune, progress, one_pass, proof_only))
     if r["volume"] is None:
         why = "; ".join(sorted({j["error"] for j in r["jobs"] if j["error"]})[:3])
         raise ValueError(f"no board and order fit ({why})")

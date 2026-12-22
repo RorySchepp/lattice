@@ -239,7 +239,8 @@ junction, an input or an output is fixed, any other is a chain free up to
 one flip), so it never returns a route the block rules forbid.
 `python/tests/test_onepass.py` has the checker confirm it.
 
-Against the safe rules it replaced, same boards and orders: 4.4% less volume
+Against the rules it replaced (the ordinary packer made to wait and go up
+into fresh layers, since removed), same boards and orders: 4.4% less volume
 (geometric mean, 52 circuits not used to tune it; dense 7.8%, long 7.7%,
 medium 3.1% less, small 1.2% more), about 1.2 times the time. Boards that
 miss the safety criterion still go to the ordinary packer (sections 4, 5).

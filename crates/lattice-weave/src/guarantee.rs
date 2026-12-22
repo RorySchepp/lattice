@@ -11,7 +11,7 @@
 //! at any placement, the next spider always finds a free
 //! column tile once the open spiders that wait only on time (a T factory
 //! refilling, an S fix in a later step) have closed; see
-//! [`crate::place::PlaceOptions::safe`].
+//! [`crate::onepass`].
 
 use crate::diagram::Diagram;
 

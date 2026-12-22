@@ -246,29 +246,13 @@ pub struct PlaceOptions {
     pub trace: bool,
     /// Counts packs queued and done ([`pack_all`]).
     pub progress: Option<std::sync::Arc<Progress>>,
-    /// The pass that always finishes (see [`crate::guarantee`]): spiders
-    /// are placed strictly in the [`Order::Given`] list, the next one only
-    /// once it fits, waiting (the top rising) while open spiders finish
-    /// what needs only time; inputs keep their input tiles; a job that the
-    /// built volume cannot hold goes up into fresh layers, as many as it
-    /// takes. On a board with free outputs and more slots than the order's
-    /// [`crate::guarantee::width`], the pack does not get stuck.
-    pub safe: bool,
-    /// A spider takes its T and S states only once all its wires are made
-    /// (its last neighbour joined), so the rest of its life is waiting.
-    pub t_last: bool,
     /// Pack with [`crate::onepass`], which always finishes and undoes
-    /// nothing, on boards with free outputs and [`Order::Given`]. `safe` and
-    /// `t_last` do not apply.
+    /// nothing, on boards with free outputs and [`Order::Given`].
     pub one_pass: bool,
     /// The one-pass packer takes every route from the proof
     /// ([`crate::fresh`]) and never searches (for tests).
     pub proof_only: bool,
 }
-
-/// Free slots the safe pass keeps before placing a spider that may
-/// leave wires waiting.
-const SAFE_RESERVE: usize = 1;
 
 /// The router's default cell costs, `models/route/route-big.json`.
 pub const DEFAULT_ROUTE_COSTS: [f64; 7] = [
@@ -309,8 +293,6 @@ impl Default for PlaceOptions {
             route_costs: DEFAULT_ROUTE_COSTS.to_vec(),
             trace: false,
             progress: None,
-            safe: false,
-            t_last: false,
             one_pass: false,
             proof_only: false,
         }
@@ -788,11 +770,6 @@ impl<'a> Vol<'a> {
     /// still exists in a fresh layer.
     fn set_lane_ok(&mut self, v: u32) {
         self.lane_ok.clear();
-        // The safe pass keeps every lane free for paths: its board has a
-        // slot for every column it needs.
-        if self.o.safe {
-            return;
-        }
         if self.out_tile[v as usize].is_some() {
             return;
         }
@@ -1754,8 +1731,7 @@ impl<'a> Vol<'a> {
                     && self.owner[self.cell(xy, self.top) as usize] == NONE
             })
         });
-        let keeps_tile = self.o.safe && col_before.is_some_and(|xy| self.res[xy as usize] == v);
-        if self.out_tile[v as usize].is_none() && !keeps_tile && (elsewhere || reroute) {
+        if self.out_tile[v as usize].is_none() && (elsewhere || reroute) {
             self.sp[v as usize].col = None;
             if reroute && col_before.is_some() {
                 let floor = self.r13_floor(v).max(tmin);
@@ -1763,8 +1739,7 @@ impl<'a> Vol<'a> {
             }
         }
         let mut goals: Vec<Goal> = self.ready_wires(v).into_iter().map(Goal::Wire).collect();
-        let wired = self.phases_now(v);
-        let t_lb = if wired && d.needs_t(v) && self.sp[v as usize].t_done.is_none() {
+        let t_lb = if d.needs_t(v) && self.sp[v as usize].t_done.is_none() {
             self.t_bound(v)
         } else {
             None
@@ -1772,7 +1747,7 @@ impl<'a> Vol<'a> {
         if t_lb.is_some() {
             goals.push(Goal::T);
         }
-        if wired && d.needs_s(v) && !self.sp[v as usize].s_done {
+        if d.needs_s(v) && !self.sp[v as usize].s_done {
             goals.push(Goal::S);
         }
         let mut fix_lb = 0;
@@ -2269,11 +2244,6 @@ impl<'a> Vol<'a> {
         self.top.saturating_sub(self.window).max(1)
     }
 
-    /// May `v` take its T and S states now ([`PlaceOptions::t_last`])?
-    fn phases_now(&self, v: u32) -> bool {
-        !self.o.t_last || self.sp[v as usize].pending.is_empty()
-    }
-
     /// Does `v` have work it could try now (a wire, a phase it may take,
     /// a column to move)?
     fn has_ready(&self, v: u32) -> bool {
@@ -2283,8 +2253,8 @@ impl<'a> Vol<'a> {
         }
         let o = self.owed(v);
         o.has(Owed::WIRE_PLACED | Owed::FIX)
-            || (self.phases_now(v)
-                && (o.has(Owed::S) || (o.has(Owed::T) && self.t_bound(v).is_some())))
+            || o.has(Owed::S)
+            || (o.has(Owed::T) && self.t_bound(v).is_some())
             || sp.col.is_some_and(|xy| !self.column_ok(v, xy))
     }
 
@@ -2337,72 +2307,6 @@ impl<'a> Vol<'a> {
 
     /// Place `v`, or (`force`) grow it until something is done; raise the
     /// top and route in the fresh layer when the built volume is not enough.
-    /// The safe pass, short of slots: make the waiting wires of the open
-    /// spider closest to closing (fewest wires left).
-    fn finish_some_wires(&mut self) -> bool {
-        let mut ready: Vec<u32> = (0..self.sp.len() as u32)
-            .filter(|&v| self.sp[v as usize].placed && self.owed(v).has(Owed::WIRE_PLACED))
-            .collect();
-        ready.sort_by_key(|&v| (self.sp[v as usize].pending.len(), v));
-        ready.into_iter().any(|v| self.finish_wires(v))
-    }
-
-    /// Slots free at the top (no column, not reserved).
-    fn free_slots(&self) -> usize {
-        (0..self.a as u32)
-            .filter(|&xy| {
-                self.cls[xy as usize] == Class::Slot
-                    && self.res[xy as usize] == NONE
-                    && self.owner[self.cell(xy, self.top) as usize] == NONE
-            })
-            .count()
-    }
-
-    /// The safe pass's escape route: make every wire from `v` to a placed
-    /// neighbour now, in fresh layers above the top where the built volume
-    /// cannot hold it (the lanes of an empty layer join every column top).
-    /// Returns whether it made any.
-    fn finish_wires(&mut self, v: u32) -> bool {
-        let mut made = false;
-        let mut extra = 0u32;
-        while self.owed(v).has(Owed::WIRE_PLACED) && extra < 64 {
-            if let Ok(n) = self.grow_in(v, self.tmin(), false) {
-                if n > 0 {
-                    made = true;
-                    continue;
-                }
-            }
-            extra += 1;
-            self.raise();
-            let tmin = (self.top + 1).saturating_sub(extra.min(6)).max(1);
-            let reroute = extra > 1 && self.free_slots() > 0;
-            let r = self.grow_in(v, tmin, reroute);
-            if let Ok(n) = r {
-                made |= n > 0;
-            }
-            // From the other end: a neighbour may reach v where v cannot
-            // reach it (its column's frame decides which sides it joins on).
-            if self.owed(v).has(Owed::WIRE_PLACED) && extra > 1 {
-                let others: Vec<u32> = self
-                    .ready_wires(v)
-                    .iter()
-                    .map(|&wi| self.d.other(wi, v))
-                    .collect();
-                for u in others {
-                    let reroute = self.free_slots() > 0;
-                    if let Ok(n) = self.grow_in(u, tmin, reroute) {
-                        made |= n > 0;
-                    }
-                }
-            }
-        }
-        if made && self.closable(v) {
-            self.close(v);
-            self.log(v, "close");
-        }
-        made
-    }
-
     fn place(&mut self, v: u32, force: bool) -> Result<usize, Fail> {
         let first = self.grow(v, self.tmin());
         let mut res = match first {
@@ -2412,8 +2316,7 @@ impl<'a> Vol<'a> {
         };
         let mut tries = 0;
         let frontier = self.top;
-        let max_tries = if self.o.safe { 6 } else { 3 };
-        while res.is_err() && tries < max_tries {
+        while res.is_err() && tries < 3 {
             tries += 1;
             self.raise();
             // Weighted router: the whole window, the new layers priced as a
@@ -2443,9 +2346,6 @@ impl<'a> Vol<'a> {
         }
         let k = res?;
         self.sp[v as usize].placed = true;
-        if self.o.safe && self.free_slots() <= SAFE_RESERVE {
-            self.finish_wires(v);
-        }
         if self.owed(v).has(Owed::WIRE_PLACED) {
             self.splits += 1;
         }
@@ -2547,7 +2447,6 @@ impl<'a> Vol<'a> {
             if self.o.max_steps > 0 && self.top > self.o.max_steps {
                 return Err(format!("over the limit of {} steps", self.o.max_steps));
             }
-            let jobs_before = self.jobs.len();
             self.settle();
             if (0..self.sp.len()).all(|v| self.sp[v].closed || self.only_output(v as u32)) {
                 return Ok(());
@@ -2564,31 +2463,6 @@ impl<'a> Vol<'a> {
             let live = self.sp.iter().filter(|s| s.col.is_some()).count();
             let tight = 2 * live >= self.slots;
             let mut progressed = false;
-            if self.o.safe {
-                // Strictly in order: the next spider, once it fits; links,
-                // T states and fixes whenever they can go.
-                let settled = self.jobs.len() > jobs_before;
-                let next: Vec<u32> = self.next_candidates(&mut rng).into_iter().take(1).collect();
-                let progressed = (self.free_slots() > SAFE_RESERVE && self.try_in_order(&next))
-                    || settled
-                    || self.finish_some_wires()
-                    || self.try_in_order(&next);
-                if progressed {
-                    stuck = 0;
-                    continue;
-                }
-                stuck += 1;
-                let refill = self.b.t_ports.iter().map(|p| p.period).max().unwrap_or(0);
-                if stuck > 16 + 4 * (4 + refill) {
-                    let live = self.sp.iter().filter(|s| s.col.is_some()).count();
-                    return Err(format!(
-                        "safe pass stuck at step {} with {live} live columns (a bug: it should always finish)",
-                        self.top
-                    ));
-                }
-                self.raise();
-                continue;
-            }
             let cands = self.next_candidates(&mut rng);
             let cheap: Vec<u32> = cands
                 .iter()

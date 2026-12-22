@@ -518,7 +518,7 @@ fn search(
 /// pack as for `place` or null, "jobs": [{"board", "order", "volume",
 /// "steps", "error"}]}`.
 #[pyfunction]
-#[pyo3(signature = (diagram, boards, orders, max_steps=0, route_costs=None, threads=0, prune=true, progress=None, safe=false, t_last=false, one_pass=false, proof_only=false))]
+#[pyo3(signature = (diagram, boards, orders, max_steps=0, route_costs=None, threads=0, prune=true, progress=None, one_pass=false, proof_only=false))]
 #[allow(clippy::too_many_arguments)]
 fn pack(
     py: Python<'_>,
@@ -530,8 +530,6 @@ fn pack(
     threads: usize,
     prune: bool,
     progress: Option<PyRef<'_, Progress>>,
-    safe: bool,
-    t_last: bool,
     one_pass: bool,
     proof_only: bool,
 ) -> PyResult<String> {
@@ -557,15 +555,10 @@ fn pack(
         max_steps,
         route_costs: check_costs(route_costs)?,
         progress: progress.map(|p| p.inner.clone()),
-        safe,
-        t_last,
         one_pass,
         proof_only,
         ..PlaceOptions::default()
     };
-    if safe && os.iter().any(|o| !matches!(o, Order::Given(_))) {
-        return Err(err("the safe pass takes spider priority lists only"));
-    }
     let jobs: Vec<(&Board, Order)> = bs
         .iter()
         .flat_map(|b| os.iter().map(move |o| (b, o.clone())))
