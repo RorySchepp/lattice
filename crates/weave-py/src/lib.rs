@@ -12,7 +12,9 @@ use serde_json::{json, Value};
 use lattice_weave::board::FACTORY_PERIOD;
 use lattice_weave::diagram::Diagram;
 use lattice_weave::generate::{self, FamilySpec, Pattern};
-use lattice_weave::volume::{pack_all, PackOptions, DEFAULT_ROUTE_COSTS, ROUTE_FEATURES};
+use lattice_weave::volume::{
+    pack_all, PackOptions, DEFAULT_ROUTE_COSTS, NET_FEATURES, NET_HIDDEN, NET_LEN, ROUTE_FEATURES,
+};
 use lattice_weave::Board;
 
 fn err(e: impl ToString) -> PyErr {
@@ -74,22 +76,31 @@ fn board_family(spec: &str) -> PyResult<String> {
 }
 
 /// Router costs: one finite weight per feature (`None`: the default
-/// weights, [`DEFAULT_ROUTE_COSTS`]).
-fn check_costs(c: Option<Vec<f64>>) -> PyResult<[f64; 7]> {
+/// weights, [`DEFAULT_ROUTE_COSTS`]), then the price network's, if any.
+fn check_costs(c: Option<Vec<f64>>) -> PyResult<([f64; 7], Option<Vec<f32>>)> {
     let Some(c) = c else {
-        return Ok(DEFAULT_ROUTE_COSTS);
+        return Ok((DEFAULT_ROUTE_COSTS, None));
     };
     if let Some(x) = c.iter().find(|x| !x.is_finite()) {
         return Err(err(format!("route_costs must be finite numbers, not {x}")));
     }
-    c.as_slice().try_into().map_err(|_| {
-        err(format!(
-            "route_costs needs {} weights ({}), not {}",
-            ROUTE_FEATURES.len(),
+    let n = ROUTE_FEATURES.len();
+    if c.len() != n && c.len() != n + NET_LEN {
+        return Err(err(format!(
+            "route_costs needs {n} weights ({}), or those and a price network's {NET_LEN}, not {}",
             ROUTE_FEATURES.join(", "),
             c.len()
-        ))
-    })
+        )));
+    }
+    let (w, net) = c.split_at(n);
+    let net = (!net.is_empty()).then(|| net.iter().map(|&x| x as f32).collect());
+    Ok((w.try_into().expect("one weight per feature"), net))
+}
+
+/// The features a price network reads, and its hidden width.
+#[pyfunction]
+fn price_net_shape() -> (Vec<&'static str>, usize) {
+    (NET_FEATURES.to_vec(), NET_HIDDEN)
 }
 
 /// The greedy spider order, fixed before packing
@@ -214,9 +225,11 @@ fn pack(
             return Err(err(format!("a board is invalid: {p}")));
         }
     }
+    let (route_costs, net) = check_costs(route_costs)?;
     let o = PackOptions {
         max_steps,
-        route_costs: check_costs(route_costs)?,
+        route_costs,
+        price_net: net.as_deref(),
         proof_only,
         ..PackOptions::default()
     };
@@ -266,6 +279,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(board_family, m)?)?;
     m.add_function(wrap_pyfunction!(pack, m)?)?;
     m.add_function(wrap_pyfunction!(route_features, m)?)?;
+    m.add_function(wrap_pyfunction!(price_net_shape, m)?)?;
     m.add_function(wrap_pyfunction!(greedy_order, m)?)?;
     m.add_function(wrap_pyfunction!(order_width, m)?)?;
     m.add_function(wrap_pyfunction!(fresh_needs, m)?)?;

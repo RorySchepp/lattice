@@ -48,6 +48,9 @@ pub struct PackOptions<'a> {
     /// cell of the built volume costs `max(0.05, 1 + Σ θᵢ·fᵢ)`. All zeros
     /// price every built cell alike.
     pub route_costs: [f64; 7],
+    /// A network that scales those costs, [`NET_LEN`] weights over
+    /// [`NET_FEATURES`] (one hidden layer of [`NET_HIDDEN`]).
+    pub price_net: Option<&'a [f32]>,
     /// Take every route from the proof ([`crate::fresh`]) and never search
     /// (for tests).
     pub proof_only: bool,
@@ -59,6 +62,7 @@ impl Default for PackOptions<'_> {
             max_steps: 0,
             beat: None,
             route_costs: DEFAULT_ROUTE_COSTS,
+            price_net: None,
             proof_only: false,
         }
     }
@@ -93,6 +97,41 @@ pub const ROUTE_FEATURES: [&str; 7] = [
     "crowd_plane",
     "crowd_vertical",
 ];
+
+/// What the price network reads of a cell, each in `0..=1`: the
+/// [`ROUTE_FEATURES`], then
+/// - `demand`: wires open spiders still owe, weighed by nearness to their
+///   columns;
+/// - `between`: how much it lies on the way between columns that owe one
+///   another a wire;
+/// - `free_slots`: share of the slots within two tiles that are free;
+/// - `beside_column`: share of its 4 neighbour tiles that hold a column;
+/// - `port_need`: nearness to a T port, times the share of T still to take;
+/// - `waiting`: share of the spiders not yet placed;
+/// - `slots_taken`: share of the board's slots that hold a column;
+/// - `near_top`: `1 / (1 + layers below the top)`;
+/// - `new_layer`: layers above the built volume, as a share of the spare.
+pub const NET_FEATURES: [&str; 16] = [
+    "height",
+    "top_layer",
+    "slot",
+    "port",
+    "beside_port",
+    "crowd_plane",
+    "crowd_vertical",
+    "demand",
+    "between",
+    "free_slots",
+    "beside_column",
+    "port_need",
+    "waiting",
+    "slots_taken",
+    "near_top",
+    "new_layer",
+];
+pub const NET_HIDDEN: usize = 16;
+/// Weights of a price network.
+pub const NET_LEN: usize = NET_HIDDEN * (NET_FEATURES.len() + 2) + 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InjKind {

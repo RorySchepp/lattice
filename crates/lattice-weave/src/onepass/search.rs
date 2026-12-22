@@ -343,31 +343,6 @@ impl Pack<'_> {
         key
     }
 
-    fn cost_of(&self, c: u32, tmin: usize) -> (u32, f64) {
-        let l = self.layer(c);
-        let top = self.built - 1;
-        let xy = c as usize % self.a;
-        let owned = |f: u8| {
-            self.nb(c, f)
-                .is_some_and(|n| self.vol[n as usize].own != NONE)
-        };
-        let b = |x: bool| if x { 1.0 } else { 0.0 };
-        let f = [
-            l.min(top).saturating_sub(tmin) as f64 / top.saturating_sub(tmin).max(1) as f64,
-            b(l == top),
-            b(self.b.tiles[xy] == Tile::Slot),
-            b(self.port[xy] != NONE),
-            b(self.near_port[xy]),
-            (0..4).filter(|&f| owned(f)).count() as f64 / 4.0,
-            (4..6).filter(|&f| owned(f)).count() as f64 / 2.0,
-        ];
-        let x: f64 = self.o.route_costs.iter().zip(f).map(|(a, b)| a * b).sum();
-        (
-            (l + 1).saturating_sub(self.built) as u32,
-            (1.0 + x).max(0.05),
-        )
-    }
-
     fn window(&self) -> usize {
         (3 * (self.b.width + self.b.height)).max(16)
     }

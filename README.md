@@ -13,6 +13,7 @@ it with the input.
 * Design: [`docs/spider-packer.md`](docs/spider-packer.md)
 * File formats: [`docs/formats.md`](docs/formats.md)
 * Training the board network: [`docs/board-net.md`](docs/board-net.md)
+* Training the price network: [`docs/price-net.md`](docs/price-net.md)
 
 ```text
 crates/lattice-weave/     the Rust core

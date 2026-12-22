@@ -52,7 +52,8 @@ def pack(diagram: Json | str, boards: list[Json | str], orders: list[list[int]],
     than the order's width.
 
     ``route_costs``: the router's cell costs, one weight per
-    ``route_features()`` (None: the built-in learned ones). ``max_steps``:
+    ``route_features()`` (None: the built-in learned ones), then a price
+    network's weights if there is one (``route_costs.load``). ``max_steps``:
     give up above that many steps. ``prune``: a pack stops once it cannot
     beat the best so far. ``proof_only``: only the routes of the proof
     (``fresh_needs``), a test of the guarantee. ``instructions=False`` skips
@@ -74,6 +75,11 @@ def pack(diagram: Json | str, boards: list[Json | str], orders: list[list[int]],
 def route_features() -> list[str]:
     """The cell features ``route_costs`` weighs, in order (each 0..1)."""
     return _core.route_features()
+
+
+def price_net_shape() -> tuple[list[str], int]:
+    """The cell features a price network reads, and its hidden width."""
+    return _core.price_net_shape()
 
 
 def greedy_order(diagram: Json | str, seed: int | None = None) -> list[int]:
