@@ -1,17 +1,16 @@
 """``weave``, the Lattice Weave command line.
 
-    weave place DIAGRAM [--board FILE] [--order all|greedy|frontier|index|shuffled-N]
-                [--model BOARD.pt] [--order-model ORDER.pt]
-                [--given 3,0,1,...] [-o SCHEDULE] [--lli FILE] [--viz PAGE] [--check]
+    weave place DIAGRAM [-o SCHEDULE] [--viz PAGE] [--check]
+                [--order auto|greedy|frontier|...] [--given 3,0,1,...] [--board FILE]
     weave viz SCHEDULE [SCHEDULE] -o PAGE
     weave board check FILE...
     weave board show FILE
-    weave serve [--port 8765] [--open] [--model board-graph.npz] [--order-model order.npz]
+    weave serve [--port 8765] [--open]
     weave bench [--set fixtures|scale|all] [-o RESULTS]
 
-Without ``--board`` the board search picks the board (its size, patterns,
-T factories) by packing; S states are made on free lane cells as needed. The output is the schedule
-(``lattice-schedule`` version 5): the volume and its instructions.
+``weave place`` compiles as the GUI does (``single.compile_safe``): one
+order, one board, one pack. The output is the schedule (``lattice-schedule``
+version 5): the volume and its instructions.
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import core
+from . import core, models, single
 from .pages import layers_page
 
 
@@ -34,47 +33,38 @@ def _write(path: str, text: str) -> None:
     Path(path).write_text(text)
 
 
-def _t_count(x: str) -> int | str:
-    if x == "auto":
-        return x
-    try:
-        return int(x)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"a number or auto, not {x!r}") from None
+def compile_file(diagram: str, a: argparse.Namespace) -> dict:
+    """Compile a diagram (JSON text) with the options of ``_compile_options``."""
+    d = json.loads(diagram)
+    board = single.user_board(d, {"kind": "file", "text": _read(a.board)}) if a.board else None
+    scorer = None
+    if board is None:
+        path = models.default(models.BOARD, a.model)
+        if not path:
+            raise ValueError("no board picker file: give one with --model")
+        scorer = single.load_scorer(path)
+    given = [int(x) for x in a.given.split(",")] if a.given else None
+    order = "given" if given else a.order
+    path = models.default(models.ORDER, a.order_model) if order == "learned" else None
+    costs = None
+    if a.route_costs:
+        from .route_costs import load
+        costs = load(a.route_costs)
+    return single.compile_safe(d, scorer, a.period, costs, order=order, seed=a.seed, given=given, board=board,
+                               order_model=single.load_order_model(path) if path else None, inputs=a.inputs)
 
 
-def _search_options(a: argparse.Namespace) -> dict:
-    o = {"t_factories": a.t_factories, "period": a.period,
-         "finalists": a.finalists, "threads": a.threads}
-    if a.max_width:
-        o["max_width"] = a.max_width
-    if a.max_height:
-        o["max_height"] = a.max_height
-    if getattr(a, "route_costs", None):
-        from .route_model.costs import load
-        o["route_costs"] = load(a.route_costs)
-    return o
+def check_schedule(sch: dict) -> tuple[list[str], tuple[str, str]]:
+    """The volume checker's findings and the replay's ``(status, message)``."""
+    from .schedule_replay import check
+    from .volume_check import check_volume
+    return [f"{x['rule']}: {x['message']}" for x in check_volume(sch)], check(sch)
 
 
 def cmd_place(a: argparse.Namespace) -> int:
-    diagram = _read(a.diagram)
-    order = [int(x) for x in a.given.split(",")] if a.given else a.order
-    picker = policy = None
-    if a.model:
-        from .board_model.picker import ModelPicker
-        picker = ModelPicker(a.model)
-    if a.order_model:
-        from .order_model.order import load_policy
-        policy = load_policy(a.order_model, samples=a.samples)
     t0 = time.time()
-    board = json.loads(_read(a.board)) if a.board else None
-    opts = _search_options(a) if board is None else {**_route_options(a), "period": a.period}
-    if a.safe:
-        safe = {k: opts[k] for k in ("t_factories", "period", "threads", "route_costs") if k in opts}
-        r = core.safe_compile(diagram, **safe)
-    else:
-        r = core.compile(diagram, board, order, picker=picker, policy=policy, **opts)
-    board, sch, summary = r["board"], r["schedule"], r.get("summary")
+    r = compile_file(_read(a.diagram), a)
+    board, sch, summary = r["board"], r["schedule"], r["summary"]
     secs = time.time() - t0
     if a.output:
         _write(a.output, json.dumps(sch) + "\n")
@@ -84,34 +74,19 @@ def cmd_place(a: argparse.Namespace) -> int:
         _write(a.board_out, json.dumps(board) + "\n")
     if a.viz:
         _write(a.viz, layers_page([(Path(a.diagram).name, sch)]))
-    findings, replay = None, None
-    if a.check:
-        from .schedule_replay import check
-        from .volume_check import check_volume
-        findings = [f"{x['rule']}: {x['message']}" for x in check_volume(sch)]
-        replay = check(sch)
+    findings, replay = check_schedule(sch) if a.check else (None, None)
+    bad = bool(findings) or (replay is not None and replay[0] == "differs")
     if a.json:
         print(json.dumps({"steps": sch["steps"], "volume": sch["volume"], "width": board["width"],
-                          "height": board["height"], "order": sch["order"], "operations": sch["operations"],
-                          "seconds": secs, "orders": sch["orders"], "search": summary,
-                          "findings": findings, "replay": replay}))
-        return 0 if not findings and (replay is None or replay[0] in ("equal", "too large", "no circuit")) else 1
-    label = summary["label"] if summary else f"{board['width']}x{board['height']} board"
-    print(f"{a.diagram}: {sch['steps']} steps x ({board['width']}x{board['height']} board + {len(board['t_ports'])} T factories x 15) = volume {sch['volume']} "
-          f"({sch['order']} order; {label}; {sch['operations']} operations; {secs:.1f} s)")
-    if a.candidates and summary:
-        for c in summary["candidates"]:
-            mark = "*" if c["index"] == summary["best"] else " "
-            got = f"{c['steps']} steps, volume {c['volume']} ({c['order']})" if c["finalist"] else \
-                f"screen {c['screen_steps']} steps, volume {c['screen_volume']}"
-            print(f" {mark} {c['cols']}/{c['rows']} {c['c']}x{c['r']} T{c['t_factories']} "
-                  f"({c['width']}x{c['height']}): {got}")
+                          "height": board["height"], "operations": sch["operations"], "seconds": secs,
+                          "summary": summary, "findings": findings, "replay": replay}))
+        return int(bad)
+    print(f"{a.diagram}: volume {sch['volume']}, {sch['steps']} steps "
+          f"({summary['order'].removesuffix(' (fixed)')}; {summary['label']}; {sch['operations']} operations; {secs:.1f} s)")
     if findings is not None:
         print(f"  checker: {len(findings)} findings" + (f" (first: {findings[0]})" if findings else ""))
         print(f"  replay: {replay[1]}")
-        if findings or replay[0] == "differs":
-            return 1
-    return 0
+    return int(bad)
 
 
 def cmd_viz(a: argparse.Namespace) -> int:
@@ -149,15 +124,23 @@ def cmd_serve(a: argparse.Namespace) -> int:
     return 0
 
 
-def _route_options(a: argparse.Namespace) -> dict:
-    """The router options of ``place``: learned costs, if any."""
-    o = _search_options(a)
-    return {k: o[k] for k in ("route_costs",) if k in o}
-
-
 def cmd_bench(a: argparse.Namespace) -> int:
     from .bench import main as bench_main
     return bench_main(a)
+
+
+def _compile_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--order", default="auto", choices=[k for k in single.ORDERS if k != "given"],
+                   help="the spider order (default auto: a board network chooses it with the board; greedy without one)")
+    p.add_argument("--given", metavar="IDS", help="a spider priority list, comma-separated (overrides --order)")
+    p.add_argument("--seed", type=int, default=1, help="for --order greedy-random")
+    p.add_argument("--board", metavar="FILE", help="pack on this board (lattice-board) instead of the picker's choice")
+    p.add_argument("--inputs", default="spread", choices=[*single.INPUTS, "board"],
+                   help="where the inputs go (best: packs each layout; board: the board file's own; default spread)")
+    p.add_argument("--period", type=int, default=10, help="steps a T factory takes per state (default 10)")
+    p.add_argument("--model", metavar="FILE", help="board picker (.npz; default: the repository's)")
+    p.add_argument("--order-model", metavar="FILE", help="for --order learned (.npz; default: the repository's)")
+    p.add_argument("--route-costs", metavar="FILE", help="router weights (default: the built-in learned ones)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -166,32 +149,12 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("place", help="pack a diagram's spiders into spacetime and write its schedule")
     p.add_argument("diagram")
-    p.add_argument("--board", help="place on this board instead of searching")
-    p.add_argument("--order", default="all", help="all (the portfolio), greedy, frontier, index or shuffled-N")
-    p.add_argument("--given", help="a spider priority list, comma-separated (overrides --order)")
-    p.add_argument("--safe", action="store_true",
-                   help="the pass that always finishes: one fixed order on boards sized to its width")
-    p.add_argument("--model", help="a trained board model: the search starts from its boards "
-                                   "(and, with --t-factories auto, it picks the count)")
-    p.add_argument("--order-model", help="a trained order model or step network (weave-order-train, "
-                   "weave-step-train): pack with its orders (overrides --order)")
-    p.add_argument("--samples", type=int, default=8, help="orders drawn from --order-model besides its best")
-    p.add_argument("--period", type=int, default=10, help="steps a T factory takes per state (default 10)")
-    p.add_argument("--t-factories", type=_t_count, default="auto", metavar="N|auto",
-                   help="T factories, their ports on the board's edge (default auto: the search "
-                        "tries several counts and keeps the smallest volume)")
-    p.add_argument("--max-width", type=int)
-    p.add_argument("--max-height", type=int)
-    p.add_argument("--finalists", type=int, default=3, help="boards packed with every order")
-    p.add_argument("--threads", type=int, default=0, help="0: one per core")
-    p.add_argument("--route-costs", metavar="FILE",
-                   help="weighted routing with learned cell costs (a weave-route-tune file)")
+    _compile_options(p)
     p.add_argument("-o", "--output", help="write the schedule (JSON) here")
     p.add_argument("--lli", help="write the instruction list (text) here")
     p.add_argument("--board-out", help="write the board here")
     p.add_argument("--viz", help="write a viewer page here")
     p.add_argument("--check", action="store_true", help="run the volume checker and the replay")
-    p.add_argument("--candidates", action="store_true", help="print the search's boards")
     p.add_argument("--json", action="store_true", help="print a JSON summary")
     p.set_defaults(fn=cmd_place)
 
@@ -218,11 +181,11 @@ def main(argv: list[str] | None = None) -> int:
                    "folder (default: order.npz)")
     p.set_defaults(fn=cmd_serve)
 
-    p = sub.add_parser("bench", help="place the benchmark diagrams, check them and report")
+    p = sub.add_parser("bench", help="compile the benchmark diagrams, check them and report")
     p.add_argument("--set", default="fixtures", choices=["fixtures", "scale", "all"])
     p.add_argument("--only", help="only diagrams whose name contains this")
     p.add_argument("--no-check", action="store_true", help="skip the checker and the replay")
-    p.add_argument("--route-costs", metavar="FILE", help="learned router costs (as for place)")
+    _compile_options(p)
     p.add_argument("-o", "--output", help="write the results (JSON) here")
     p.set_defaults(fn=cmd_bench)
 

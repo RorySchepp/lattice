@@ -27,7 +27,7 @@
 //! uses up a spider, a wire, a state, a turn or a close, so the pack ends.
 //!
 //! **Why the blocks are valid.** Every link has a frame bit (see
-//! [`crate::place`]). A spider with a junction, an input or an output has all
+//! [`crate::volume`]). A spider with a junction, an input or an output has all
 //! its frames fixed; one without is a single chain, free up to one common
 //! flip. A union-find with parity over the spiders keeps those flips, so a
 //! search knows every frame a link may take and never returns a route that
@@ -39,7 +39,7 @@ use std::collections::{BTreeSet, BinaryHeap, HashMap};
 use crate::board::{Board, Tile};
 use crate::diagram::Diagram;
 use crate::fresh;
-use crate::place::{enc, tc, InjKind, Injection, Job, PlaceOptions, Placed, Sp as OutSp};
+use crate::volume::{enc, tc, InjKind, Injection, Job, PackOptions, Packed, Region};
 
 const NONE: u32 = u32::MAX;
 /// A cell holding a T or S state in its step.
@@ -136,7 +136,7 @@ struct Sp {
 struct Pack<'a> {
     d: &'a Diagram,
     b: &'a Board,
-    o: &'a PlaceOptions,
+    o: &'a PackOptions<'a>,
     th: [f64; 7],
     a: usize,
     /// Per tile and face (0..4), the neighbour tile.
@@ -201,14 +201,14 @@ fn less(a: (u32, f64), b: (u32, f64)) -> bool {
 }
 
 /// Pack `d` on `b`, placing spiders in the order `order` (inputs first).
-pub fn pack(d: &Diagram, b: &Board, order: &[u32], o: &PlaceOptions) -> Result<Placed, String> {
+pub fn pack(d: &Diagram, b: &Board, order: &[u32], o: &PackOptions) -> Result<Packed, String> {
     let mut p = Pack::new(d, b, o)?;
     p.run(order)?;
     p.finish()
 }
 
 impl<'a> Pack<'a> {
-    fn new(d: &'a Diagram, b: &'a Board, o: &'a PlaceOptions) -> Result<Pack<'a>, String> {
+    fn new(d: &'a Diagram, b: &'a Board, o: &'a PackOptions) -> Result<Pack<'a>, String> {
         let (w, h) = (b.width, b.height);
         let a = w * h;
         let n = d.n();
@@ -239,13 +239,11 @@ impl<'a> Pack<'a> {
                 ]
             })
             .collect();
-        let mut th = [0.0; 7];
-        th.copy_from_slice(&o.route_costs[..7]);
         let mut p = Pack {
             d,
             b,
             o,
-            th,
+            th: o.route_costs,
             a,
             near_port: beside
                 .iter()
@@ -1513,7 +1511,7 @@ impl<'a> Pack<'a> {
     }
 
     /// The finished volume: output columns cut at the last step.
-    fn finish(mut self) -> Result<Placed, String> {
+    fn finish(mut self) -> Result<Packed, String> {
         let mut steps = self.built;
         for v in 0..self.sp.len() as u32 {
             if let Some((_, base)) = self.sp[v as usize].col {
@@ -1582,12 +1580,10 @@ impl<'a> Pack<'a> {
             .map(|o| self.sp[o.0 as usize].col.unwrap().0)
             .collect();
         let a = self.a as u32;
-        let spiders: Vec<OutSp> = self
+        let spiders: Vec<Region> = self
             .sp
             .iter()
-            .map(|s| OutSp {
-                placed: true,
-                closed: s.closed,
+            .map(|s| Region {
                 cells: s.cells.iter().copied().collect(),
                 pipes: s
                     .cells
@@ -1602,19 +1598,15 @@ impl<'a> Pack<'a> {
                     .map(|(c, f)| (c, self.nb(c, f).unwrap()))
                     .collect(),
                 end: s.cells.iter().map(|&c| c / a + 1).max().unwrap_or(1),
-                ..OutSp::default()
             })
             .collect();
-        Ok(Placed {
-            order: self.o.order.label(),
+        Ok(Packed {
             width: self.b.width,
             height: self.b.height,
             steps: steps as u32,
             volume: self.b.volume(steps as u32),
             cells_used: spiders.iter().map(|s| s.cells.len()).sum(),
-            splits: 0,
             jobs: self.jobs,
-            trace: Vec::new(),
             spiders,
             hpipes: self.hpipes,
             injections: self.injections,

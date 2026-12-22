@@ -1,4 +1,4 @@
-"""The safe single pass (``single``), its torch-free board picker
+"""The compile (``single``) with the first board picker
 (``board_model.npgraph``) and the GUI that runs it (``serve``)."""
 
 from __future__ import annotations
@@ -31,37 +31,6 @@ def wait(app, job: int) -> dict:
     raise AssertionError("the job did not finish")
 
 
-def test_numpy_picker_matches_pytorch():
-    """The shipped .npz is the shipped .pt, and both give the same scores."""
-    pytest.importorskip("torch")
-    from lattice_weave import core, single
-    from lattice_weave.board_model import graph_model
-    net = graph_model.load(ROOT / "models/board/board-graph.pt")
-    sc = single.load_scorer(PICKER)
-    for name in ("fusion-q4-s1", "clifford-q6-s2", "bench20-fusion"):
-        d = diagram(name)
-        _, need = single.need_slots(d, core.greedy_order(json.dumps(d)))
-        keys = single.safe_keys(d, need, [1, 2, 8])
-        mine = sc.predict(d, keys)
-        theirs, _ = graph_model.predict(net, d, keys, 0, 10, [k["t_factories"] for k in keys])
-        assert max(abs(a - b) for a, b in zip(mine, theirs)) < 1e-4
-        assert min(range(len(mine)), key=mine.__getitem__) == min(range(len(theirs)), key=theirs.__getitem__)
-
-
-def test_save_writes_the_numpy_picker(tmp_path):
-    pytest.importorskip("torch")
-    from lattice_weave.board_model import graph_model, npgraph
-    net = graph_model.BoardGraphNet(hidden=8, layers=1, heads=2)
-    graph_model.save(net, tmp_path / "g.pt", meta={"t_factories_seen": [2, 4]})
-    sc = npgraph.Scorer(tmp_path / "g.npz")
-    assert sc.t_counts() == [2, 4]
-    d = diagram("fusion-q3-s0")
-    key = {"cols": "single", "rows": "single", "c": 4, "r": 4, "width": 8, "height": 9, "t_factories": 2}
-    got = sc.predict(d, [key])
-    want, _ = graph_model.predict(net, d, [key], 0, 10, [2])
-    assert abs(got[0] - want[0]) < 1e-4
-
-
 @pytest.mark.parametrize("name", ["fusion-q2-s0", "clifford-q4-s1", "fusion-q5-s2", "bench20-clifford"])
 def test_safe_single_pass_finishes_on_a_safe_board(name):
     from lattice_weave import core, single
@@ -92,7 +61,7 @@ def test_safe_keys_are_valid_and_in_range():
     assert keys and {k["t_factories"] for k in keys} == {2, 4}
     for k in keys[::7]:
         assert need <= k["c"] * k["r"] <= 3 * need
-        b = space.board(d, k, k["t_factories"], 10, free_outputs=True)
+        b = space.board(d, k, k["t_factories"], 10)
         assert b is not None and b["outputs"] == []
 
 
@@ -183,23 +152,6 @@ def test_order_choices_refuse_bad_input():
         single.order_for(d, "step")
 
 
-def test_numpy_order_model_matches_pytorch(tmp_path):
-    torch = pytest.importorskip("torch")
-    from lattice_weave.order_model import features, nporder, policy
-    net = policy.load(ROOT / "models/order/order.pt")
-    m = nporder.OrderModel(ROOT / "models/order/order.npz")
-    for name in ("fusion-q4-s1", "bench20-clifford"):
-        d = diagram(name)
-        g = features.graph(d, None, 0, 10)
-        with torch.no_grad():
-            want = net(policy.Batch([g])).numpy()
-        assert abs(want - m.scores(d)).max() < 1e-4
-    # Saving a model writes the .npz too.
-    small = policy.OrderNet(len(g.x[0]), hidden=8, layers=1)
-    policy.save(small, tmp_path / "o.pt")
-    assert nporder.OrderModel(tmp_path / "o.npz").order(diagram("fusion-q3-s0"))
-
-
 def test_gui_order_choices():
     from lattice_weave import serve
     app = serve.App(FIXTURES)
@@ -226,7 +178,7 @@ def test_every_picker_board_meets_the_safety_criterion():
     d = diagram("fusion-q4-s1")
     _, need = single.need_slots(d, core.greedy_order(json.dumps(d)))
     for k in single.safe_keys(d, need, [1, 4]):
-        assert single.safety(d, space.board(d, k, k["t_factories"], 10, free_outputs=True), need) == []
+        assert single.safety(d, space.board(d, k, k["t_factories"], 10), need) == []
 
 
 def test_user_boards_safe_and_not():
@@ -235,17 +187,15 @@ def test_user_boards_safe_and_not():
     d = diagram("fusion-q4-s1")
     big = single.user_board(d, {"kind": "size", "c": 8, "r": 8, "t_factories": 2})
     r = single.compile_safe(d, None, board=big)
-    assert r["summary"]["unsafe"] == [] and check_volume(r["schedule"]) == []
-    # The same board from a file; its output tiles are not used.
-    f = core.board_family(cols="single", rows="single", c=8, r=8, inputs=4, outputs=4, t_factories=2)
-    assert single.user_board(d, {"kind": "file", "text": json.dumps(f)})["outputs"] == []
-    notes = {}
-    tight = single.user_board(d, {"kind": "size", "c": 2, "r": 3, "t_factories": 2})
-    om = single.load_order_model(ROOT / "models/order/order.npz")
-    r = single.compile_safe(d, None, board=tight, order="learned", order_model=om,
-                            report=lambda k, detail, note="": notes.update({k: note}))
-    assert "6 slots" in r["summary"]["unsafe"][0] and "Not a safe board" in notes["board"]
     assert check_volume(r["schedule"]) == []
+    # The same board from a file; its output tiles are not used.
+    f = core.board_family(cols="single", rows="single", c=8, r=8, inputs=4, t_factories=2)
+    f["outputs"] = [[14, y] for y in (0, 2, 4, 6)]
+    assert single.user_board(d, {"kind": "file", "text": json.dumps(f)})["outputs"] == []
+    # Too few slots: refused, with the reason, before packing.
+    tight = single.user_board(d, {"kind": "size", "c": 2, "r": 2, "t_factories": 2})
+    with pytest.raises(ValueError, match="does not fit.*4 slots, needs"):
+        single.compile_safe(d, None, board=tight)
     # Slots packed solid: no lanes beside the middle one.
     solid = {**big, "tiles": [row for row in big["tiles"]]}
     solid["tiles"][1] = "S" * big["width"]

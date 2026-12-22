@@ -1,4 +1,4 @@
-"""Spider placement (first version): every placement passes the volume
+"""Every pack passes the volume
 checker, and the checker catches each kind of broken volume.
 
 Volumes are made by the Rust core (``lattice_weave._core``); the tests are
@@ -20,19 +20,6 @@ FIXTURES = ROOT / "crates/lattice-weave/tests/fixtures/diagrams"
 HAS_CORE = importlib.util.find_spec("lattice_weave._core") is not None
 
 pytestmark = pytest.mark.skipif(not HAS_CORE, reason="build the Rust core first: pip install -e .")
-
-
-@pytest.fixture(scope="module")
-def volumes() -> dict[str, dict]:
-    """The board search's packing of every fixture, as a schedule without
-    its instructions (the packer's own output)."""
-    from lattice_weave import core
-    out = {}
-    for d in sorted(FIXTURES.glob("*.json")):
-        if d.stem.startswith("bench"):
-            continue
-        out[d.stem] = core.search(d.read_text(), instructions=False)["schedule"]
-    return out
 
 
 def test_every_placement_passes(volumes):

@@ -2,7 +2,7 @@
 name = "lattice-weave"
 version = "0.1.0"
 edition = "2021"
-description = "Lattice Weave: a lattice-surgery spider compiler. Boards, the spider packer and the board search"
+description = "Lattice Weave: a lattice-surgery spider compiler. Boards, spider orders and the one-pass packer"
 license = "MIT"
 
 [dependencies]

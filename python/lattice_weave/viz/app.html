@@ -90,8 +90,6 @@ section.step.active { background: color-mix(in srgb, var(--accent) 5%, transpare
 details { margin-top: 8px; }
 details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; }
 details[open] summary { margin-bottom: 4px; }
-.note { margin-top: 6px; padding: 6px 9px; border: 1px solid currentColor; border-radius: 7px; font-size: 12px; color: var(--warn); }
-.note:empty { display: none; }
 .weights { display: grid; grid-template-columns: 1fr 96px; gap: 5px 8px; align-items: center; margin-top: 8px; }
 .weights label { margin: 0; }
 .seed { display: flex; gap: 6px; align-items: center; } .seed input { flex: 1; min-width: 90px; }
@@ -207,7 +205,6 @@ h q[2];
     <div id="board-file-row" hidden><input type="file" id="board-file" accept=".json" aria-label="Board file" style="margin-top:8px"></div>
     <label for="inputs">Inputs</label><select id="inputs"></select>
     <div class="prog" id="prog-board"></div>
-    <div class="note" id="note-board" role="status"></div>
   </section>
 
   <section class="step" data-step="pack">
@@ -421,7 +418,6 @@ function showProgress(steps) {
     const chip = $(`chip-${s.key}`);
     chip.className = `chip ${s.state}`; chip.textContent = STATE_TEXT[s.state] ?? s.state;
     $(`prog-${s.key}`).textContent = s.detail || "";
-    if (s.key === "board") $("note-board").textContent = s.note || "";
     document.querySelector(`section[data-step="${s.key}"]`).classList.toggle("active", s.state === "running");
   }
 }

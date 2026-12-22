@@ -1,12 +1,7 @@
-"""The graph board scorer (``graph_model.BoardGraphNet``) run with numpy
-alone, so picking a board needs no PyTorch.
-
-Training still uses PyTorch (``weave-board-graph-train``). Its checkpoint
-is exported once to a ``.npz`` beside it (``export``, which
-``graph_model.save`` also calls): the weights, the network's size and the
-feature lists it was trained on. ``load`` and ``predict`` here read that
-file and compute the same outputs as the PyTorch network (to float
-rounding; ``tests/test_board_model.py`` compares them)."""
+"""The first board picker, run with numpy alone: a graph network that reads
+the diagram and scores boards. It was trained with PyTorch on an earlier
+packer; the training code is in the git history. The file (``.npz``) holds
+the weights, the network's size and the feature lists it was trained on."""
 
 from __future__ import annotations
 
@@ -21,24 +16,6 @@ from ..order_model import features as gfeat
 from . import features
 
 Json = dict[str, Any]
-
-
-def export(pt_path: str | Path, npz_path: str | Path | None = None) -> Path:
-    """Write a graph scorer checkpoint's weights as ``.npz`` (needs
-    PyTorch). Returns the path written: ``npz_path``, or the checkpoint's
-    with the suffix ``.npz``."""
-    import torch
-
-    ck = torch.load(pt_path, map_location="cpu", weights_only=True)
-    if ck.get("kind") != "board-graph":
-        raise ValueError(f"{pt_path}: not a graph board scorer")
-    out = Path(npz_path) if npz_path else Path(pt_path).with_suffix(".npz")
-    meta = {"kind": "board-graph", "config": ck["config"], "meta": ck.get("meta", {}),
-            "spider_features": ck["spider_features"], "global_features": ck["global_features"],
-            "diagram_features": ck["diagram_features"], "board_features": ck["board_features"]}
-    arrays = {k: v.detach().float().numpy() for k, v in ck["state"].items()}
-    np.savez(out, __meta__=np.array(json.dumps(meta, default=str)), **arrays)
-    return out
 
 
 class Scorer:
@@ -66,7 +43,6 @@ class Scorer:
             seen = json.loads(seen)
         return [int(t) for t in seen] if seen else None
 
-    # The network, layer by layer, as graph_model.BoardGraphNet.
     def _lin(self, name: str, x: np.ndarray) -> np.ndarray:
         y = x @ self.w[name + ".weight"].T
         b = self.w.get(name + ".bias")
@@ -141,12 +117,12 @@ def _mean(h: np.ndarray, src: np.ndarray, dst: np.ndarray, n: int) -> np.ndarray
 
 
 def side(d: Json) -> list[float]:
-    """The diagram's summary numbers, as ``graph_model.side``."""
+    """The diagram's summary numbers."""
     df = features.diagram_features(d)
     return [math.log1p(float(df[f])) for f in features.DIAGRAM_FEATURES]
 
 
 def board_vec(key: Json, t_factories: int, period: int) -> list[float]:
-    """A board's numbers, as ``graph_model.board_vec``."""
+    """A board's numbers."""
     bf = features.board_features(key, t_factories, period)
     return [math.log1p(float(bf[f])) for f in features.BOARD_FEATURES]

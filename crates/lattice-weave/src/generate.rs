@@ -1,14 +1,14 @@
-//! The board family the board search draws from.
+//! The board family boards are chosen from.
 //!
 //! A board is a core of slot and lane tiles (single or paired slot columns
-//! and rows), inputs on the left, outputs on the right, and T ports spread
-//! evenly around its edge on lane tiles (each T factory sits off the board,
-//! beside its port):
+//! and rows), inputs on the left, and T ports spread evenly around its
+//! edge on lane tiles (each T factory sits off the board, beside its port).
+//! Outputs have no tiles of their own: each ends on any slot.
 //!
 //! ```text
-//! I.S.S.O.
+//! I.S.S.S.
 //! ........T
-//! I.S.S.O.
+//! I.S.S.S.
 //! .T......
 //! ```
 
@@ -47,7 +47,7 @@ impl fmt::Display for Pattern {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FamilySpec {
     pub cols: Pattern,
     pub rows: Pattern,
@@ -56,10 +56,6 @@ pub struct FamilySpec {
     /// Slot rows.
     pub r: usize,
     pub n_in: usize,
-    pub n_out: usize,
-    /// Per qubit: its output is on its input tile (a fixed qubit, whose one
-    /// spider holds both); missing entries are `false`.
-    pub fixed: Vec<bool>,
     /// T factories, their ports spread around the board's edge.
     pub n_t: usize,
     /// Steps a factory takes per T state.
@@ -104,13 +100,9 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
         c,
         r,
         n_in,
-        n_out,
         n_t,
         period,
-        ..
     } = *spec;
-    let fixed = |q: usize| q < n_in && spec.fixed.get(q).copied().unwrap_or(false);
-    let n_sep = (0..n_out).filter(|&q| !fixed(q)).count();
     if c == 0 || r == 0 {
         return Err("need at least one slot column and one slot row".into());
     }
@@ -125,10 +117,9 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
         ));
     }
     let in_cols = n_in.div_ceil(r);
-    let out_cols = n_sep.div_ceil(r);
-    if in_cols + out_cols > c {
+    if in_cols > c {
         return Err(format!(
-            "inputs need {in_cols} and outputs {out_cols} slot columns, but there are only {c}"
+            "inputs need {in_cols} slot columns, but there are only {c}"
         ));
     }
     if n_t > 0 && period == 0 {
@@ -136,32 +127,16 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
     }
 
     let (w, h) = family_size(spec);
-    let y0 = 0;
     let (xs, _) = axis(cols, c);
     let (ys, _) = axis(rows, r);
     let mut b = Board::filled(w, h, Tile::Lane);
     for &y in &ys {
         for &x in &xs {
-            b.set(Pos(x as u32, (y0 + y) as u32), Tile::Slot);
+            b.set(Pos(x as u32, y as u32), Tile::Slot);
         }
     }
     b.inputs = (0..n_in)
-        .map(|q| Pos(xs[q / r] as u32, (y0 + ys[q % r]) as u32))
-        .collect();
-    // Outputs of fixed qubits stay on their input tiles; the others fill
-    // the slot columns from the right, in qubit order.
-    let mut k = 0;
-    b.outputs = (0..n_out)
-        .map(|q| {
-            if fixed(q) {
-                return b.inputs[q];
-            }
-            k += 1;
-            Pos(
-                xs[c - 1 - (k - 1) / r] as u32,
-                (y0 + ys[(k - 1) % r]) as u32,
-            )
-        })
+        .map(|q| Pos(xs[q / r] as u32, ys[q % r] as u32))
         .collect();
 
     // T ports: lane tiles on the board's edge, spread evenly around it.
@@ -241,8 +216,6 @@ mod tests {
             c,
             r,
             n_in: 3,
-            n_out: 3,
-            fixed: vec![],
             n_t,
             period: crate::board::FACTORY_PERIOD,
         }
@@ -266,7 +239,7 @@ mod tests {
     fn picture_with_ports() {
         let b = family(&spec(Pattern::Single, Pattern::Single, 3, 3, 2)).unwrap();
         assert_eq!(b.validate(), vec![], "{}", b.render());
-        assert_eq!(b.render(), "I.STO.\n......\nI.S.O.\n......\nITS.O.\n");
+        assert_eq!(b.render(), "I.STS.\n......\nI.S.S.\n......\nITS.S.\n");
     }
 
     #[test]

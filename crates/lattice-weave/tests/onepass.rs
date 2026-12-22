@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use lattice_weave::diagram::Diagram;
 use lattice_weave::generate::{family, FamilySpec, Pattern, PATTERNS};
 use lattice_weave::guarantee::{greedy_order, width};
-use lattice_weave::place::{place, Order, PlaceOptions};
+use lattice_weave::onepass::pack;
 use lattice_weave::rng::Rng;
+use lattice_weave::volume::PackOptions;
 use lattice_weave::{Board, Tile};
 
 /// A near-square family board with at least `slots` slots, and exactly that
@@ -34,8 +35,6 @@ fn board(
             c,
             r,
             n_in: d.inputs.len(),
-            n_out: 0,
-            fixed: vec![],
             n_t,
             period: 10,
         };
@@ -95,14 +94,12 @@ fn check(prefix: &str, random: usize, factories: &[usize]) {
                                         let b = board(&d, cols, rows, slots, exact, n_t);
                                         // The proof's routes on some of them.
                                         let proof = (i + j) % 2 == usize::from(exact);
-                                        let o = PlaceOptions {
-                                            order: Order::Given(order.clone().into()),
-                                            one_pass: true,
+                                        let o = PackOptions {
                                             proof_only: proof,
-                                            ..PlaceOptions::default()
+                                            ..PackOptions::default()
                                         };
                                         packs.fetch_add(1, Ordering::Relaxed);
-                                        if let Err(e) = place(&d, &b, &o) {
+                                        if let Err(e) = pack(&d, &b, &order, &o) {
                                             bad.lock().unwrap().push(format!(
                                                 "{} {} ({slots} slots, {n_t} T, proof {proof}): {e}",
                                                 p.display(),

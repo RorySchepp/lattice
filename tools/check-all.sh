@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Viewer acceptance: schedules of every example diagram (on the board the
-# board search picks, on a large fixed board, two side by side) open in the
+# Viewer acceptance: schedules of every example diagram (on the board
+# the picker chooses, on a large fixed board, two side by side) open in the
 # layer viewer and replay every step in every view without errors; the 3D
 # viewer opens a few. Needs the package installed (pip install -e .) and
 # node with playwright.
@@ -33,17 +33,17 @@ python3 - "$F/bench20-clifford.json" "$out/big-board.json" <<'PY'
 import json, sys
 from lattice_weave import core
 d = json.load(open(sys.argv[1]))
-b = core.board_family(c=30, r=20, inputs=len(d["inputs"]), outputs=len(d["outputs"]), t_factories=4)
+b = core.board_family(c=30, r=20, inputs=len(d["inputs"]), t_factories=4)
 json.dump(b, open(sys.argv[2], "w"))
 PY
-weave place "$F/bench20-clifford.json" --board "$out/big-board.json" --order greedy -o "$out/big.json" >/dev/null
+weave place "$F/bench20-clifford.json" --board "$out/big-board.json" -o "$out/big.json" >/dev/null
 weave viz "$out/big.json" -o "$out/big.html" >/dev/null
 pages+=("$out/big.html")
-# Two schedules of one circuit side by side: the search's and greedy's on a fixed board.
+# Two schedules of one circuit side by side: on the picker's board and on a fixed one.
 python3 -c "
 import json; from lattice_weave import core
-json.dump(core.board_family(c=8, r=8, inputs=4, outputs=4, t_factories=2), open('$out/square-board.json', 'w'))"
-weave place "$F/fusion-q4-s0.json" --board "$out/square-board.json" --order greedy -o "$out/cmp-b.json" >/dev/null
+json.dump(core.board_family(c=8, r=8, inputs=4, t_factories=2), open('$out/square-board.json', 'w'))"
+weave place "$F/fusion-q4-s0.json" --board "$out/square-board.json" -o "$out/cmp-b.json" >/dev/null
 weave viz "$out/fusion-q4-s0.json" "$out/cmp-b.json" -o "$out/compare.html" >/dev/null
 pages+=("$out/compare.html")
 # Pages in parallel, a few per browser; xargs fails if any check does.

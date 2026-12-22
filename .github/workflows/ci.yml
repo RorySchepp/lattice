@@ -46,15 +46,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The two slow files on machines of their own; `rest` takes any
-        # other file, so a new one always runs.
+        # The slow file on a machine of its own; `rest` takes any other
+        # file, so a new one always runs.
         include:
           - part: schedule
             tests: python/tests/test_schedule.py
-          - part: route-model
-            tests: -n 4 python/tests/test_route_model.py
           - part: rest
-            tests: --ignore=python/tests/test_schedule.py --ignore=python/tests/test_route_model.py
+            tests: -n 4 --ignore=python/tests/test_schedule.py
     name: python (${{ matrix.part }})
     steps:
       - uses: actions/checkout@v4

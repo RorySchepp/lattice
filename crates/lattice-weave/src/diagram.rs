@@ -77,16 +77,6 @@ impl Diagram {
         self.k.len()
     }
 
-    /// Per qubit: does one spider hold both its input and its output? Such
-    /// a qubit gets one fixed tile for both (see [`crate::generate::FamilySpec`]).
-    pub fn fixed_qubits(&self) -> Vec<bool> {
-        self.inputs
-            .iter()
-            .zip(&self.outputs)
-            .map(|(i, o)| i.0 == o.0)
-            .collect()
-    }
-
     pub fn needs_t(&self, s: u32) -> bool {
         self.k[s as usize] % 2 == 1
     }

@@ -15,19 +15,10 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from . import core
+from . import models as model_files
 from .pages import layers_page, page
 
-REPO_MODELS = Path(__file__).resolve().parents[2] / "models"
 REPO_FIXTURES = Path(__file__).resolve().parents[2] / "crates/lattice-weave/tests/fixtures/diagrams"
-
-
-# The board picker's exported files (``.npz``, see ``board_model.npgraph``)
-# in the models folder, and the ones preferred as the default.
-BOARD_MODELS = ("board", ".npz", ("board-net.npz", "board-graph.npz"))
-# The same for the learned spider order (``order_model.nporder``).
-ORDER_MODELS = ("order", ".npz", ("order.npz",))
-# And for the router's learned weights (``route_model.costs``).
-ROUTE_MODELS = ("route", ".json", ("route-big.json",))
 
 
 class ApiError(Exception):
@@ -48,7 +39,7 @@ class Job:
 
     def __init__(self, jid: int):
         self.id = jid
-        self.steps = {k: {"key": k, "label": label, "state": "pending", "detail": "", "note": ""} for k, label in STEPS}
+        self.steps = {k: {"key": k, "label": label, "state": "pending", "detail": ""} for k, label in STEPS}
         self.run: dict | None = None
         self.diagram: dict | None = None
         self.board: dict | None = None
@@ -61,11 +52,9 @@ class Job:
         if detail is not None:
             self.steps[key]["detail"] = detail
 
-    def done(self, key: str, detail: str = "", note: str = "") -> None:
-        """Step ``key`` is done (``note``: a warning about it); the next
-        pending step is running."""
+    def done(self, key: str, detail: str = "") -> None:
+        """Step ``key`` is done; the next pending step is running."""
         self.set(key, "done", detail)
-        self.steps[key]["note"] = note
         keys = [k for k, _ in STEPS]
         for k in keys[keys.index(key) + 1:]:
             if self.steps[k]["state"] == "pending":
@@ -90,10 +79,10 @@ class App:
     def __init__(self, fixtures: Path | None, model: str | None = None, models: str | Path | None = None,
                  order_model: str | None = None):
         self.fixtures = fixtures
-        self.models = Path(models).expanduser().resolve() if models else REPO_MODELS
-        self.model = self.default_model(model, self.model_files())
-        self.order_model = self.default_model(order_model, self.model_files(ORDER_MODELS), ORDER_MODELS)
-        self.route_model = self.default_model(None, self.model_files(ROUTE_MODELS), ROUTE_MODELS)
+        self.models = Path(models).expanduser().resolve() if models else model_files.FOLDER
+        self.model = model_files.default(model_files.BOARD, model, self.models)
+        self.order_model = model_files.default(model_files.ORDER, order_model, self.models)
+        self.route_model = model_files.default(model_files.ROUTE, None, self.models)
         self.scorers: dict[tuple, Any] = {}
         self.lock = threading.Lock()
         self.diagrams: list[dict] = []   # {id, name, text, json}
@@ -114,7 +103,7 @@ class App:
     def run_info(r: dict) -> dict:
         f = r["file"]
         v = dict(r["info"], id=r["id"], name=r["name"])
-        for k in ("steps", "volume", "cells_used", "splits", "order", "operations"):
+        for k in ("steps", "volume", "cells_used", "order", "operations"):
             v[k] = f.get(k)
         v["width"], v["height"] = f["board"]["width"], f["board"]["height"]
         v["t_factories"] = len(f["board"]["t_ports"]) if f.get("version", 5) >= 5 else 0
@@ -123,33 +112,13 @@ class App:
         v["replay"] = r["replay"]
         return v
 
-    def model_files(self, kind: tuple = BOARD_MODELS) -> list[str]:
-        """The board picker's files (or ``kind``'s) in the models folder."""
-        use, ext, _ = kind
-        return [str(p) for p in sorted((self.models / use).glob(f"*{ext}")) if p.is_file()]
-
-    def default_model(self, given: str | None, files: list[str], kind: tuple = BOARD_MODELS) -> str | None:
-        """The model file a compile starts with: the one given (a path, or a
-        file name in its folder), else the preferred file, else the first."""
-        use, _, preferred = kind
-        folder = self.models / use
-        if given:
-            p = Path(given).expanduser()
-            if not p.is_file() and (folder / given).is_file():
-                p = folder / given
-            return str(p.resolve())
-        for name in preferred:
-            if str(folder / name) in files:
-                return str(folder / name)
-        return next(iter(files), None)
-
     def state(self, a: dict) -> dict:
         from . import single
         names = sorted(p.stem for p in self.fixtures.glob("*.json")) if self.fixtures else []
         with self.lock:
-            return {"model_files": self.model_files(), "model": self.model,
-                    "order_files": self.model_files(ORDER_MODELS), "order_model": self.order_model,
-                    "route_files": self.model_files(ROUTE_MODELS), "route_model": self.route_model,
+            return {"model_files": model_files.files(model_files.BOARD, self.models), "model": self.model,
+                    "order_files": model_files.files(model_files.ORDER, self.models), "order_model": self.order_model,
+                    "route_files": model_files.files(model_files.ROUTE, self.models), "route_model": self.route_model,
                     "route_features": core.route_features(), "route_weights": self.route_weights(),
                     "orders": single.ORDERS, "inputs": single.INPUTS, "fixtures": names,
                     "diagrams": [self.diagram_info(e) for e in self.diagrams],
@@ -217,9 +186,6 @@ class App:
             raise ApiError(f"front end failed: {e}") from None
         st = d["stats"]
         msg = f"{name}: {st['spiders']} spiders, {st['wires']} wires, {st['t_spiders']} T, level {d['level']}"
-        fixed = sum(core.fixed_qubits(d))
-        if fixed:
-            msg += f", {fixed} fixed qubit{'s' if fixed != 1 else ''}"
         if d.get("fallback"):
             msg += f" ({d['fallback']})"
         if a.get("check_matrix") and circ.qubits <= 8 and not frontend.matches_circuit(d, circ):
@@ -252,12 +218,12 @@ class App:
     def route_weights(self, path: str | None = None) -> list[float] | None:
         """The router's learned weights in a file (the default one if none
         is given; None, the packer's built-in ones, if there is no file)."""
-        from .route_model import costs
+        from . import route_costs
         p = path or self.route_model
         if not p:
             return None
         try:
-            return costs.load(Path(p).expanduser())
+            return route_costs.load(Path(p).expanduser())
         except (OSError, ValueError, KeyError, TypeError) as e:
             raise ApiError(f"cannot load the router weights {p}: {e}") from None
 
@@ -282,7 +248,7 @@ class App:
         return w, "set weights"
 
     def run(self, a: dict, job: Job | None = None) -> dict:
-        """The safe single pass on a diagram: order, width, safe board, one
+        """One compile of a diagram: order, width, safe board, one
         pack (``single.compile_safe``)."""
         from . import single
         J = job or _NoJob()

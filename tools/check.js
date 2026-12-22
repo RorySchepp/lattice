@@ -84,6 +84,9 @@ async function checkLayers(page, problems) {
   return `${info.runs} run(s), ${info.max} steps, ${msPerStep.toFixed(1)} ms per step, 3D ${blocks} blocks${info.first ? `, opened at ${info.first.rule}` : ""}`;
 }
 
+// Wait until what was asked for is on the page (render() draws in the next frame).
+const drawn = (page) => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+
 // The 3D card: blocks drawn, built up to the current step, a click on a
 // block selects its spider, which stays pickable through its neighbours;
 // the ZX diagram drawn in the volume is complete.
@@ -91,15 +94,17 @@ async function check3d(page, problems) {
   const cv = page.locator('canvas[data-k="v3"]').first();
   await cv.evaluate((el) => el.scrollIntoView({ block: "center" }));
   const at = (s) => page.evaluate((s) => { const { S, render } = window.__lattice; S.spider = null; S.step = s; render(); }, s);
-  await at(1); await page.waitForTimeout(60);
+  await at(1); await drawn(page);
   const early = await page.evaluate(() => { const g = window.__lattice.views[0].v3geo || []; return { n: g.length, late: g.some((b) => b.z1 > 1) }; });
   if (early.late) problems.push("3D: built up to step 1 still shows later blocks");
   const N = await page.evaluate(() => window.__lattice.S.runs[0].N);
-  await at(N); await page.waitForTimeout(60);
+  await at(N); await drawn(page);
   const blocks = await page.evaluate(() => (window.__lattice.views[0].v3geo || []).length);
   if (!blocks) { problems.push("3D: no blocks drawn"); return 0; }
   for (const colour of ["role", "spider"]) {
     await page.locator('select[data-k="colour"]').first().selectOption(colour);
+    // Choosing a colour may have scrolled the canvas out of the window.
+    await cv.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const target = await page.evaluate(() => {
       const view = window.__lattice.views[0], b = view.v3geo[view.v3geo.length - 1], r = view.v3.getBoundingClientRect();
       const cx = b.hull.reduce((s, p) => s + p[0], 0) / b.hull.length, cy = b.hull.reduce((s, p) => s + p[1], 0) / b.hull.length;
@@ -108,7 +113,7 @@ async function check3d(page, problems) {
     await page.mouse.click(target.x, target.y);
     const got = await page.evaluate(() => window.__lattice.S.spider);
     if (got !== target.v) problems.push(`3D: clicking a block of spider ${target.v} selected ${got}`);
-    await page.waitForTimeout(60);
+    await drawn(page);
     const sel = await page.evaluate(() => (window.__lattice.views[0].v3geo || []).filter((b) => b.rl === "sel").length);
     if (!sel) problems.push("3D: the selected spider is not drawn");
   }
@@ -117,7 +122,7 @@ async function check3d(page, problems) {
   await at(N);
   await page.locator('input[data-k="zx"]').first().check();
   await cv.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  await page.waitForTimeout(60);
+  await drawn(page);
   const zx = await page.evaluate(() => {
     const { S, views } = window.__lattice, r = S.runs[0], view = views[0], { nodes, count } = view.v3dia, b = view.v3.getBoundingClientRect();
     const n = nodes[nodes.length - 1];

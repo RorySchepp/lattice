@@ -11,7 +11,7 @@ dependencies = ["pyzx>=0.10", "numpy"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-xdist"]
-# The learned models (lattice_weave.board_model, order_model): training and use.
+# Training the board network (lattice_weave.board_net); using it needs numpy alone.
 ml = ["torch>=2.2"]
 
 [project.scripts]
@@ -19,18 +19,7 @@ weave = "lattice_weave.cli:main"
 weave-frontend = "lattice_weave.frontend:main"
 weave-check = "lattice_weave.volume_check:main"
 weave-replay = "lattice_weave.schedule_replay:main"
-weave-board-data = "lattice_weave.board_model.data:main"
-weave-board-train = "lattice_weave.board_model.train:main"
-weave-board-eval = "lattice_weave.board_model.evaluate:main"
-weave-board-graph-train = "lattice_weave.board_model.graph_train:main"
 weave-board-net = "lattice_weave.board_net.run:main"
-weave-order-data = "lattice_weave.order_model.data:main"
-weave-order-train = "lattice_weave.order_model.train:main"
-weave-order-eval = "lattice_weave.order_model.evaluate:main"
-weave-route-tune = "lattice_weave.route_model.tune:main"
-weave-route-eval = "lattice_weave.route_model.evaluate:main"
-weave-step-train = "lattice_weave.step_model.train:main"
-weave-step-eval = "lattice_weave.step_model.evaluate:main"
 
 [tool.maturin]
 # The Rust core (crates/lattice-weave) through its bindings

@@ -20,7 +20,7 @@
 use std::collections::VecDeque;
 
 use crate::board::{Board, Tile};
-use crate::place::{enc, tc};
+use crate::volume::{enc, tc};
 
 /// What a path from a column has to reach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

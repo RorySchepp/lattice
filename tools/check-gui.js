@@ -1,5 +1,5 @@
 // Headless check of the GUI (`weave serve`): the page loads without script
-// errors, a few compiles of the safe single pass run through all eight steps, with each step's
+// errors, a few compiles run through all eight steps, with each step's
 // progress shown, a schedule listed and the check passed, and the options the single pass
 // does not use are gone.
 //
@@ -110,13 +110,14 @@ async function compile(page, label, setup) {
     await p.selectOption("#route-kind", "set");
     await p.fill("#w-0", "2.5");
   });
-  if (await page.locator("#note-board").textContent()) { console.log("FAIL a safe board got a note"); bad++; }
-  bad += await compile(page, "example, a board of my own that is not safe", async (p) => {
-    await p.fill("#b-c", "2"); await p.fill("#b-r", "3");
-    await p.selectOption("#route-kind", "learned");
-  });
-  const note = await page.locator("#note-board").textContent();
-  if (!/not a safe board/i.test(note)) { console.log(`FAIL an unsafe board's note reads "${note}"`); bad++; }
+  // A board with too few slots is refused at the board step, with the reason.
+  await page.fill("#b-c", "2"); await page.fill("#b-r", "3");
+  await page.click("#compile");
+  await page.waitForFunction(() => /error/.test(document.getElementById("chip-board").className), null, { timeout: 60000 });
+  const why = await page.locator("#prog-board").textContent();
+  if (!/6 slots, needs \d+/.test(why)) { console.log(`FAIL a board that is too small reads "${why}"`); bad++; }
+  await page.waitForFunction(() => !document.getElementById("compile").disabled);
+  await page.selectOption("#route-kind", "learned");
   bad += await compile(page, "example, best of all input layouts", async (p) => {
     await p.selectOption("#board-kind", "learned");
     await p.selectOption("#inputs", "best");

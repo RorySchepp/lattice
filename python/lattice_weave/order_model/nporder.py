@@ -1,10 +1,7 @@
-"""The order model (``policy.OrderNet``) run with numpy alone, so the safe
-single pass can take a learned order without PyTorch.
-
-Training still uses PyTorch (``weave-order-train``); ``policy.save`` also
-writes the weights to a ``.npz`` beside the checkpoint (``export``). Here
-the model reads the diagram with no board (the board is chosen after the
-order) and gives its most likely order."""
+"""The learned spider order, run with numpy alone: a graph network that
+reads the diagram with no board (the board is chosen after the order) and
+gives its most likely order. It was trained with PyTorch on an earlier
+packer; the training code is in the git history."""
 
 from __future__ import annotations
 
@@ -18,22 +15,6 @@ from ..board_model.npgraph import embed
 from . import features
 
 Json = dict[str, Any]
-
-
-def export(pt_path: str | Path, npz_path: str | Path | None = None) -> Path:
-    """Write an order model checkpoint's weights as ``.npz`` (needs
-    PyTorch). Returns the path written."""
-    import torch
-
-    ck = torch.load(pt_path, map_location="cpu", weights_only=True)
-    if ck.get("kind") == "step-net":
-        raise ValueError(f"{pt_path}: a step network chooses as it packs, so it needs the board")
-    out = Path(npz_path) if npz_path else Path(pt_path).with_suffix(".npz")
-    meta = {"kind": "order", "config": ck["config"], "spider_features": ck["spider_features"],
-            "global_features": ck["global_features"]}
-    arrays = {k: v.detach().float().numpy() for k, v in ck["state"].items()}
-    np.savez(out, __meta__=np.array(json.dumps(meta, default=str)), **arrays)
-    return out
 
 
 class OrderModel:

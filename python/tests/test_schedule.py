@@ -11,7 +11,6 @@ import os
 import importlib.util
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -19,24 +18,9 @@ import pytest
 from lattice_weave.schedule import write_schedule
 from lattice_weave.schedule_replay import overlap, qasm_unitary, replay
 
-ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ROOT / "crates/lattice-weave/tests/fixtures/diagrams"
 HAS_CORE = importlib.util.find_spec("lattice_weave._core") is not None
 MAX_PATCHES = 22  # state vectors of 2^22 amplitudes: a second or two each
 needs_tool = pytest.mark.skipif(not HAS_CORE, reason="build the Rust core first: pip install -e .")
-
-
-@pytest.fixture(scope="module")
-def volumes() -> dict[str, dict]:
-    """The board search's packing of every fixture, as a schedule without
-    its instructions (the packer's own output)."""
-    from lattice_weave import core
-    out = {}
-    for d in sorted(FIXTURES.glob("*.json")):
-        if d.stem.startswith("bench"):
-            continue
-        out[d.stem] = core.search(d.read_text(), instructions=False)["schedule"]
-    return out
 
 
 def matches(lines: list[str], qasm: str) -> bool:

@@ -44,9 +44,9 @@ def order_model(path: str) -> Any:
 
 def pack(d: Json, text: str, key: Json, order: list[int], period: int, max_steps: int = 0) -> Json:
     """The one-pass packer's schedule, inputs spread (the GUI's defaults)."""
-    b = space.board(d, key, key["t_factories"], period, free_outputs=True)
+    b = space.board(d, key, key["t_factories"], period)
     return core.pack(text, [inputs.place(d, b, "spread")], [order], instructions=False, threads=1,
-                     max_steps=max_steps, one_pass=True)["schedule"]
+                     max_steps=max_steps)["schedule"]
 
 
 def pack_all(d: Json, order: list[int], keys: list[Json], period: int, first: int | None) -> list[Json]:

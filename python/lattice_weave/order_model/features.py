@@ -1,4 +1,4 @@
-"""Per-spider features and edges for the ordering policy.
+"""Per-spider features and edges for the order model and the board networks.
 
 Plain Python (no PyTorch). A diagram becomes ``Graph``: one feature row per
 spider (``SPIDER_FEATURES``), the same global row for every spider
@@ -29,7 +29,7 @@ GLOBAL_FEATURES = [
 
 @dataclass
 class Graph:
-    """A diagram on a board, ready for the policy."""
+    """A diagram on a board, ready for a network."""
 
     x: list[list[float]]          # per spider: SPIDER_FEATURES + GLOBAL_FEATURES
     wires: list[tuple[int, int]]  # undirected, each once
@@ -106,21 +106,3 @@ def graph(d: Json, board: Json | None = None, t_factories: int = 2, period: int 
             sum(spans) / len(spans), min(spans), max(spans),
         ] + glob)
     return Graph(x=x, wires=wires, flow=flow, inputs=ins)
-
-
-def placed_sequence(schedule: Json) -> list[int]:
-    """The order a pack placed spiders in: each spider's first ``place``
-    job (input spiders start placed and are not in it)."""
-    seq, seen = [], set()
-    for j in schedule.get("jobs", []):
-        if j["job"] == "place" and j["spider"] not in seen:
-            seen.add(j["spider"])
-            seq.append(j["spider"])
-    return seq
-
-
-def full_order(seq: list[int], n: int) -> list[int]:
-    """A priority list for ``core.place(given=...)``: ``seq`` first, then
-    any spider not in it (inputs, mostly) by id."""
-    seen = set(seq)
-    return list(seq) + [v for v in range(n) if v not in seen]

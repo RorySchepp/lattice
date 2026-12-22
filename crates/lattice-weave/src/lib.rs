@@ -1,8 +1,8 @@
 //! Lattice Weave: a lattice-surgery spider compiler.
 //!
-//! Boards (format, checks B1--B4, generators), ZX diagrams, the spider
-//! packer ([`place`]) and the board search that ranks boards by packing
-//! ([`search`]).
+//! Boards (format, checks B1--B3, the family), ZX diagrams, spider orders
+//! and their width ([`guarantee`]), the packer that finishes every pack
+//! ([`onepass`]) and the packed volume ([`volume`]).
 
 pub mod board;
 pub mod diagram;
@@ -10,8 +10,7 @@ pub mod fresh;
 pub mod generate;
 pub mod guarantee;
 pub mod onepass;
-pub mod place;
 pub mod rng;
-pub mod search;
+pub mod volume;
 
 pub use board::{Board, Pos, TPort, Tile, Violation};

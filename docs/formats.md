@@ -47,7 +47,7 @@ Derived sets used by the rules:
 
 ## Board (`lattice-board`, version 4)
 
-Made by the board search (or `core.board_family`), checked by `weave board
+Made by `core.board_family`, checked by `weave board
 check`, shown by `weave board show`.
 
 ```json
@@ -99,7 +99,7 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
 ```json
 {
   "format": "lattice-schedule", "version": 5,
-  "order": "greedy", "steps": 14, "volume": 490, "cells_used": 295, "splits": 8,
+  "order": "given", "steps": 14, "volume": 490, "cells_used": 295,
   "board": { "format": "lattice-board", ... },
   "diagram": { "format": "lattice-diagram", ... },
   "spiders": [
@@ -110,7 +110,6 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
   "injections": [{"spider": 4, "kind": "T", "source": 0, "from": [0, 3], "cell": [0, 4, 2]},
                  {"spider": 6, "kind": "S", "from": [1, 5], "cell": [1, 4, 3]}],
   "jobs": [{"spider": 0, "job": "...", "top": 3}],
-  "orders": [{"order": "greedy", "volume": 490, "error": null}],
   "operations": 542,
   "instructions": ["Step 1", "# block 0,0,1 of spider 0", "Input 0 1", ...]
 }
@@ -128,8 +127,7 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
   from the tile `from` beside it in the same step: for `T`, the tile of T
   port number `source`; for `S` and `fix`, the free lane cell the S state is
   made in (it holds only that state in that step).
-* `jobs`: the packer's log (what each routing step did, and the top layer);
-  `orders`: each order tried and its volume or error.
+* `jobs`: the packer's log (what each routing step did, and the top layer).
 * `instructions`: the lattice-surgery operations, below.
 
 `weave-check schedule.json [--json]` checks the volume it holds: block

@@ -141,7 +141,7 @@ def cases(b):
 def test_every_route_is_a_valid_schedule(cols, rows):
     n = 0
     for c, r, t in ((2, 2, 1), (4, 2, 2), (4, 4, 4)):
-        b = core.board_family(cols=cols, rows=rows, c=c, r=r, inputs=1, outputs=0, t_factories=t, period=10)
+        b = core.board_family(cols=cols, rows=rows, c=c, r=r, inputs=1, t_factories=t, period=10)
         needs = core.fresh_needs(b)
         for u, frames, g in cases(b):
             name = ("hadamard" if g["hadamard"] else "plain") if g["kind"] == "wire" else g["kind"]
@@ -152,7 +152,7 @@ def test_every_route_is_a_valid_schedule(cols, rows):
 
 
 def test_the_check_notices_a_wrong_frame():
-    b = core.board_family(cols="single", rows="single", c=2, r=2, inputs=1, outputs=0, t_factories=1, period=10)
+    b = core.board_family(cols="single", rows="single", c=2, r=2, inputs=1, t_factories=1, period=10)
     u, frames, g = next(x for x in cases(b) if x[2]["kind"] == "wire" and x[2]["hadamard"])
     f = schedule(b, frames, u, g, 3)
     assert check_volume(f) == []

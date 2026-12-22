@@ -1,28 +1,23 @@
-"""The safe single pass: the GUI's compile, one pass with nothing thrown
-away and nothing that can fail.
+"""The compile after ZX and flow: one order, one board, one pack, and
+nothing that can fail. The GUI, ``weave place`` and ``weave bench`` run it.
 
-1. **Order.** One spider order, fixed from the graph before any board
-   (``ORDERS``: "auto" lets a board network choose it together with the
-   board, ``score_pairs``; greedy, inputs first, then the spider that
-   adds the fewest open spiders; or greedy with random ties, frontier,
-   the flow order, a priority list or the learned order model). The
-   step-by-step orders choose as they pack, from the board's state, so
-   they cannot come before the board.
+1. **Order.** One spider order, fixed from the graph (``ORDERS``): chosen
+   by a board network together with the board (``score_pairs``), greedy
+   (inputs first, then the spider that adds the fewest open spiders), and
+   others.
 2. **Width.** The most spiders that order holds open at once
    (``core.order_width``) sets the slots a board needs: that width plus
    ``core.SAFE_SPARE``. Outputs have no tiles of their own: each ends on
    any slot, and the schedule's board says which.
 3. **Board.** Every family board with between that many and three times
    that many slots, for each T factory count, is a safe board: the
-   packer always finishes on it. The learned board picker (``npgraph``, no
-   PyTorch) predicts each one's volume and the smallest is taken. Its
-   inputs then go on the slots a layout picks (``INPUTS``).
-4. **Pack.** That one board is packed once, in that one order, by the
-   one-pass packer (``onepass.rs``) with the weighted router.
-
-There is no search, no second board and no fallback: the board is big
-enough for the order by construction. Only the input layout ``best`` packs
-more than once: the same board with every layout, keeping the smallest."""
+   packer always finishes on it. The board picker predicts each one's
+   volume and the smallest is taken. A board of the user's must be safe
+   too (``safety``). The inputs then go on the slots a layout picks
+   (``INPUTS``).
+4. **Pack.** That one board is packed once, in that one order
+   (``onepass.rs``). Only the input layout ``best`` packs more than once:
+   the same board with every layout, keeping the smallest."""
 
 from __future__ import annotations
 
@@ -145,7 +140,7 @@ def safe_keys(d: Json, need: int, t_counts: list[int], period: int = 10) -> list
                         if not need <= c * r <= top:
                             continue
                         key = {"cols": cols, "rows": rows, "c": c, "r": r}
-                        b = space.board(d, key, t, period, free_outputs=True)
+                        b = space.board(d, key, t, period)
                         if b is not None:
                             out.append({**key, "width": b["width"], "height": b["height"], "t_factories": t})
     return out
@@ -187,7 +182,7 @@ def user_board(d: Json, spec: Json, period: int = 10) -> Json:
     else:
         t = int(spec.get("t_factories", 4)) if core.needs_t(d) else 0
         b = core.board_family(cols=spec.get("cols", "single"), rows=spec.get("rows", "single"),
-                              c=int(spec["c"]), r=int(spec["r"]), inputs=len(d["inputs"]), outputs=0,
+                              c=int(spec["c"]), r=int(spec["r"]), inputs=len(d["inputs"]),
                               t_factories=t, period=period)
     bad = core.board_check(b)
     if bad:
@@ -280,25 +275,24 @@ def choose_pair(d: Json, scorer: Any, orders: list[list[int]], period: int = 10)
 
 
 def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs: list[float] | None = None,
-                 progress: Any = None, instructions: bool = True,
-                 report: Callable[..., None] | None = None,
+                 instructions: bool = True, report: Callable[[str, str], None] | None = None,
                  order: str = "greedy", seed: int = 1, given: list[int] | None = None,
                  order_model: Any = None, board: Json | None = None, inputs: str = "spread") -> Json:
-    """Run the safe single pass. ``scorer`` is the board picker
+    """Order, board, pack. ``scorer`` is the board picker
     (``load_scorer``); ``order`` is one of ``ORDERS`` (``seed`` for random
     ties, ``given`` for a priority list, ``order_model`` for the learned
-    order; "auto": the network chooses order and board together); ``route_costs`` the router's cell weights (the built-in learned
-    ones by default). ``board`` (``user_board``) is packed in place of the
-    picker's choice, ``scorer`` then unused; if it is not safe
-    (``safety``), ``summary["unsafe"]`` says why and it is packed with the
-    ordinary rules, which cope better with a tight board but may fail.
+    order; "auto": the network chooses order and board together);
+    ``route_costs`` the router's cell weights (the built-in learned ones by
+    default). ``board`` (``user_board``) is packed in place of the
+    picker's choice, ``scorer`` then unused; ``ValueError`` if it is not safe
+    (``safety``).
     ``inputs``: a layout (``INPUTS``), or "board" for the board's own
     input tiles.
-    ``report(step, detail, note)`` hears each step finish (order, width,
+    ``report(step, detail)`` hears each step finish (order, width,
     board). Returns ``{"board", "schedule", "summary"}``."""
     d = json.loads(diagram) if isinstance(diagram, str) else diagram
     text = json.dumps(d)
-    say = report or (lambda step, detail, note="": None)
+    say = report or (lambda step, detail: None)
 
     kind, pair = order, None
     if kind == "auto" and board is None and getattr(scorer, "judges_orders", False):
@@ -317,18 +311,19 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
     say("width", f"at most {w} open at once: {need}+ slots")
 
     if board is not None:
-        unsafe, pred = safety(d, board, need), None
+        if bad := safety(d, board, need):
+            raise ValueError(f"your board does not fit this circuit and order: {'; '.join(bad)}")
+        pred = None
         n_slots = sum(row.count("S") for row in board["tiles"])
         key = {"width": board["width"], "height": board["height"], "t_factories": len(board["t_ports"])}
         n_boards, head = 1, f"your board, {n_slots} slots"
     else:
-        unsafe = []
         if pair:
             pred, _, key = pair
             n_boards = len(safe_keys(d, need, scorer.t_counts() or list(core.T_CHOICES) if core.needs_t(d) else [0], period))
         else:
             key, pred, n_boards = _pick(d, scorer, need, period, order)
-        board = space.board(d, key, key["t_factories"], period, free_outputs=True)
+        board = space.board(d, key, key["t_factories"], period)
         head = f"{key['cols']}/{key['rows']} {key['c']}x{key['r']} slots"
     n_t = key["t_factories"]
     label = f"{head}, {n_t} T factor{'y' if n_t == 1 else 'ies'} ({board['width']}x{board['height']} tiles)"
@@ -343,20 +338,11 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
             raise ValueError(f"unknown input layout {inputs!r}")
         names = list(input_layouts.LAYOUTS) if inputs == "best" else [inputs]
         boards = [input_layouts.place(d, board, x) for x in names]
-    note = f"Not a safe board, so packing may fail: {'; '.join(unsafe)}." if unsafe else ""
-    say("board", label if pred is None else f"{label}, best of {n_boards} safe boards", note)
+    say("board", label if pred is None else f"{label}, best of {n_boards} safe boards")
 
-    try:
-        r = core.pack(text, boards, [order], instructions=instructions, route_costs=route_costs,
-                      threads=0 if len(boards) > 1 else 1, progress=progress, one_pass=not unsafe)
-    except ValueError as e:
-        if unsafe:
-            raise ValueError(f"packing failed on your board, which is not safe for this order "
-                             f"({'; '.join(unsafe)})") from e
-        raise
+    r = core.pack(text, boards, [order], instructions=instructions, route_costs=route_costs)
     sch, board, layout = r["schedule"], boards[r["board"]], names[r["board"]]
     summary = {"label": label, "volume": sch["volume"], "steps": sch["steps"], "order": f"{name} (fixed)",
                "width": w, "need": need, "boards": n_boards, "board": key,
-               "predicted": None if pred is None else math.exp(pred), "t_factories": n_t, "unsafe": unsafe,
-               "inputs": layout}
+               "predicted": None if pred is None else math.exp(pred), "t_factories": n_t, "inputs": layout}
     return {"board": board, "schedule": sch, "summary": summary}

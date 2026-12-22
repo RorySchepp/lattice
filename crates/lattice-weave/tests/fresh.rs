@@ -18,8 +18,6 @@ fn boards(side: usize, factories: &[usize]) -> Vec<Board> {
                             c,
                             r,
                             n_in: 1,
-                            n_out: 0,
-                            fixed: vec![],
                             n_t,
                             period: 10,
                         };
