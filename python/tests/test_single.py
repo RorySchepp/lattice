@@ -77,7 +77,10 @@ def test_gui_lists_picker_files(tmp_path):
     assert s["model"] == str(folder / "board/b.npz")
     assert serve.App(None, models=tmp_path).model == str(folder / "board/a.npz")
     assert serve.App(None, models=tmp_path / "none").model is None
-    assert serve.App(None).model == str(PICKER)
+    # The board network is preferred to the older picker, and both to the rest.
+    for f in ("board-graph.npz", "board-net.npz"):
+        (tmp_path / "board" / f).write_text("")
+        assert serve.App(None, models=tmp_path).model == str(folder / "board" / f)
 
 
 @pytest.mark.parametrize("source", [
@@ -103,11 +106,11 @@ def test_gui_compile_job_reports_every_step(source):
 
 def test_gui_runs_the_safe_single_pass():
     from lattice_weave import serve, single
-    app = serve.App(FIXTURES)
+    app = serve.App(FIXTURES, model=str(PICKER))
     d = app.fixture({"name": "clifford-q5-s1"})
     r = app.run({"diagram": d["id"]})
-    # The learned picker and router weights are the defaults; the greedy order,
-    # as this picker does not judge orders.
+    # The learned router weights are the default; the greedy order, as this
+    # picker does not judge orders.
     want = single.compile_safe(diagram("clifford-q5-s1"), single.load_scorer(PICKER), instructions=False)
     assert r["volume"] == want["schedule"]["volume"]
     assert r["board"] == want["summary"]["label"]
