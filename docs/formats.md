@@ -34,7 +34,7 @@ green spiders, Hadamard wires between spiders, and an XY-plane gflow.
 | `odd_corr[v]` | `Odd(corr(v))` over spider wires only (boundaries excluded). |
 | `source` | The input circuit: name, qubit and gate counts, T count, and the circuit itself as OpenQASM 2 (`qasm`), which the viewer draws. |
 | `fallback` | Set when the clifford level had no XY-plane gflow and fusion was used instead. |
-| `rewrites` | Only at the `auto` level: how the chosen diagram was made (`docs/zx-versions.md`). |
+| `rewrites` | Only at the `auto` level: how far it was simplified (`docs/zx-net.md`). |
 
 Guarantees, checked by `lattice_weave.frontend.verify`, independently of PyZX:
 for every non-output spider `v`, `corr[v]` is non-empty, excludes `v` and

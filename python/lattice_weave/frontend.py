@@ -6,8 +6,8 @@ fallback's flow order, so ``order == [0, 1, ..., n-1]``.
 
 Three simplification levels (spec, Section "Circuit and front end"):
 
-* ``auto``     several diagrams of the circuit, and the one a judge expects
-  to pack smallest (``zx_versions``).
+* ``auto``     phases merged, and Clifford spiders removed as far as a
+  network picks for the circuit (``zx_rewrite``, ``zx_net``).
 * ``fusion``   graph-like form, same-colour fusion only.
 * ``clifford`` additionally local complementation and pivoting on interior
   Clifford spiders. If the result has no XY-plane gflow, the front end falls
@@ -24,6 +24,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pyzx as zx
 from pyzx.utils import EdgeType, VertexType
 
@@ -253,15 +254,17 @@ def circuit_to_diagram(circuit: zx.Circuit, level: str = "fusion", name: str | N
     (``"zx"``) and the flow (``"flow"``) finish."""
     used, fallback = level, None
     if level == "auto":
-        from . import zx_versions
+        from . import zx_net, zx_rewrite
 
-        vs = zx_versions.versions(circuit)
-        if not vs:
-            raise FrontendError("no version of the circuit has an XY-plane gflow")
-        what, d = vs[zx_versions.pick([d for _, d in vs], zx_versions.judge())]
-        d["rewrites"] = what
+        g = zx_rewrite.start(circuit)
+        net = zx_net.load()
+        setting = net.pick(g) if net else zx_rewrite.DEFAULT
+        d = diagram_of(zx_rewrite.apply(g, setting))
+        if d is None:
+            raise FrontendError("no XY-plane gflow at auto level")
+        d["rewrites"] = zx_rewrite.describe(setting)
         if report:
-            report("zx", f"best of {len(vs)} diagrams: {what}")
+            report("zx", f"{d['rewrites']} ({'the network' if net else 'the default'})")
     else:
         g = simplify(circuit, level)
         if report:
@@ -411,8 +414,13 @@ def to_pyzx(d: dict[str, Any]) -> zx.Graph:
 
 
 def matches_circuit(d: dict[str, Any], circuit: zx.Circuit) -> bool:
-    """Matrix comparison up to a global scalar (practical up to ~8 qubits)."""
-    return zx.compare_tensors(circuit, to_pyzx(d), preserve_scalar=False)
+    """Matrix comparison up to a global scalar (practical up to ~8 qubits).
+    Both are scaled to length 1 first: PyZX's own ``compare_tensors`` has
+    fixed cutoffs, and a diagram's matrix can be tiny."""
+    a, b = (x.to_tensor().ravel() for x in (circuit, to_pyzx(d)))
+    a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
+    turn = np.vdot(b, a)
+    return bool(abs(turn) > 0.5 and np.allclose(a, b * turn / abs(turn), rtol=0, atol=1e-9))
 
 
 # ---------------------------------------------------------------- CLI

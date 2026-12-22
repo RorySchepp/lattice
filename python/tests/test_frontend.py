@@ -194,3 +194,13 @@ h q[0]; h q[1]; h q[3];
         assert fixed[1] and fixed[3], (level, fixed)
         assert f.verify(d) == []
         assert f.matches_circuit(d, c)
+
+
+def test_the_matrix_check_ignores_scale_and_sees_a_wrong_phase():
+    # This diagram's matrix is tiny: PyZX's comparison calls it wrong.
+    c = f.random_clifford_t(6, 132, 354843295)
+    d = f.circuit_to_diagram(c, "auto")
+    assert f.matches_circuit(d, c)
+    for s in d["spiders"][::7]:
+        wrong = {**d, "spiders": [{**x, "k": (x["k"] + (x is s)) % 8} for x in d["spiders"]]}
+        assert not f.matches_circuit(wrong, c)

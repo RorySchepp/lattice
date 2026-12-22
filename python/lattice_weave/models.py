@@ -9,12 +9,13 @@ FOLDER = Path(__file__).resolve().parents[2] / "models"
 # Each kind's folder, suffix and preferred files. The board picker
 # (``board_net``, or the first one, ``board_model.npgraph``), the learned
 # spider order (``order_model.nporder``) and the router's weights
-# (``route_costs``) and the judge of ZX diagrams (``zx_versions``).
+# (``route_costs``) and the network that picks the
+# ZX simplification (``zx_net``).
 BOARD = ("board", ".npz", ("board-net.npz", "board-graph.npz"))
 ORDER = ("order", ".npz", ("order.npz",))
 ROUTE = ("route", ".json", ("price-net.json", "route-big.json"))
 
-ZX = ("zx", ".json", ("judge.json",))
+ZX = ("zx", ".npz", ("zx-net.npz",))
 
 
 def files(kind: tuple, folder: Path = FOLDER) -> list[str]:
