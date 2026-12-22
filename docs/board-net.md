@@ -53,7 +53,8 @@ cp runs/board-net/board-net.npz models/board/
    ties, and one other) on 12 safe boards: some that today's picker likes,
    some it likes less, some at random. A fifth of the circuits are structured
    (adders, Toffoli ladders, hidden shift, QAOA-like, GHZ), the rest random
-   Clifford+T.
+   Clifford+T. Half are simplified to partial Clifford (the default), the rest
+   to fusion or Clifford.
 2. **Trains** a first network on those packs.
 3. **Packs the 8 pairs the network likes best** for every circuit, adds them
    to the data and trains again; twice. This shows it the pairs it wrongly

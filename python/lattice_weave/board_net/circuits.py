@@ -12,6 +12,8 @@ from typing import Any
 
 Json = dict[str, Any]
 STRUCTURED = ("adder", "toffoli", "hidden-shift", "qaoa", "ghz")
+LEVELS = ("partial-clifford", "partial-clifford", "fusion", "clifford")
+"""The ZX simplifications drawn from: half the circuits get the default."""
 
 
 def split(name: str) -> str:
@@ -32,7 +34,7 @@ def plan(count: int, seed: int, test: bool, qubits: tuple[int, int] = (2, 32), g
         tries += 1
         if tries > 1000 * count:
             raise ValueError("too few different circuits in these ranges")
-        q, level = between(*qubits), rng.choice(["fusion", "clifford"])
+        q, level = between(*qubits), rng.choice(LEVELS)
         if rng.random() < structured:
             kind = rng.choice(STRUCTURED)
             q = max(4, q)
