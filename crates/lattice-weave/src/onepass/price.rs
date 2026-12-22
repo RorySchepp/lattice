@@ -32,7 +32,7 @@ fn net(w: &[f32], x: &[f32; IN]) -> f32 {
     let (rows, rest) = w.split_at(NET_HIDDEN * IN);
     let (bias, out) = rest.split_at(NET_HIDDEN);
     let mut y = out[NET_HIDDEN];
-    for ((row, b), o) in rows.chunks_exact(IN).zip(bias).zip(out) {
+    for ((row, b), o) in rows.chunks(IN).zip(bias).zip(out) {
         let h: f32 = row.iter().zip(x).map(|(a, b)| a * b).sum::<f32>() + b;
         y += h.max(0.0) * o;
     }
