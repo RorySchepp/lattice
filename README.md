@@ -87,9 +87,14 @@ the learned one:
 * **Router weights:** learned, set by hand (one per cell feature) or constant
   (every built cell costs the same).
 
-In the viewer's 3D volume, **ZX diagram** makes the blocks see-through and draws
-the diagram inside them: spiders as nodes, their cells as lines, and each wire
-and T or S state where it is made.
+The board is drawn as in Litinski's *A Game of Surface Codes*: patches with
+solid (Z) and dashed (X) edges, and a blue rectangle where two are merged. A
+Hadamard wire is a solid edge merged with a dashed one. Point at a merge to see
+its wire.
+
+Click a step's name for its other settings. In the 3D tab, **ZX diagram** makes
+the blocks see-through and draws the diagram inside them: spiders as nodes,
+their cells as lines, and each wire and T or S state where it is made.
 
 The schedule is the only file: view it as a 3D block volume or layer by
 layer (two side by side), download it (JSON, or its instructions as text)

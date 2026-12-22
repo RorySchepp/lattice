@@ -11,6 +11,12 @@
 const { chromium } = require("playwright");
 const path = require("path");
 
+// Open a tab as a person does, and wait until it is drawn.
+async function openTab(page, tab) {
+  await page.click(`#tabs [data-tab="${tab}"]`);
+  await drawn(page);
+}
+
 async function checkLayers(page, problems) {
   const info = await page.evaluate(() => {
     const { S } = window.__lattice;
@@ -22,6 +28,7 @@ async function checkLayers(page, problems) {
     if (!info.fault) problems.push("has findings but did not open at one");
     if (!(await page.locator(".fault-banner").count())) problems.push("no fault banner");
   }
+  await openTab(page, "circuit");
   const circ = await page.evaluate(() => window.__lattice.S.runs.map((r, i) => {
     const cv = document.querySelectorAll('canvas[data-k="circuit"]')[i];
     return { has: !!r.circuit, gates: r.circuit ? r.circuit.gates.length : 0, shown: cv && cv.style.display !== "none" && cv.width > 0 };
@@ -34,10 +41,13 @@ async function checkLayers(page, problems) {
     const shown = await page.evaluate((ri) => document.querySelectorAll('[data-k="instr"]')[ri].textContent.length, ri);
     if (!ops[ri] || shown < 20) problems.push(`run ${ri}: step 1's instructions not shown`);
   }
-  // Replay every step, every view.
+  // Replay every step in every tab. Only the open one is drawn.
   const t0 = Date.now();
-  await page.evaluate(() => { const { S, render } = window.__lattice; for (let s = 0; s <= S.maxStep; s++) { S.step = s; render(); } });
+  await page.evaluate(() => { const { S, render } = window.__lattice; for (const tab of ["v3", "diagram", "circuit", "board"]) { S.tab = tab; for (let s = 0; s <= S.maxStep; s++) { S.step = s; render(); } } });
   const msPerStep = (Date.now() - t0) / Math.max(1, info.max);
+  // Every merge names its wire: a Hadamard one joins a solid (Z) edge to a dashed (X) one.
+  const merges = await page.evaluate(() => window.__lattice.S.runs.flatMap((r) => r.pipes.flatMap((ps, s) => ps.filter((p) => p.wire != null).map((p) => [p.had, mergeText(r, p, s)]))));
+  for (const [had, text] of merges) if (/^(Z⊗X|X⊗Z)/.test(text) !== had) { problems.push(`a ${had ? "Hadamard" : "plain"} merge reads "${text}"`); break; }
   // The last slide is the end state: outputs only.
   const end = await page.evaluate(() => { const { S, render } = window.__lattice; S.step = S.maxStep; render(); return document.body.innerText.includes("End state"); });
   if (!end) problems.push("the last slide is not the end state");
@@ -45,7 +55,8 @@ async function checkLayers(page, problems) {
   await page.keyboard.press("ArrowRight");
   const step1 = await page.evaluate(() => window.__lattice.S.step);
   if (step1 !== 1) problems.push(`Home then arrow key went to step ${step1}`);
-  for (const k of ["board", "diagram", "st"]) {
+  for (const [k, tab] of [["board", "board"], ["st", "board"], ["use", "board"], ["diagram", "diagram"]]) {
+    await openTab(page, tab);
     const c = page.locator(`canvas[data-k="${k}"]`).first();
     await c.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const b = await c.boundingBox();
@@ -92,6 +103,7 @@ const drawn = (page) => page.evaluate(() => new Promise((ok) => requestAnimation
 // the ZX diagram drawn in the volume is complete.
 async function check3d(page, problems) {
   const cv = page.locator('canvas[data-k="v3"]').first();
+  await openTab(page, "v3");
   await cv.evaluate((el) => el.scrollIntoView({ block: "center" }));
   const at = (s) => page.evaluate((s) => { const { S, render } = window.__lattice; S.spider = null; S.step = s; render(); }, s);
   await at(1); await drawn(page);

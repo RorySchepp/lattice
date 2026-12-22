@@ -43,28 +43,32 @@ async function compile(page, label, setup) {
 (async () => {
   const url = process.argv[2];
   const browser = await chromium.launch();
-  const page = await browser.newPage();
+  const page = await browser.newPage({ colorScheme: "dark" }); // white whatever the system's setting
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   await page.goto(url);
   await page.waitForFunction(() => document.querySelectorAll("#fixture option").length > 0);
   let bad = 0;
-  // Layout: the circuit tabs keep one height whichever is chosen, and the
-  // seed boxes are wide enough to read and type in.
-  const heights = new Set();
-  for (const pane of ["c-example", "c-qasm", "c-random", "c-file"]) {
-    await page.click(`[data-pane="${pane}"]`);
-    heights.add(Math.round((await page.locator('[data-tabs="circ"]').boundingBox()).height));
+  // Each step's own settings open by its name; the circuit's by its choice.
+  for (const k of ["zx", "order", "board", "pack"]) {
+    const opts = page.locator(`[data-step="${k}"] .opts`);
+    if (await opts.isVisible()) { console.log(`FAIL the ${k} step starts open`); bad++; }
+    await page.click(`[data-step="${k}"] [data-open]`);
+    if (!(await opts.isVisible())) { console.log(`FAIL the ${k} step does not open`); bad++; }
   }
-  if (heights.size !== 1) { console.log(`FAIL circuit tabs change height: ${[...heights].join(", ")} px`); bad++; }
-  await page.click('[data-pane="c-random"]');
+  for (const pane of ["c-qasm", "c-random", "c-file", "c-example"]) {
+    await page.selectOption("#source", pane);
+    if (!(await page.locator(`#${pane}`).isVisible()) || (await page.locator(".pane.on").count()) !== 1) { console.log(`FAIL circuit ${pane} does not show its own settings only`); bad++; }
+  }
+  // The seed boxes are wide enough to read and type in.
+  await page.selectOption("#source", "c-random");
   const seedW = (await page.locator("#r-s").boundingBox()).width;
   if (seedW < 80) { console.log(`FAIL the circuit's seed box is ${seedW} px wide`); bad++; }
   for (const id of ["b-kind", "routing", "s-fin", "b-t-mode", "rt-path", "st-path"]) {
     if (await page.locator(`#${id}`).count()) { console.log(`FAIL the page still has #${id}`); bad++; }
   }
-  await page.click('[data-pane="c-example"]');
+  await page.selectOption("#source", "c-example");
   // White, not off-white, and the learned choices first.
   const bg = await page.evaluate(() => ["body", "aside"].map((q) => getComputedStyle(document.querySelector(q)).backgroundColor));
   if (bg.some((c) => c !== "rgb(255, 255, 255)")) { console.log(`FAIL the page is not white: ${bg.join(", ")}`); bad++; }
@@ -86,17 +90,17 @@ async function compile(page, label, setup) {
   }
   bad += await compile(page, "example, the defaults", async () => {});
   bad += await compile(page, "random circuit, new seed", async (p) => {
-    await p.click('[data-pane="c-random"]');
+    await p.selectOption("#source", "c-random");
     const s0 = await p.inputValue("#r-s");
     await p.click('button[data-seed="r-s"]');
     if ((await p.inputValue("#r-s")) === s0) errors.push("New seed did not change the circuit's seed");
   });
   bad += await compile(page, "QASM, clifford level", async (p) => {
-    await p.click('[data-pane="c-qasm"]');
+    await p.selectOption("#source", "c-qasm");
     await p.selectOption("#level", "clifford");
   });
   bad += await compile(page, "example, frontier order", async (p) => {
-    await p.click('[data-pane="c-example"]');
+    await p.selectOption("#source", "c-example");
     await p.selectOption("#order", "frontier");
   });
   bad += await compile(page, "example, learned order, constant weight", async (p) => {
@@ -127,7 +131,7 @@ async function compile(page, label, setup) {
   await page.selectOption("#inputs", "spread");
   await page.selectOption("#board-kind", "learned");
   bad += await compile(page, "random circuit, greedy with random ties, new seed", async (p) => {
-    await p.click('[data-pane="c-random"]');
+    await p.selectOption("#source", "c-random");
     await p.selectOption("#order", "greedy-random");
     const w = (await p.locator("#seed").boundingBox()).width;
     if (w < 80) errors.push(`the order's seed box is ${w} px wide`);

@@ -7,109 +7,120 @@
 <style>
 .viz-root {
   color-scheme: light;
-  --surface-0: #ffffff;
-  --surface-1: #ffffff;
-  --text-primary: #1c1b22;
-  --text-secondary: #5f5d68;
-  --grid: #e4e4e8;
-  --slot: #ececf0;
-  --lane: #ffffff;
-  --dead: #8f8f8a;
-  --series-1: #257de0; --zx-h: #e8c200; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
-  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
-  --select: #f47230; --patch: #3d3d3a;
-  --fault: #dc3c3d;
-  --closed: #a7a7a2;
-  --open: #4338ca;
-  --border: #e2e2e7;
-}
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) .viz-root {
-    color-scheme: dark;
-    --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
-    --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552;
-    --series-1: #338ced; --zx-h: #e8c200; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
-    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
-    --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced; --patch: #d6d6d2;
-    --border: #333331;
-  }
-}
-:root[data-theme="dark"] .viz-root {
-  color-scheme: dark;
-  --surface-0: #121118; --surface-1: #1a1922; --text-primary: #efefef; --text-secondary: #9c9c9c;
-  --grid: #2c2c2c; --slot: #2b2b29; --lane: #1d1d1d; --dead: #555552;
-  --series-1: #338ced; --zx-h: #e8c200; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
-  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
-  --select: #e76624; --fault: #eb6263; --closed: #5c5c5a; --open: #338ced; --patch: #d6d6d2;
-  --border: #333331;
+  --surface-0: #ffffff; --surface-1: #ffffff; --surface-2: #f1f3f5;
+  --text-primary: #1b1d22; --text-secondary: #636975;
+  --grid: #eceef1; --border: #e6e8ec; --control: #dfe2e7; --accent: #2459a6;
+  --slot: #e4e7e9; --lane: #f1f3f4; --dead: #a9adb3;
+  /* spiders */
+  --series-1: #3b7bcb; --series-2: #dd7a40; --series-3: #1fab8e; --series-4: #dba428;
+  --series-5: #d982a8; --series-6: #1f7d33; --series-7: #6d55c8; --series-8: #d0504e;
+  /* the board, after "A Game of Surface Codes" */
+  --b-board: #eef0f1; --b-grid: #cfd3d6; --b-patch: #e6cf8f; --b-brief: #eadfcf; --b-merge: #6fa9cf;
+  --b-magic: #fdf0cc; --b-ink: #16161a; --b-dead: #a9adb3;
+  /* roles in 3D */
+  --r-patch: #e6cf8f; --r-wire: #6fa9cf; --r-t: #dd7a40; --r-s: #1fab8e; --r-in: #6d55c8; --r-out: #1b1d22;
+  --zx-h: #e8c200; --use: #8fa9cc;
+  --select: #c62f2f; --fault: #c2410c; --closed: #a7abb2; --open: #2459a6; --good: #2e9e6b;
 }
 * { box-sizing: border-box; }
-body { margin: 0; }
-.viz-root { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--surface-0); color: var(--text-primary); min-height: 100vh; }
-header { position: sticky; top: 0; z-index: 5; background: var(--surface-1); border-bottom: 1px solid var(--border); padding: 8px 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-header h1 { font-size: 14px; margin: 0 8px 0 0; font-weight: 600; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+.viz-root { font: 12px/1.4 Inter, "Segoe UI", system-ui, -apple-system, sans-serif; background: var(--surface-0); color: var(--text-primary); height: 100vh;
+  display: grid; grid-template-rows: 40px minmax(0, 1fr) 26px; -webkit-font-smoothing: antialiased; }
+header { display: flex; gap: 6px; align-items: center; padding: 0 14px; border-bottom: 1px solid var(--border); min-width: 0; }
+header h1 { font-size: 13px; margin: 0 8px 0 0; font-weight: 600; white-space: nowrap; }
+.embed header { padding-left: 0; } .embed header h1 { display: none; }
 button, input, select { font: inherit; color: inherit; }
-a { color: var(--series-1); }
-button { background: var(--surface-0); border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+a { color: var(--accent); }
+button { height: 26px; background: var(--surface-0); border: 1px solid var(--control); border-radius: 6px; padding: 0 10px; cursor: pointer; white-space: nowrap; }
 button:hover { border-color: var(--text-secondary); }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
-#step-slider { width: min(360px, 30vw); }
-#step-num { width: 70px; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.ic { width: 26px; padding: 0; border-color: transparent; display: inline-grid; place-items: center; flex: none; }
+button.ic:hover { background: var(--surface-2); }
+.ic svg { width: 12px; height: 12px; fill: currentColor; }
+select { background: var(--surface-0); border: 1px solid var(--control); border-radius: 5px; padding: 1px 4px; }
+input[type=range], input[type=checkbox] { accent-color: var(--accent); }
+#step-slider { width: min(220px, 20vw); min-width: 60px; height: 3px; }
+#step-num { width: 36px; height: 22px; text-align: right; border: 1px solid transparent; border-radius: 5px; background: none; appearance: textfield; -moz-appearance: textfield; font-variant-numeric: tabular-nums; }
+#step-num:hover, #step-num:focus { border-color: var(--control); }
+#step-num::-webkit-inner-spin-button { display: none; }
+.steps { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#step-of { display: inline-block; min-width: 66px; }
+.seg { display: inline-flex; background: var(--surface-2); border-radius: 6px; padding: 2px; flex: none; }
+.seg button { height: 22px; border: 0; background: none; color: var(--text-secondary); border-radius: 4px; }
+.seg button.on { background: var(--surface-0); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
 .muted { color: var(--text-secondary); }
-main { display: grid; gap: 14px; padding: 14px; }
-.run { min-width: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); align-content: start; }
-.wide { grid-column: 1 / -1; }
-.bar3 { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 6px; font-size: 12px; }
-.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; min-width: 0; }
-.card h2 { font-size: 13px; font-weight: 600; margin: 0 0 6px; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.card h2 .muted { font-weight: 400; }
-.run-title { font-size: 15px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+main { display: grid; min-height: 0; min-width: 0; }
+.run { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 262px; }
+.run + .run { border-left: 1px solid var(--border); }
+.centre, .side { overflow-y: auto; min-width: 0; min-height: 0; }
+.side { border-left: 1px solid var(--border); }
+.two .run { display: block; overflow-y: auto; }
+.two .centre, .two .side { overflow: visible; }
+.two .side { border-left: 0; border-top: 1px solid var(--border); }
+.card { padding: 0 14px 8px; min-width: 0; }
+.card + .card { border-top: 1px solid var(--border); }
+.card h2 { font-size: 11.5px; font-weight: 600; margin: 0; padding: 9px 0 5px; display: flex; justify-content: space-between; gap: 8px; }
+.card h2 .muted { font-weight: 400; font-variant-numeric: tabular-nums; }
+.run-title { font-weight: 600; margin: 0; padding: 8px 14px 0; overflow-wrap: anywhere; display: none; }
+.two .run-title { display: block; }
+.bar3 { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-bottom: 6px; font-size: 11.5px; }
+.bar3 label { display: inline-flex; gap: 4px; align-items: center; }
 canvas { display: block; touch-action: none; }
 canvas.v3 { cursor: grab; } canvas.v3.dragging { cursor: grabbing; }
-.scroll { overflow: auto; max-height: 520px; }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-secondary); font-size: 12px; margin-top: 6px; }
-.legend span { display: inline-flex; align-items: center; gap: 4px; }
-.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
-.sw.line { height: 3px; border-radius: 2px; width: 14px; }
+.scroll { overflow: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 3px 14px; color: var(--text-secondary); font-size: 11px; margin-top: 6px; }
+.legend.board { padding-left: 26px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.sw { display: inline-block; width: 11px; height: 11px; border-radius: 1px; }
+.sw.line { height: 3px; width: 14px; }
+.edge { width: 20px; border-top: 2.4px solid var(--b-ink); } .edge.x { border-top-style: dashed; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-th, td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
-th { color: var(--text-secondary); font-weight: 500; }
-td.num, th.num { text-align: right; }
-.findings { border-color: var(--fault); }
+th, td { text-align: left; padding: 2.5px 8px 2.5px 0; vertical-align: top; }
+th { color: var(--text-secondary); font-weight: 400; font-size: 11px; }
+tr > :last-child { padding-right: 0; }
+.result td:first-child { color: var(--text-secondary); } .result td:last-child { text-align: right; font-weight: 500; }
+.side p { margin: 2px 0; }
+pre { margin: 0; font: 10.5px/1.55 ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.findings ol { margin: 4px 0; padding-left: 18px; }
 .findings li { cursor: pointer; margin: 2px 0; }
 .findings li:hover { text-decoration: underline; }
 .findings li.current { font-weight: 600; }
-.fault-banner { border-left: 4px solid var(--fault); padding: 6px 10px; background: var(--surface-1); border-radius: 6px; }
-.ok-banner { color: var(--text-secondary); }
-#tooltip { position: fixed; pointer-events: none; z-index: 20; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.18); display: none; max-width: 320px; white-space: pre-line; }
-.hist li { cursor: pointer; }
-.hist li:hover { text-decoration: underline; }
-.hist { margin: 4px 0 0; padding-left: 18px; }
-#drop { display: none; position: fixed; inset: 0; background: rgba(37,125,224,.12); border: 3px dashed var(--series-1); z-index: 30; align-items: center; justify-content: center; font-size: 18px; }
-.empty { padding: 40px; text-align: center; color: var(--text-secondary); }
-kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; font-size: 11px; }
+.fault-banner { border-left: 3px solid var(--fault); padding: 2px 8px; }
+footer { border-top: 1px solid var(--border); display: flex; gap: 16px; align-items: center; padding: 0 14px; color: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+#tooltip { position: fixed; pointer-events: none; z-index: 20; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--control); border-radius: 5px; padding: 4px 8px; font-size: 11.5px; box-shadow: 0 2px 8px rgba(0,0,0,.14); display: none; max-width: 320px; white-space: pre-line; }
+#drop { display: none; position: fixed; inset: 0; background: rgba(36,89,166,.12); border: 2px dashed var(--accent); z-index: 30; align-items: center; justify-content: center; font-size: 16px; }
+.empty { padding: 60px 20px; text-align: center; color: var(--text-secondary); }
+@media (max-width: 900px) {
+  .run { display: block; overflow-y: auto; }
+  .centre, .side { overflow: visible; }
+  .side { border-left: 0; border-top: 1px solid var(--border); }
+}
+@media (max-width: 760px) {
+  .viz-root { grid-template-rows: auto minmax(0, 1fr) 26px; }
+  header { flex-wrap: wrap; padding: 6px 14px; } .embed header { padding-left: 14px; }
+  #step-slider { flex: 1; }
+}
 </style>
 </head>
 <body>
 <div class="viz-root" id="root">
 <header>
-  <h1>Lattice Weave <span class="muted" style="font-weight:400">viewer</span></h1>
-  <button id="first" title="First step (Home)">⏮</button>
-  <button id="prev" title="Previous step (←)">◀</button>
-  <button id="play" title="Play / pause (space)">▶</button>
-  <button id="next" title="Next step (→)">▶|</button>
-  <button id="last" title="Last step (End)">⏭</button>
-  <input type="range" id="step-slider" min="0" max="1" value="0" aria-label="Step">
-  <label>Step <input type="number" id="step-num" min="0" value="0"></label>
-  <span id="step-of" class="muted"></span>
+  <h1>Lattice Weave</h1>
+  <button id="open-btn" title="Open a schedule file">Open</button><input type="file" id="file" accept=".json,application/json" multiple hidden>
+  <button id="export" title="Save the schedule shown" disabled>Export</button>
   <span style="flex:1"></span>
-  <span id="sel-info" class="muted"></span>
-  <button id="clear-sel" title="Clear selection (Esc)">Clear selection</button>
-  <label><button id="open-btn">Open schedule…</button><input type="file" id="file" accept=".json,application/json" multiple hidden></label>
-  <button id="theme" title="Switch light / dark">Light / dark</button>
+  <button class="ic" id="first" title="Inputs (Home)" aria-label="Inputs"><svg viewBox="0 0 12 12"><path d="M2 2h1.5v8H2zM10 2v8L4 6z"/></svg></button>
+  <button class="ic" id="prev" title="Previous step (←)" aria-label="Previous step"><svg viewBox="0 0 12 12"><path d="M9 2v8L3 6z"/></svg></button>
+  <button class="ic" id="play" title="Play or pause (space)" aria-label="Play"><svg viewBox="0 0 12 12"><path id="play-shape" d="M3 1.5v9L10.5 6z"/></svg></button>
+  <button class="ic" id="next" title="Next step (→)" aria-label="Next step"><svg viewBox="0 0 12 12"><path d="M3 2v8l6-4z"/></svg></button>
+  <button class="ic" id="last" title="End state (End)" aria-label="End state"><svg viewBox="0 0 12 12"><path d="M8.5 2H10v8H8.5zM2 2v8l6-4z"/></svg></button>
+  <input type="range" id="step-slider" min="0" max="1" value="0" aria-label="Step">
+  <label class="steps">Step <input type="number" id="step-num" min="0" value="0"> <span id="step-of"></span></label>
+  <span class="seg" id="tabs" role="tablist"><button role="tab" data-tab="board">Board</button><button role="tab" data-tab="v3">3D</button><button role="tab" data-tab="diagram">ZX</button><button role="tab" data-tab="circuit">Circuit</button></span>
 </header>
-<main id="main"><div class="empty">No schedule loaded. Use <b>Open schedule…</b> or drop schedule files here (two files show side by side).<br><br>
-<span class="muted">Keys: <kbd>←</kbd> <kbd>→</kbd> step, <kbd>Home</kbd> <kbd>End</kbd>, <kbd>space</kbd> play, <kbd>Esc</kbd> clear selection.</span></div></main>
+<main id="main"><div class="empty">No schedule open</div></main>
+<footer><span id="foot-left"></span><span id="sel-info"></span><span style="flex:1"></span><span id="foot-tile"></span></footer>
 <div id="tooltip"></div>
 <div id="drop">Drop schedule files to open them</div>
 </div>
@@ -117,9 +128,10 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 
 <script>
 "use strict";
 // ---------------------------------------------------------------- state
-const S = { runs: [], step: 0, maxStep: 1, spider: null, tile: null /* {run, t} */, fault: null /* {run, index} */, playing: null };
+const S = { tab: "board", runs: [], step: 0, maxStep: 1, spider: null, tile: null /* {run, t} */, fault: null /* {run, index} */, playing: null };
 const $ = (id) => document.getElementById(id);
-const css = (name) => getComputedStyle($("root")).getPropertyValue(name).trim();
+const cssSeen = new Map(); // read once per drawing
+const css = (name) => { let v = cssSeen.get(name); if (v == null) cssSeen.set(name, (v = getComputedStyle($("root")).getPropertyValue(name).trim())); return v; };
 const SERIES = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => "--series-" + i);
 const colourOf = (v) => SERIES[v % SERIES.length];
 
@@ -186,6 +198,7 @@ function buildRun(name, sch, findings) {
     wait[0] = tp.period;
     return { pos: idx(tp.pos), period: tp.period, wait, uses: [...used.keys()].sort((x, y) => x - y) };
   });
+  const use = layers.map((L) => L.size);
   // Spacetime rows: tiles ever used, in row-major order.
   const used = new Set();
   for (const L of layers) for (const t of L.keys()) used.add(t);
@@ -200,7 +213,7 @@ function buildRun(name, sch, findings) {
     instr.get(step).push(ln);
   }
   const run = {
-    name, sch, instr, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, fromPrev, toNext, inj, injOf, stepsOf, cellsOf,
+    name, sch, instr, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, fromPrev, toNext, use, inj, injOf, stepsOf, cellsOf,
     firstStep, lastStep, realisedStep, factories, tPort, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
   };
   run.layout = layoutDiagram(run, d);
@@ -300,168 +313,171 @@ function hideTip() { tip.style.display = "none"; }
 function cellLabel(r, t, step) {
   const c = r.layers[step] && r.layers[step].get(t);
   if (!c) return "";
-  const parts = [`spider ${c.v}'s cell (${t % r.W}, ${Math.floor(t / r.W)}, ${step})${c.kind ? ", block " + c.kind : ""}`];
+  const parts = [`spider ${c.v}${r.k[c.v] % 8 ? `, phase ${phaseText(r.k[c.v])}` : ""}`];
   for (const x of r.inj[step] || []) if (x.at === t) parts.push(`${x.kind === "fix" ? "fix (S state)" : x.kind + " state"} from ${x.kind === "T" ? `T port ${x.source}` : `the S state made at (${x.from % r.W}, ${Math.floor(x.from / r.W)})`}`);
-  for (const p of r.pipes[step] || []) if (p.wire != null && (p.a === t || p.b === t)) parts.push(`wire ${p.wire}: ${p.had ? "Hadamard" : "plain"} pipe`);
+  for (const p of r.pipes[step] || []) if (p.wire != null && (p.a === t || p.b === t)) parts.push(mergeText(r, p, step));
   return parts.join("\n");
 }
 function faultLoc() { if (!S.fault) return null; const r = S.runs[S.fault.run]; return { r, f: r.findings[S.fault.index] }; }
 
 // ---------------------------------------------------------------- views
+// The type of a cell's edge: its first letter on the left and right, its
+// second on the top and bottom. Where the cell is merged that wall is open,
+// and the edge that touches is the opposite of the walls running along the
+// merge: so a plain merge joins two like edges and a Hadamard one a solid
+// edge to a dashed one.
+const flip = (k) => (k === "Z" ? "X" : "Z");
+const edgeType = (kind, upright, open) => (open ? flip((kind || "ZX")[upright ? 1 : 0]) : (kind || "ZX")[upright ? 0 : 1]);
 function drawBoard(r, view) {
-  const cv = view.board, avail = cv.parentElement.clientWidth;
-  const ts = Math.max(5, Math.min(44, Math.floor(avail / r.W), Math.floor(760 / r.H)));
-  const W = r.W, w = ts * W, h = ts * r.H, step = S.step;
-  const g = setupCanvas(cv, w, h);
-  view.ts = ts;
-  const col = { S: css("--slot"), ".": css("--lane"), "#": css("--dead"), grid: css("--grid"), sel: css("--select"), fault: css("--fault"), text: css("--text-secondary"), ink: css("--text-primary") };
-  const X = (t) => (t % W) * ts, Y = (t) => Math.floor(t / W) * ts;
-  for (let i = 0; i < r.tiles.length; i++) { g.fillStyle = col[r.tiles[i]] || col["#"]; g.fillRect(X(i), Y(i), ts, ts); }
-  g.strokeStyle = col.grid; g.lineWidth = 1; g.beginPath();
-  for (let x = 0; x <= W; x++) { g.moveTo(x * ts + 0.5, 0); g.lineTo(x * ts + 0.5, h); }
-  for (let y = 0; y <= r.H; y++) { g.moveTo(0, y * ts + 0.5); g.lineTo(w, y * ts + 0.5); }
+  // Drawn as in Litinski's "A Game of Surface Codes": patches with solid
+  // (Z) and dashed (X) edges, a blue rectangle where two are merged.
+  const cv = view.board, W = r.W, H = r.H, ox = 26, oy = 2, below = 18;
+  const fitW = (cv.parentElement.clientWidth - ox - 4) / W, fitH = Math.max(240, innerHeight * 0.5) / H;
+  const ts = Math.max(6, Math.floor(Math.min(104, fitW, Math.max(fitH, 15)))), o = ts * 0.07;
+  const step = S.step, g = setupCanvas(cv, ox + ts * W + 4, oy + ts * H + below);
+  Object.assign(view, { ts, ox, oy });
+  const ink = css("--b-ink"), patch = css("--b-patch"), merge = css("--b-merge"), muted = css("--text-secondary"), sel = css("--select");
+  const X = (t) => (t % W) * ts, Y = (t) => Math.floor(t / W) * ts, lw = Math.max(1, Math.min(3, ts * 0.034));
+  // Axes: x along the bottom, y down the side.
+  g.font = "10px Inter, system-ui, sans-serif"; g.fillStyle = muted; g.textBaseline = "middle";
+  const every = ts >= 18 ? 1 : ts >= 9 ? 2 : 5;
+  g.textAlign = "center"; for (let x = 0; x < W; x += every) g.fillText(x, ox + (x + 0.5) * ts, oy + H * ts + 11);
+  g.textAlign = "right"; for (let y = 0; y < H; y += every) g.fillText(y, ox - 7, oy + (y + 0.5) * ts);
+  g.translate(ox, oy);
+  g.save();
+  roundRect(g, 0, 0, W * ts, H * ts, Math.min(6, ts * 0.2)); g.clip();
+  g.fillStyle = css("--b-board"); g.fillRect(0, 0, W * ts, H * ts);
+  g.fillStyle = css("--b-dead"); r.tiles.forEach((k, t) => { if (k === "#") g.fillRect(X(t), Y(t), ts, ts); });
+  g.fillStyle = css("--b-magic"); for (const f of r.factories) g.fillRect(X(f.pos), Y(f.pos), ts, ts);
+  g.strokeStyle = css("--b-grid"); g.lineWidth = 1; g.beginPath();
+  for (let x = 1; x < W; x++) { g.moveTo(x * ts, 0); g.lineTo(x * ts, H * ts); }
+  for (let y = 1; y < H; y++) { g.moveTo(0, y * ts); g.lineTo(W * ts, y * ts); }
   g.stroke();
-  // T factories sit off the board, each beside its port: a lane tile on
-  // the board's edge. The port is tinted (solid: its factory is full;
-  // faint: filling) with a thick bar on its outer side, the factory's side,
-  // and labelled Tn. In a step it hands a state over it is outlined.
-  r.factories.forEach((f, i) => {
-    const t = f.pos, x = X(t), y = Y(t), cx = t % W, cy = Math.floor(t / W);
-    const wait = f.wait[step] ?? f.period;
-    const giving = (r.inj[step] || []).some((e) => e.kind === "T" && e.source === i);
-    g.globalAlpha = wait === 0 ? 0.9 : 0.35; g.fillStyle = css("--series-4"); g.fillRect(x, y, ts, ts); g.globalAlpha = 1;
-    const bar = Math.max(3, Math.round(ts * 0.16));
-    g.fillStyle = col.ink;
-    if (cy === 0) g.fillRect(x, y, ts, bar);
-    else if (cy === r.H - 1) g.fillRect(x, y + ts - bar, ts, bar);
-    else if (cx === 0) g.fillRect(x, y, bar, ts);
-    else g.fillRect(x + ts - bar, y, bar, ts);
-    if (giving) { g.strokeStyle = col.ink; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, ts - 2, ts - 2); }
-    g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = col.ink;
-    const big = Math.max(7, Math.floor(ts * 0.36));
-    g.font = `700 ${big}px system-ui`; g.fillText(`T${i}`, x + ts / 2, y + ts / 2 - (ts >= 26 ? big * 0.35 : 0));
-    if (ts >= 26) { g.font = `${Math.max(7, Math.floor(ts * 0.24))}px system-ui`; g.fillText(wait ? `in ${wait}` : "full", x + ts / 2, y + ts / 2 + big * 0.55); }
-  });
-  // Input and output tiles.
-  g.setLineDash([3, 2]); g.strokeStyle = col.text; g.lineWidth = 1;
-  for (const t of new Set([...r.inTile.keys(), ...r.outTile.keys()])) g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3);
-  g.setLineDash([]);
-  // The end state: only the output qubits, each on its tile.
-  if (atEnd()) {
-    const pad = Math.max(1, Math.round(ts * 0.1));
-    g.textAlign = "center"; g.textBaseline = "middle";
-    for (const [t, q] of r.outTile) {
-      g.fillStyle = col.ink; roundRect(g, X(t) + pad, Y(t) + pad, ts - 2 * pad, ts - 2 * pad, Math.max(2, ts * 0.15)); g.fill();
-      g.fillStyle = "#ffffff"; g.font = `600 ${Math.max(7, Math.floor(ts * 0.38))}px system-ui`; g.fillText(`q${q}`, X(t) + ts / 2, Y(t) + ts / 2);
-    }
-    return;
+  // The cells: at the start the inputs, at the end the outputs, else the step's own.
+  const ends = step === 0 ? r.inTile : ended(r) ? r.outTile : null;
+  const cells = ends ? new Map([...ends.keys()].map((t) => [t, r.layers[step === 0 ? 1 : r.N].get(t) || { v: null, kind: "ZXZ" }])) : r.layers[step];
+  const pipes = ends ? [] : r.pipes[step], inj = ends ? [] : r.inj[step];
+  const key = (a, b) => (a < b ? `${a},${b}` : `${b},${a}`), joined = new Set();
+  for (const p of pipes) if (p.wire == null) joined.add(key(p.a, p.b));
+  // Sides: 0 right, 1 left, 2 bottom, 3 top.
+  const DX = [1, -1, 0, 0], DY = [0, 0, 1, -1];
+  const J = (t, s) => { const x = (t % W) + DX[s], y = Math.floor(t / W) + DY[s]; return x >= 0 && y >= 0 && x < W && y < H && joined.has(key(t, y * W + x)); };
+  for (const [t] of cells) {
+    g.fillStyle = ends || r.fromPrev[step].has(t) || r.toNext[step].has(t) ? patch : css("--b-brief");
+    const L = J(t, 1) ? 0 : o, R = J(t, 0) ? 0 : o, U = J(t, 3) ? 0 : o, D = J(t, 2) ? 0 : o;
+    g.fillRect(X(t) + L, Y(t) + o, ts - L - R, ts - 2 * o); g.fillRect(X(t) + o, Y(t) + U, ts - 2 * o, ts - U - D);
   }
-  // Cells: a spider's colour, solid on slots, lighter on lanes.
-  const L = r.layers[step] || new Map(), pad = Math.max(1, Math.round(ts * 0.1));
-  g.textAlign = "center"; g.textBaseline = "middle";
-  // A cell joined to the step before or after (it carries on through time)
-  // is filled; a cell that exists only in this step is an outline. Ticks:
-  // a bar at the bottom edge, joined to the step before; at the top, to the step after.
-  const fromPrev = r.fromPrev[step] || new Set(), toNext = r.toNext[step] || new Set();
-  for (const [t, c] of L) {
-    const through = fromPrev.has(t) || toNext.has(t), colr = css(colourOf(c.v));
-    roundRect(g, X(t) + pad, Y(t) + pad, ts - 2 * pad, ts - 2 * pad, Math.max(2, ts * 0.15));
-    if (through) { g.globalAlpha = r.tiles[t] === "S" ? 0.95 : 0.6; g.fillStyle = colr; g.fill(); }
-    else { g.globalAlpha = 1; g.fillStyle = css("--surface-1"); g.fill(); g.strokeStyle = colr; g.lineWidth = Math.max(2, ts * 0.1); g.stroke(); }
+  const between = (a, b) => {
+    const h = Y(a) === Y(b), x = Math.max(X(a), X(b)), y = Math.max(Y(a), Y(b)), k = Math.max(o * 1.6, 1.5);
+    g.fillStyle = merge; h ? g.fillRect(x - k, y + o, 2 * k, ts - 2 * o) : g.fillRect(x + o, y - k, ts - 2 * o, 2 * k);
+  };
+  const open = new Set(); // merged sides, as "tile,side"
+  const opens = (a, b) => { const s = b === a + 1 ? 0 : b === a - 1 ? 1 : b > a ? 2 : 3; open.add(`${a},${s}`).add(`${b},${s ^ 1}`); };
+  for (const p of pipes) if (p.wire != null) { between(p.a, p.b); opens(p.a, p.b); }
+  for (const x of inj) opens(x.from, x.at);
+  const font = (k, it) => { g.font = `${it ? "italic " : ""}${Math.max(7, Math.round(ts * k))}px "Latin Modern Math", "STIX Two Text", "Times New Roman", serif`; };
+  const text = (s, x, y, k, it) => { g.fillStyle = ink; g.textAlign = "center"; g.textBaseline = "middle"; font(k, it); g.fillText(s, x, y); };
+  const sub = (n) => [...String(n)].map((c) => "₀₁₂₃₄₅₆₇₈₉"[c]).join("");
+  const edges = [];
+  // S states, each a patch of its own beside the spider that takes it.
+  for (const x of inj) {
+    if (x.kind !== "T") {
+      g.fillStyle = patch; g.fillRect(X(x.from) + o, Y(x.from) + o, ts - 2 * o, ts - 2 * o);
+      const up = Y(x.from) === Y(x.at), touch = edgeType(cells.get(x.at).kind, up, true);
+      for (let s = 0; s < 4; s++) edges.push([x.from, s, (s < 2) === up ? touch : flip(touch), -1]);
+      if (ts >= 20) text("|Y⟩", X(x.from) + ts / 2, Y(x.from) + ts / 2, 0.27, true);
+    }
+    between(x.from, x.at);
+  }
+  // Edges in one line along joined tiles, so dashes run on unbroken.
+  for (const [t, c] of cells) for (let s = 0; s < 4; s++) if (!J(t, s)) edges.push([t, s, edgeType(c.kind, s < 2, open.has(`${t},${s}`)), c.v]);
+  const lines = new Map();
+  for (const [t, s, k, v] of edges) {
+    const up = s < 2, base = up ? Y(t) : X(t), at = (up ? X(t) : Y(t)) + (s % 2 ? o : ts - o);
+    // Past a joined tile's border: on into its edge, or to the corner there.
+    const past = (d) => {
+      if (v < 0 || !J(t, d)) return -o;
+      const u = t + DX[d] + W * DY[d];
+      return J(u, s) || edgeType(cells.get(u).kind, up, open.has(`${u},${s}`)) === k ? o : 0;
+    };
+    const lo = base - past(up ? 3 : 1), hi = base + ts + past(up ? 2 : 0), id = `${s},${at},${k},${v}`;
+    if (!lines.has(id)) lines.set(id, { up, at, k, v, runs: [] });
+    lines.get(id).runs.push([lo, hi]);
+  }
+  const fl = faultLoc(), bad = fl && fl.r === r ? fl.f.at.spider : null;
+  const drawEdges = (list, colour, width) => {
+    g.strokeStyle = colour; g.lineWidth = width; g.lineCap = "butt";
+    for (const e of list) {
+      g.setLineDash(e.k === "X" ? [lw * 2.4, lw * 1.6] : []);
+      const m = [];
+      for (const q of e.runs.sort((a, b) => a[0] - b[0])) m.length && q[0] <= m[m.length - 1][1] + 0.01 ? (m[m.length - 1][1] = Math.max(q[1], m[m.length - 1][1])) : m.push([...q]);
+      // Ends run on by half the line's width, so solid corners close.
+      for (const [a, b] of m) { const z = e.k === "X" ? 0 : width / 2; g.beginPath(); e.up ? (g.moveTo(e.at, a - z), g.lineTo(e.at, b + z)) : (g.moveTo(a - z, e.at), g.lineTo(b + z, e.at)); g.stroke(); }
+    }
+    g.setLineDash([]);
+  };
+  const all = [...lines.values()], hot = (e) => e.v != null && e.v >= 0 && (e.v === S.spider || e.v === bad);
+  drawEdges(all.filter((e) => !hot(e)), ink, lw);
+  drawEdges(all.filter(hot), bad != null ? css("--fault") : sel, lw * 1.7);
+  // Labels.
+  if (ts >= 20) for (const f of r.factories) {
+    if (cells.has(f.pos)) continue;
+    const w = f.wait[Math.min(step, r.N + 1)] ?? f.period, mid = X(f.pos) + ts / 2;
+    g.globalAlpha = w ? 0.55 : 1;
+    text("|m⟩", mid, Y(f.pos) + ts * (ts >= 40 ? 0.42 : 0.5), 0.27, true); if (ts >= 40) text(w ? `in ${w}` : "ready", mid, Y(f.pos) + ts * 0.72, 0.16);
     g.globalAlpha = 1;
-    if (ts >= 14) {
-      const bw = ts * 0.4, bh = Math.max(2, ts * 0.08), bx = X(t) + (ts - bw) / 2;
-      g.fillStyle = col.ink;
-      if (toNext.has(t)) g.fillRect(bx, Y(t) + pad + 1, bw, bh);
-      if (fromPrev.has(t)) g.fillRect(bx, Y(t) + ts - pad - 1 - bh, bw, bh);
-    }
-    if (ts >= 16) { g.fillStyle = through ? "#ffffff" : col.ink; g.font = `600 ${Math.max(7, Math.floor(ts * 0.38))}px system-ui`; g.fillText(String(c.v), X(t) + ts / 2, Y(t) + ts / 2); }
-    if (S.spider === c.v) { g.strokeStyle = col.sel; g.lineWidth = 2.5; g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3); }
   }
-  // Pipes inside the step: a spider's joined cells merge into one shape
-  // across their shared edge (a gap between touching cells: not joined).
-  // A wire between two spiders is a bar across the shared edge: solid for
-  // a plain wire, dashed in the Hadamard colour for a Hadamard wire.
-  for (const p of r.pipes[step] || []) {
-    const ca = L.get(p.a), cb = L.get(p.b);
-    if (!ca || !cb) continue;
-    const ax = X(p.a), ay = Y(p.a), bx = X(p.b), by = Y(p.b), horiz = ay === by;
-    const ex = horiz ? Math.max(ax, bx) : ax, ey = horiz ? ay : Math.max(ay, by); // the shared edge's tile corner
-    if (p.wire == null) {
-      const thr = (t) => r.fromPrev[step]?.has(t) || r.toNext[step]?.has(t);
-      const fill = thr(p.a) || thr(p.b);
-      g.fillStyle = fill ? css(colourOf(ca.v)) : css("--surface-1");
-      g.globalAlpha = fill ? (r.tiles[p.a] === "S" && r.tiles[p.b] === "S" ? 0.95 : 0.6) : 1;
-      const inset = pad + Math.max(2, ts * 0.15);
-      if (horiz) g.fillRect(ex - pad - 1, ey + inset, 2 * pad + 2, ts - 2 * inset);
-      else g.fillRect(ex + inset, ey - pad - 1, ts - 2 * inset, 2 * pad + 2);
-      g.globalAlpha = 1;
-      if (!fill) { g.strokeStyle = css(colourOf(ca.v)); g.lineWidth = Math.max(2, ts * 0.1); g.beginPath();
-        if (horiz) { g.moveTo(ex - pad - 1, ey + inset); g.lineTo(ex + pad + 1, ey + inset); g.moveTo(ex - pad - 1, ey + ts - inset); g.lineTo(ex + pad + 1, ey + ts - inset); }
-        else { g.moveTo(ex + inset, ey - pad - 1); g.lineTo(ex + inset, ey + pad + 1); g.moveTo(ex + ts - inset, ey - pad - 1); g.lineTo(ex + ts - inset, ey + pad + 1); }
-        g.stroke(); }
-    } else {
-      // In the ink colour on a surface halo, so it never blends into a spider's colour.
-      const bar = () => { g.beginPath(); if (horiz) { g.moveTo(ex, ey + ts * 0.18); g.lineTo(ex, ey + ts * 0.82); } else { g.moveTo(ex + ts * 0.18, ey); g.lineTo(ex + ts * 0.82, ey); } g.stroke(); };
-      g.strokeStyle = css("--surface-1"); g.lineWidth = Math.max(5, ts * 0.24); bar();
-      g.strokeStyle = col.ink; g.lineWidth = Math.max(3, ts * 0.13);
-      g.setLineDash(p.had ? [Math.max(2, ts * 0.09), Math.max(2, ts * 0.06)] : []); bar(); g.setLineDash([]);
+  if (ts >= 13) {
+    // One label to a slot; a joined piece without a slot has one too.
+    const named = new Set(), name = (t) => { const todo = [t]; while (todo.length) { const u = todo.pop(); if (named.has(u)) continue; named.add(u); for (let s = 0; s < 4; s++) if (J(u, s)) todo.push(u + DX[s] + W * DY[s]); } };
+    for (const [t] of cells) if (r.tiles[t] === "S") name(t);
+    const qubit = ends || (step === 1 ? r.inTile : new Map());
+    for (const [t, c] of cells) {
+      if (r.tiles[t] !== "S" && !qubit.has(t)) { if (named.has(t)) continue; name(t); }
+      const x = X(t) + ts / 2, y = Y(t) + ts / 2;
+      if (!qubit.has(t)) text(c.v, x, y, ts < 28 ? 0.42 : 0.27, true);
+      else if (ts < 28) text(`q${sub(qubit.get(t))}`, x, y, 0.4, true);
+      else { const two = ts >= 44 && c.v != null; text(`|q${sub(qubit.get(t))}⟩`, x, y - (two ? ts * 0.05 : 0), 0.27, true); if (two) text(c.v, x, y + ts * 0.23, 0.15); }
     }
   }
-  // S states: made in a free lane cell beside the spider, in the step it takes them.
-  for (const x of r.inj[step] || []) if (x.kind !== "T") {
-    const t = x.from;
-    roundRect(g, X(t) + pad, Y(t) + pad, ts - 2 * pad, ts - 2 * pad, Math.max(2, ts * 0.15));
-    g.fillStyle = css("--series-3"); g.fill(); g.strokeStyle = col.ink; g.lineWidth = 1.5; g.stroke();
-    if (ts >= 14) { g.fillStyle = col.ink; g.font = `700 ${Math.max(7, Math.floor(ts * 0.4))}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(x.kind === "fix" ? "S·f" : "S", X(t) + ts / 2, Y(t) + ts / 2); }
-  }
-  // Injections: a bar across the edge the state crosses, from its port or
-  // S state cell into the spider's cell.
-  for (const x of r.inj[step] || []) {
-    const horiz = Y(x.from) === Y(x.at), ex = horiz ? Math.max(X(x.from), X(x.at)) : X(x.at), ey = horiz ? Y(x.at) : Math.max(Y(x.from), Y(x.at));
-    const bar = () => { g.beginPath(); if (horiz) { g.moveTo(ex, ey + ts * 0.15); g.lineTo(ex, ey + ts * 0.85); } else { g.moveTo(ex + ts * 0.15, ey); g.lineTo(ex + ts * 0.85, ey); } g.stroke(); };
-    g.strokeStyle = col.ink; g.lineWidth = Math.max(6, ts * 0.26); bar();
-    g.strokeStyle = x.kind === "T" ? css("--series-4") : css("--series-3"); g.lineWidth = Math.max(3, ts * 0.14); bar();
-  }
-  g.lineCap = "butt";
-  // The start: the input qubits, each on its tile, drawn as the end state
-  // draws the outputs.
-  if (step === 0) {
-    g.textAlign = "center"; g.textBaseline = "middle";
-    for (const [t, q] of r.inTile) {
-      g.fillStyle = col.ink; roundRect(g, X(t) + pad, Y(t) + pad, ts - 2 * pad, ts - 2 * pad, Math.max(2, ts * 0.15)); g.fill();
-      g.fillStyle = "#ffffff"; g.font = `600 ${Math.max(7, Math.floor(ts * 0.38))}px system-ui`; g.fillText(`q${q}`, X(t) + ts / 2, Y(t) + ts / 2);
-    }
-  }
-  if (S.tile && S.tile.run === view.ri) { g.strokeStyle = col.sel; g.lineWidth = 3; g.strokeRect(X(S.tile.t) + 1.5, Y(S.tile.t) + 1.5, ts - 3, ts - 3); }
-  // The fault's spider.
-  const fl = faultLoc();
-  if (fl && fl.r === r && fl.f.at.spider != null) {
-    g.strokeStyle = col.fault; g.lineWidth = 3;
-    for (const [t, c] of L) if (c.v === fl.f.at.spider) g.strokeRect(X(t) + 1.5, Y(t) + 1.5, ts - 3, ts - 3);
-  }
+  if (S.tile && S.tile.run === view.ri) { g.strokeStyle = sel; g.lineWidth = 1; g.strokeRect(X(S.tile.t) + 0.5, Y(S.tile.t) + 0.5, ts - 1, ts - 1); }
+  g.restore();
+  g.strokeStyle = ink; g.lineWidth = Math.max(1.5, lw * 0.8); roundRect(g, 0, 0, W * ts, H * ts, Math.min(6, ts * 0.2)); g.stroke();
 }
 
 function boardHit(r, view, e) {
   const rect = view.board.getBoundingClientRect(), ts = view.ts;
-  const x = Math.floor((e.clientX - rect.left) / ts), y = Math.floor((e.clientY - rect.top) / ts);
+  const fx = (e.clientX - rect.left - view.ox) / ts, fy = (e.clientY - rect.top - view.oy) / ts, x = Math.floor(fx), y = Math.floor(fy);
   if (x < 0 || y < 0 || x >= r.W || y >= r.H) return null;
-  const t = y * r.W + x, c = (r.layers[S.step] || new Map()).get(t);
-  return { x, y, t, spider: c ? c.v : null };
+  const t = y * r.W + x, c = ended(r) ? null : (r.layers[S.step] || new Map()).get(t);
+  // On a merge: within its rectangle, on either side of the edge.
+  let on = null;
+  if (S.step >= 1 && !ended(r)) for (const p of r.pipes[S.step]) if (p.wire != null && (p.a === t || p.b === t)) {
+    const u = p.a === t ? p.b : p.a, d = u === t + 1 ? 1 - (fx - x) : u === t - 1 ? fx - x : u > t ? 1 - (fy - y) : fy - y;
+    if (d < 0.14) on = p;
+  }
+  return { x, y, t, spider: c ? c.v : null, merge: on };
+}
+function mergeText(r, p, step) {
+  const type = (t) => edgeType(r.layers[step].get(t).kind, Math.abs(p.a - p.b) === 1, true);
+  return `${type(p.a)}⊗${type(p.b)} merge, wire ${p.wire}${p.had ? " (Hadamard)" : ""}`;
 }
 function boardTip(r, h) {
-  const kind = { S: "slot", ".": "lane", "#": "dead" }[r.tiles[h.t]] || "tile";
-  const lines = [`tile (${h.x}, ${h.y}) ${kind}${r.outTile.has(h.t) ? `, output ${r.outTile.get(h.t)}` : ""}${r.inTile.has(h.t) ? `, input ${r.inTile.get(h.t)}` : ""}`];
-  if (r.tPort.has(h.t)) { const i = r.tPort.get(h.t), f = r.factories[i], wt = f.wait[S.step] ?? f.period; lines.push(`T port ${i} (its factory is off the board, beyond this edge): ${wt ? `full in ${wt} step${wt === 1 ? "" : "s"}` : "full"} (period ${f.period})`); }
-  for (const x of r.inj[S.step] || []) if (x.kind !== "T" && x.from === h.t) lines.push(`${x.kind === "fix" ? "a fix's S state" : "an S state"} for spider ${x.spider}, made here this step`);
-  const c = cellLabel(r, h.t, S.step);
+  if (h.merge) return `${mergeText(r, h.merge, S.step)}\nspiders ${r.layers[S.step].get(h.merge.a).v} and ${r.layers[S.step].get(h.merge.b).v}`;
+  const lines = [];
+  if (S.step === 0 && r.inTile.has(h.t)) lines.push(`input q${r.inTile.get(h.t)}`);
+  if (ended(r) && r.outTile.has(h.t)) lines.push(`output q${r.outTile.get(h.t)}`);
+  if (r.tPort.has(h.t)) { const f = r.factories[r.tPort.get(h.t)], w = f.wait[Math.min(S.step, r.N + 1)] ?? f.period; lines.push(`T port ${r.tPort.get(h.t)}: ${w ? `ready in ${w}` : "ready"}`); }
+  for (const x of (ended(r) ? [] : r.inj[S.step]) || []) if (x.kind !== "T" && x.from === h.t) lines.push(`|Y⟩ state for spider ${x.spider}${x.kind === "fix" ? " (fix)" : ""}`);
+  const c = ended(r) ? "" : cellLabel(r, h.t, S.step);
   if (c) lines.push(c);
   return lines.join("\n");
 }
+const tileName = (r, h) => `Tile ${h.x}, ${h.y} · ${{ S: "slot", ".": "lane", "#": "dead" }[r.tiles[h.t]] || "tile"}`;
 
 function drawDiagram(r, view) {
   const cv = view.diagram, w = cv.parentElement.clientWidth;
-  const h = Math.max(220, Math.min(620, r.layout.maxColSize * 16 + 40));
+  const h = Math.max(320, innerHeight - 160);
   const g = setupCanvas(cv, w, h);
   // Boundary nodes sit at the left and right edges, spiders between them.
   const m = 32, bw = 34, L = r.layout;
@@ -485,7 +501,7 @@ function drawDiagram(r, view) {
     g.lineWidth = now ? 3 : sel ? 2 : 1;
     g.setLineDash(done ? [] : [3, 3]);
     g.beginPath(); g.moveTo(X(a), Y(a)); g.lineTo(X(b), Y(b)); g.stroke();
-    if (had && rad >= 4) { const mx = (X(a) + X(b)) / 2, my = (Y(a) + Y(b)) / 2; g.setLineDash([]); g.globalAlpha = 1; g.fillStyle = css("--series-1"); g.fillRect(mx - 2.5, my - 2.5, 5, 5); }
+    if (had && rad >= 4) { const mx = (X(a) + X(b)) / 2, my = (Y(a) + Y(b)) / 2; g.setLineDash([]); g.globalAlpha = 1; g.fillStyle = css("--zx-h"); g.fillRect(mx - 3, my - 3, 6, 6); }
   }
   g.setLineDash([]); g.globalAlpha = 1;
   // Boundary wires and nodes: inputs on the left, outputs on the right, in black.
@@ -498,7 +514,7 @@ function drawDiagram(r, view) {
     g.setLineDash(done ? [] : [3, 3]);
     g.beginPath(); g.moveTo(bx, by); g.lineTo(X(b.spider), Y(b.spider)); g.stroke();
     g.setLineDash([]); g.globalAlpha = 1;
-    if (b.hadamard && rad >= 4) { g.fillStyle = css("--series-1"); g.fillRect((bx + X(b.spider)) / 2 - 2.5, (by + Y(b.spider)) / 2 - 2.5, 5, 5); }
+    if (b.hadamard && rad >= 4) { g.fillStyle = css("--zx-h"); g.fillRect((bx + X(b.spider)) / 2 - 2.5, (by + Y(b.spider)) / 2 - 2.5, 5, 5); }
   }
   g.font = "10px system-ui"; g.textBaseline = "middle";
   for (const b of bnd) {
@@ -515,8 +531,8 @@ function drawDiagram(r, view) {
     g.fillStyle = st === "closed" ? css("--closed") : st === "new" ? css("--surface-1") : css("--open");
     g.fill();
     g.lineWidth = 1.2; g.strokeStyle = st === "new" ? css("--text-secondary") : st === "closing" ? css("--text-primary") : g.fillStyle; g.stroke();
-    if (r.k[v] % 2 === 1 && rad >= 4) { g.fillStyle = st === "new" ? css("--text-primary") : css("--surface-1"); g.font = `700 ${Math.round(rad * 1.2)}px system-ui`; g.fillText("T", X(v), Y(v) + 0.5); }
-    else if ((r.k[v] === 2 || r.k[v] === 6) && rad >= 4) { g.fillStyle = st === "new" ? css("--text-primary") : css("--surface-1"); g.font = `700 ${Math.round(rad * 1.2)}px system-ui`; g.fillText("S", X(v), Y(v) + 0.5); }
+    if (r.k[v] % 2 === 1 && rad >= 4) { g.fillStyle = st === "new" ? css("--text-primary") : css("--surface-1"); g.font = `700 ${Math.round(rad * 1.2)}px Inter, system-ui, sans-serif`; g.fillText("T", X(v), Y(v) + 0.5); }
+    else if ((r.k[v] === 2 || r.k[v] === 6) && rad >= 4) { g.fillStyle = st === "new" ? css("--text-primary") : css("--surface-1"); g.font = `700 ${Math.round(rad * 1.2)}px Inter, system-ui, sans-serif`; g.fillText("S", X(v), Y(v) + 0.5); }
     if (active.has(v)) { g.strokeStyle = css(colourOf(v)); g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 3, 0, 2 * Math.PI); g.stroke(); }
     if (S.spider === v) { g.strokeStyle = css("--select"); g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 6, 0, 2 * Math.PI); g.stroke(); }
   }
@@ -538,11 +554,11 @@ function drawCircuit(r, view) {
   if (!C) {
     view.circhead.textContent = "";
     view.circuit.style.display = "none";
-    view.circlegend.innerHTML = `<span class="muted">This diagram file does not include its circuit (written before circuits were embedded). Rebuild it with lattice-frontend to see it here.</span>`;
+    view.circlegend.innerHTML = `<span>This diagram file does not include its circuit</span>`;
     return;
   }
   view.circhead.textContent = `${C.nq} qubits, ${C.gates.length} gates, T count ${C.tCount}, depth ${C.cols}`;
-  const avail = view.circuit.parentElement.clientWidth - 2;
+  const avail = view.circuit.parentElement.clientWidth;
   const left = 34, right = 14, top = 14, rowH = 30;
   const colW = Math.max(22, Math.min(40, (avail - left - right) / Math.max(1, C.cols)));
   const w = Math.max(avail, left + right + C.cols * colW), h = top * 2 + (C.nq - 1) * rowH + 4;
@@ -570,10 +586,10 @@ function drawCircuit(r, view) {
     else {
       const isT = n === "t" || n === "tdg";
       for (const q of qs) {
-        roundRect(g, x - box / 2, Y(q) - box / 2, box, box, 4);
-        g.fillStyle = isT ? css("--series-2") : surf; g.fill();
-        if (!isT) { g.strokeStyle = ink; g.lineWidth = 1.5; g.stroke(); }
-        g.fillStyle = isT ? "#ffffff" : ink; g.font = `600 ${box >= 20 ? 11 : 9}px system-ui`;
+        roundRect(g, x - box / 2, Y(q) - box / 2, box, box, 2);
+        g.fillStyle = isT ? css("--b-patch") : surf; g.fill();
+        g.strokeStyle = ink; g.lineWidth = 1.2; g.stroke();
+        g.fillStyle = ink; g.font = `600 ${box >= 20 ? 11 : 9}px Inter, system-ui, sans-serif`;
         g.fillText(labels[n] || n.slice(0, 3).toUpperCase(), x, Y(q) + 0.5);
       }
     }
@@ -586,33 +602,54 @@ function circuitHit(r, view, e) {
   return C.gates.find((gt) => gt.col === c && Math.min(...gt.qubits) <= q && q <= Math.max(...gt.qubits)) || null;
 }
 
+// The charts below the board share their step axis.
+const stepAxis = (w, r) => { const left = 26, N = Math.max(r.N, 1), sx = (w - left - 4) / N; return { left, N, sx, X: (s) => left + (s - 1) * sx }; };
+function stepTicks(g, A, w, y) {
+  g.fillStyle = css("--text-secondary"); g.font = "10px Inter, system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "top";
+  const every = niceStep(A.N / Math.max(2, Math.floor((w - A.left) / 70)));
+  for (let s = every === 1 ? 1 : 0; s <= A.N; s += every) g.fillText(s || 1, A.X(s || 1) + A.sx / 2, y);
+}
 function drawSpacetime(r, view) {
-  const cv = view.st, w = cv.parentElement.clientWidth - 2;
-  const rows = r.rows.length, N = Math.max(r.N, 1);
-  const rowH = Math.max(2, Math.min(10, Math.floor(420 / Math.max(rows, 1))));
-  const left = 34, top = 6, bottom = 20, h = top + rows * rowH + bottom;
-  const g = setupCanvas(cv, w, h);
-  const sx = (w - left - 6) / N;
-  const X = (s) => left + (s - 1) * sx, Y = (row) => top + row * rowH;
+  const cv = view.st, w = cv.parentElement.clientWidth, rows = r.rows.length, A = stepAxis(w, r), { left, sx, X, N } = A;
+  const rowH = Math.max(2, Math.min(9, Math.floor(420 / Math.max(rows, 1)))), top = 3, h = top + rows * rowH + 17;
+  const g = setupCanvas(cv, w, h), Y = (row) => top + row * rowH;
   view.stGeo = { left, top, rowH, sx, rows, N };
-  view.sthead.textContent = `${rows} tiles ever used × ${r.N} steps`;
+  view.sthead.textContent = `${rows} tiles × ${r.N} steps`;
   g.fillStyle = css("--grid");
-  for (let i = 0; i < rows; i += 2) g.fillRect(left, Y(i), w - left - 6, rowH);
-  for (let s = 1; s <= r.N; s++) {
-    for (const [t, c] of r.layers[s]) {
-      const sel = S.spider === c.v;
-      g.globalAlpha = S.spider != null && !sel ? 0.3 : 1;
-      g.fillStyle = sel ? css("--select") : css(colourOf(c.v));
-      g.fillRect(X(s), Y(r.rowOf.get(t)) + 0.5, Math.max(1, sx - 0.3), Math.max(1, rowH - 1));
-    }
+  for (let i = 0; i < rows; i += 2) g.fillRect(left, Y(i), sx * N, rowH);
+  for (let s = 1; s <= r.N; s++) for (const [t, c] of r.layers[s]) {
+    const sel = S.spider === c.v;
+    g.globalAlpha = S.spider != null && !sel ? 0.25 : 0.85;
+    g.fillStyle = sel ? css("--select") : css(colourOf(c.v));
+    g.fillRect(X(s), Y(r.rowOf.get(t)) + 0.5, Math.max(1, sx - (sx > 5 ? 1 : 0.2)), Math.max(1, rowH - 1));
   }
   g.globalAlpha = 1;
-  g.fillStyle = css("--text-secondary"); g.font = "10px system-ui"; g.textAlign = "center"; g.textBaseline = "top";
-  const tickEvery = niceStep(N / Math.max(2, Math.floor((w - left) / 70)));
-  for (let s = tickEvery; s <= N; s += tickEvery) g.fillText(s, X(s) + sx / 2, top + rows * rowH + 4);
-  g.save(); g.translate(10, top + rows * rowH / 2); g.rotate(-Math.PI / 2); g.fillText("tiles", 0, 0); g.restore();
-  g.strokeStyle = css("--select"); g.lineWidth = 2;
-  if (S.step >= 1) g.strokeRect(X(S.step) + 0.5, top - 3, Math.max(2, sx - 1), rows * rowH + 6);
+  g.fillStyle = css("--text-secondary"); g.font = "8px Inter, system-ui, sans-serif"; g.textAlign = "right"; g.textBaseline = "middle";
+  const every = Math.ceil(9 / rowH);
+  r.rows.forEach((t, i) => { if (i % every === 0) g.fillText(`${t % r.W},${Math.floor(t / r.W)}`, left - 4, Y(i) + rowH / 2); });
+  stepTicks(g, A, w, top + rows * rowH + 5);
+  g.strokeStyle = css("--select"); g.lineWidth = 1.5;
+  if (S.step >= 1 && !ended(r)) g.strokeRect(X(S.step) - 0.5, top - 1.5, Math.max(2, sx), rows * rowH + 3);
+}
+function drawUse(r, view) {
+  const cv = view.use, w = cv.parentElement.clientWidth, A = stepAxis(w, r), { left, sx, X, N } = A, H = 40, top = 6;
+  const g = setupCanvas(cv, w, top + H + 17), most = Math.max(1, ...r.use);
+  view.useGeo = { left, sx, N };
+  view.usehead.textContent = `most ${most} of ${r.W * r.H}`;
+  const gap = Math.min(2, sx * 0.2), bw = Math.min(24, Math.max(0.6, sx - gap));
+  for (let s = 1; s <= r.N; s++) {
+    const bh = (r.use[s] / most) * H, x = X(s) + (sx - gap - bw) / 2;
+    g.fillStyle = S.step === s ? css("--select") : css("--use");
+    g.beginPath(); g.roundRect ? g.roundRect(x, top + H - bh, bw, bh, [Math.min(2, bw / 3), Math.min(2, bw / 3), 0, 0]) : g.rect(x, top + H - bh, bw, bh); g.fill();
+  }
+  g.fillStyle = css("--text-secondary"); g.font = "10px Inter, system-ui, sans-serif"; g.textAlign = "right"; g.textBaseline = "middle";
+  g.fillText(most, left - 6, top + 2); g.fillText(0, left - 6, top + H - 2);
+  g.fillStyle = css("--b-grid"); g.fillRect(left, top + H, sx * N, 1);
+  stepTicks(g, A, w, top + H + 5);
+}
+function useHit(view, e) {
+  const G = view.useGeo; if (!G) return null;
+  return Math.max(1, Math.min(G.N, Math.floor((e.clientX - view.use.getBoundingClientRect().left - G.left) / G.sx) + 1));
 }
 function niceStep(x) { const p = 10 ** Math.floor(Math.log10(Math.max(x, 1))); for (const m of [1, 2, 5, 10]) if (m * p >= x) return m * p; return 10 * p; }
 function spacetimeHit(r, view, e) {
@@ -625,26 +662,21 @@ function spacetimeHit(r, view, e) {
   return { step, t, spider: c ? c.v : null };
 }
 
-// The last slide is the end state, one past every run's last step.
-const atEnd = () => S.step === S.maxStep;
+// A run is over once the step is past its last: only its outputs remain.
+const ended = (r) => S.step > r.N;
 function drawStepTable(r, view) {
-  if (atEnd()) {
-    view.stepTable.innerHTML = `<p class="muted">End state: the computation is done and only the output qubits remain, after ${r.N} steps.</p><table><thead><tr><th>output</th><th>tile</th></tr></thead><tbody>` +
-      [...r.outTile].sort((a, b) => a[1] - b[1]).map(([t, q]) => `<tr><td>q${q}</td><td>(${t % r.W}, ${Math.floor(t / r.W)})</td></tr>`).join("") + "</tbody></table>";
+  view.spstep.textContent = S.step === 0 ? "inputs" : ended(r) ? "outputs" : `step ${S.step}`;
+  if (S.step === 0 || ended(r)) {
+    view.stepTable.innerHTML = `<table><thead><tr><th>qubit</th><th>tile</th></tr></thead><tbody>` +
+      [...(ended(r) ? r.outTile : r.inTile)].sort((a, b) => a[1] - b[1]).map(([t, q]) => `<tr><td>q${q}</td><td>${t % r.W}, ${Math.floor(t / r.W)}</td></tr>`).join("") + "</tbody></table>";
     return;
   }
-  if (S.step === 0) { view.stepTable.innerHTML = `<p class="muted">Inputs only.</p>`; return; }
-  const L = r.layers[S.step] || new Map(), by = new Map();
-  for (const [t, c] of L) {
-    if (!by.has(c.v)) by.set(c.v, { slots: 0, lanes: 0, wires: [], inj: [] });
-    by.get(c.v)[r.tiles[t] === "S" ? "slots" : "lanes"]++;
-  }
-  for (const p of r.pipes[S.step] || []) if (p.wire != null) { const [a] = r.wires[p.wire]; if (by.has(a)) by.get(a).wires.push(`${p.wire}${p.had ? " H" : ""}`); }
-  for (const x of r.inj[S.step] || []) if (by.has(x.spider)) by.get(x.spider).inj.push(x.kind === "fix" ? `fix S${x.source}` : `${x.kind}${x.source}`);
-  if (!by.size) { view.stepTable.innerHTML = `<p class="muted">No spider cells in step ${S.step}.</p>`; return; }
-  const ending = [...by.keys()].filter((v) => r.lastStep[v] === S.step && spiderStatus(r, v, S.step + 1) === "closed");
-  view.stepTable.innerHTML = `<table><thead><tr><th></th><th>spider</th><th class="num">slot cells</th><th class="num">lane cells</th><th>wires (H: Hadamard)</th><th>injections</th></tr></thead><tbody>` +
-    [...by.entries()].sort((a, b) => a[0] - b[0]).map(([v, x]) => `<tr><td><span class="sw" style="background:var(${colourOf(v)})"></span></td><td><a href="#" data-spider="${v}">${v}</a>${ending.includes(v) ? " <span class=\"muted\">ends</span>" : ""}</td><td class="num">${x.slots}</td><td class="num">${x.lanes}</td><td>${x.wires.join(", ")}</td><td>${x.inj.join(" ")}</td></tr>`).join("") + "</tbody></table>";
+  const by = new Map();
+  for (const [, c] of r.layers[S.step]) { if (!by.has(c.v)) by.set(c.v, { tiles: 0, wires: [], inj: [] }); by.get(c.v).tiles++; }
+  for (const p of r.pipes[S.step]) if (p.wire != null) for (const v of r.wires[p.wire].slice(0, 2)) if (by.has(v)) by.get(v).wires.push(p.wire);
+  for (const x of r.inj[S.step]) if (by.has(x.spider)) by.get(x.spider).inj.push(x.kind === "T" ? "|m⟩" : "|Y⟩");
+  view.stepTable.innerHTML = by.size ? `<table><thead><tr><th>spider</th><th>tiles</th><th>wires</th><th>states</th></tr></thead><tbody>` +
+    [...by].sort((a, b) => a[0] - b[0]).map(([v, x]) => `<tr><td><a href="#" data-spider="${v}">${v}</a></td><td>${x.tiles}</td><td>${x.wires.join(", ")}</td><td>${x.inj.join(" ")}</td></tr>`).join("") + "</tbody></table>" : `<span class="muted">None</span>`;
 }
 
 // The schedule's lattice-surgery instructions for the current step.
@@ -655,17 +687,15 @@ function drawInstructions(r, view) {
     return;
   }
   const lines = r.instr.get(S.step) || [];
-  const ops = lines.filter((ln) => ln && !ln.startsWith("#") && !/^(Input|Output) /.test(ln));
-  view.instrhead.textContent = `step ${S.step}: ${ops.length} operation${ops.length === 1 ? "" : "s"} · ${r.sch.operations ?? ""} in all`;
-  if (S.step === 0) { view.instr.innerHTML = `<p class="muted">Starts in step 1.</p>`; return; }
-  if (atEnd()) { view.instr.innerHTML = `<p class="muted">End state: no operations.</p>`; return; }
+  view.instrhead.textContent = S.step === 0 || ended(r) ? "" : `step ${S.step}`;
+  if (S.step === 0 || ended(r)) { view.instr.innerHTML = `<span class="muted">${S.step === 0 ? "None" : "End state"}</span>`; return; }
   const sel = S.spider;
   const html = lines.map((ln) => {
     const m = /^# block (\d+),(\d+),(\d+) of spider (\d+)/.exec(ln);
     if (m) return `<span class="muted">${escapeHtml(ln)}</span>` + (sel != null && +m[4] === sel ? " ◀" : "");
     return ln.startsWith("#") ? `<span class="muted">${escapeHtml(ln)}</span>` : escapeHtml(ln);
   }).join("\n");
-  view.instr.innerHTML = lines.length ? `<pre class="scroll" style="margin:0;font-size:12px;max-height:320px">${html}</pre>` : `<p class="muted">No instructions in step ${S.step}.</p>`;
+  view.instr.innerHTML = lines.length ? `<pre>${html}</pre>` : `<span class="muted">None</span>`;
 }
 
 function drawSelection(r, view) {
@@ -682,15 +712,15 @@ function drawSelection(r, view) {
       (st.length ? `, steps <a href="#" data-step="${st[0]}">${st[0]}</a>–<a href="#" data-step="${r.lastStep[v]}">${r.lastStep[v]}</a>` : "") + (inj ? `; ${inj}` : "") + ".");
     lines.push(`Cells in steps: ${st.map((s) => `<a href="#" data-step="${s}">${s}</a>`).join(" ") || "none"}`);
   }
-  view.selection.innerHTML = lines.length ? lines.map((l) => `<p style="margin:4px 0">${l}</p>`).join("") : `<p class="muted">Click a cell, a tile or a spider to follow it across steps and views.</p>`;
+  view.selection.innerHTML = lines.length ? lines.map((l) => `<p style="margin:4px 0">${l}</p>`).join("") : `<span class="muted">Click a patch</span>`;
 }
 
 function drawFindings(r, view) {
   const el = view.findings;
   if (r.findings == null) { el.style.display = "none"; return; }
   el.style.display = "";
-  if (!r.findings.length) { el.className = "card wide"; el.innerHTML = `<p class="ok-banner">Checker: no findings.</p>`; return; }
-  el.className = "card wide findings";
+  if (!r.findings.length) { el.style.display = "none"; return; }
+  el.className = "card findings";
   const fl = faultLoc();
   el.innerHTML = `<h2>Checker findings <span class="muted">${r.findings.length}</span></h2>` +
     (fl && fl.r === r ? `<div class="fault-banner"><b>${fl.f.rule}</b>: ${escapeHtml(fl.f.message)}</div>` : "") +
@@ -746,7 +776,7 @@ function drawZx(g, r, V, o) {
     g.strokeStyle = col; g.lineWidth = width; g.stroke();
   };
   const line = (p, q, col, width, a) => lines([[p, q]], col, width, a);
-  const text = (p, t, size, col) => { g.font = `600 ${size}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 3; g.strokeStyle = paper; g.strokeText(t, p[0], p[1]); g.fillStyle = col; g.fillText(t, p[0], p[1]); };
+  const text = (p, t, size, col) => { g.font = `600 ${size}px Inter, system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 3; g.strokeStyle = paper; g.strokeText(t, p[0], p[1]); g.fillStyle = col; g.fillText(t, p[0], p[1]); };
   const badge = (p, size, col, a) => { if (!a) return; g.globalAlpha = a; g.fillStyle = col; g.strokeStyle = paper; g.lineWidth = 1; g.beginPath(); g.rect(p[0] - size / 2, p[1] - size / 2, size, size); g.fill(); g.stroke(); };
   const box = Math.max(6, Math.min(13, sc * 0.22)), count = { wires: 0, states: 0 };
   f.spiders.forEach((sp, v) => lines(sp.pipes.filter(([a, c]) => on(a) && on(c)).map(([a, c]) => [at(a), at(c)]), css(colourOf(v)), thick, alpha(v)));
@@ -762,7 +792,7 @@ function drawZx(g, r, V, o) {
     if (!on(e.cell)) continue;
     const p = at(e.cell), q = at([e.from[0], e.from[1], e.cell[2]]), al = alpha(e.spider);
     line(p, q, ink, Math.max(1.5, thick * 0.6), al);
-    badge(q, box * 1.35, css(e.kind === "T" ? "--series-4" : "--series-3"), al);
+    badge(q, box * 1.35, css(e.kind === "T" ? "--r-t" : "--r-s"), al);
     if (al) text(q, e.kind === "T" ? "T" : "S", Math.max(8, box), ink);
     count.states++;
   }
@@ -788,7 +818,7 @@ function drawZx(g, r, V, o) {
     const v = n.v.spider;
     g.globalAlpha = n.a; g.beginPath(); g.arc(n.p[0], n.p[1], rad, 0, 2 * Math.PI);
     g.fillStyle = paper; g.fill(); g.strokeStyle = v === sel ? css("--select") : css(colourOf(v)); g.lineWidth = v === sel ? 4 : 2.5; g.stroke();
-    if (rad >= 7) { g.fillStyle = ink; g.font = `600 ${Math.round(rad * (v > 99 ? 0.75 : 1))}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(v, n.p[0], n.p[1]); }
+    if (rad >= 7) { g.fillStyle = ink; g.font = `600 ${Math.round(rad * (v > 99 ? 0.75 : 1))}px Inter, system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(v, n.p[0], n.p[1]); }
     if (r.k[v] % 8 && rad >= 7) text([n.p[0] + rad + 12, n.p[1] - rad], phaseText(r.k[v]), 11, ink);
   }
   g.globalAlpha = 1;
@@ -826,7 +856,7 @@ const NBR_ALPHA = 0.28;
 
 function draw3d(r, view) {
   const V = build3d(r), cv = view.v3, cam = view.cam;
-  const w = Math.max(240, cv.parentElement.clientWidth - 2), h = Math.round(Math.min(620, Math.max(320, w * 0.6)));
+  const w = Math.max(240, cv.parentElement.clientWidth - 2), h = Math.max(320, innerHeight - 190);
   const out = setupCanvas(cv, w, h);
   const W = r.W, H = r.H, N = Math.max(1, r.N);
   const sel = S.spider != null && S.spider < r.n ? S.spider : null;
@@ -844,7 +874,7 @@ function draw3d(r, view) {
   const proj = (X, T, Y) => { const p = rot(X - cx0, T - ct0, Y - cy0); return [ox + p[0] * sc, oy - p[1] * sc, p[2]]; };
   view.v3head.textContent = `steps ${t0}–${t1} of ${r.N}`;
   const zx = view.zx.checked;
-  const key = [w, h, window.devicePixelRatio, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, ghost, colour, zx, css("--patch")].join("|");
+  const key = [w, h, window.devicePixelRatio, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, ghost, colour, zx, css("--surface-0")].join("|");
   let C = view.v3cache && view.v3cache.key === key ? view.v3cache : null;
   if (!C) {
     const off = document.createElement("canvas"), dpr = window.devicePixelRatio || 1;
@@ -855,9 +885,9 @@ function draw3d(r, view) {
     const tileCol = { S: css("--slot"), ".": css("--lane"), "#": css("--dead") };
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const t = y * W + x;
-      quad([proj(x + 0.04, 0, y + 0.04), proj(x + 0.96, 0, y + 0.04), proj(x + 0.96, 0, y + 0.96), proj(x + 0.04, 0, y + 0.96)], r.tPort.has(t) ? css("--series-4") : tileCol[r.tiles[t]] || tileCol["#"]);
+      quad([proj(x + 0.04, 0, y + 0.04), proj(x + 0.96, 0, y + 0.04), proj(x + 0.96, 0, y + 0.96), proj(x + 0.04, 0, y + 0.96)], r.tPort.has(t) ? css("--b-magic") : tileCol[r.tiles[t]] || tileCol["#"]);
     }
-    const roleCol = { T: css("--series-4"), S: css("--series-3"), fix: css("--series-3"), input: css("--series-1"), output: css("--series-7"), wire: css("--series-5"), "": css("--patch") };
+    const roleCol = { T: css("--r-t"), S: css("--r-s"), fix: css("--r-s"), input: css("--r-in"), output: css("--r-out"), wire: css("--r-wire"), "": css("--r-patch") };
     const list = [];
     for (const v of V.vox) {
       if (v.z > t1 || v.z < t0) continue;
@@ -917,12 +947,12 @@ function draw3d(r, view) {
     for (const b of solid) b.hull = convexHull(Array.from({ length: 8 }, (_, i) => corner(b, i)));
     const sw = (c, t) => `<span><i class="sw" style="background:${c}"></i>${t}</span>`;
     let leg = sel != null
-      ? sw("var(--select)", `spider ${sel}`) + `<span><i class="sw" style="background:var(--series-1);opacity:${NBR_ALPHA + 0.15}"></i>its neighbours, see-through (one wire pipe to each)</span>` + (ghost ? "<span>faint: the rest</span>" : "")
+      ? sw("var(--select)", `spider ${sel}`) + `<span><i class="sw" style="background:var(--series-1);opacity:${NBR_ALPHA + 0.15}"></i>its neighbours</span>` + ""
       : colour === "role"
-        ? sw("var(--patch)", "spider cell") + sw("var(--series-5)", "wire end") + sw("var(--series-4)", "T injection, T port") + sw("var(--series-3)", "S or fix injection") + sw("var(--series-1)", "input") + sw("var(--series-7)", "output")
-        : "<span>one colour per spider (as on the board)</span>";
-    if (zx) leg = `<span><i class="sw" style="border:2px solid var(--series-1);border-radius:50%"></i>spider</span><span><i class="sw line" style="background:var(--series-1)"></i>its cells</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire</span>` + sw("var(--zx-h)", "Hadamard") + sw("var(--series-4)", "T state") + sw("var(--series-3)", "S state");
-    leg += `<span class="muted">${solid.length.toLocaleString()} blocks${faintMany ? "; too many to draw the rest faintly" : ""} · drag to turn, wheel to zoom, click a block to select its spider</span>`;
+        ? sw("var(--r-patch)", "patch") + sw("var(--r-wire)", "merge") + sw("var(--r-t)", "T state") + sw("var(--r-s)", "S state") + sw("var(--r-in)", "input") + sw("var(--r-out)", "output")
+        : "";
+    if (zx) leg = `<span><i class="sw" style="border:2px solid var(--series-1);border-radius:50%"></i>spider</span><span><i class="sw line" style="background:var(--series-1)"></i>its cells</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire</span>` + sw("var(--zx-h)", "Hadamard") + sw("var(--r-t)", "T state") + sw("var(--r-s)", "S state");
+    if (faintMany) leg += "<span>too many blocks to draw the rest faintly</span>";
     Object.assign(C, { solid, leg, dia, a0, a1, t0, t1 });
     view.v3cache = C;
   }
@@ -970,41 +1000,53 @@ function wire3d(r, view) {
 // ---------------------------------------------------------------- page
 const views = [];
 
+function resultRows(r) {
+  const n = (x) => Number(x).toLocaleString(), T = r.factories.length, mean = r.use.reduce((a, b) => a + b, 0) / Math.max(1, r.N * r.W * r.H);
+  return [["Volume with factories", n(r.sch.volume ?? 0)], ["Volume of the board", n(r.W * r.H * r.N)], ["Steps", n(r.N)], ["Spiders, wires", `${n(r.n)}, ${n(r.wires.length)}`],
+    ["T states used", n(r.sch.injections.filter((e) => e.kind === "T").length)], ["T factories", T ? `${T}, every ${r.factories[0].period} steps` : "0"], ["Mean tiles in use", `${Math.round(100 * mean)}%`]];
+}
 function buildViews() {
   const main = $("main");
   main.innerHTML = "";
   views.length = 0;
+  main.classList.toggle("two", S.runs.length > 1);
   main.style.gridTemplateColumns = `repeat(${Math.max(1, S.runs.length)}, minmax(0, 1fr))`;
   S.runs.forEach((r, ri) => {
     const col = document.createElement("section");
     col.className = "run";
-    const T = r.factories.length;
-    col.innerHTML = `
-      <div class="card wide"><p class="run-title">${escapeHtml(r.name)}</p><span class="muted">${r.W}×${r.H} board, ${r.n} spiders, ${r.wires.length} wires, ${r.N} steps, volume ${(r.sch.volume ?? 0).toLocaleString()}, ${T} T factor${T === 1 ? "y" : "ies"}${T ? ` (period ${r.factories[0].period})` : ""}</span></div>
-      <div class="card wide" data-k="findings"></div>
-      <div class="card wide"><h2>Board <span class="muted">step <span data-k="bstep"></span></span></h2><div style="overflow:auto"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--series-1)"></i>carries on in time</span><span><i class="sw" style="border:2px solid var(--series-1)"></i>this step only</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span><i class="sw line" style="background:repeating-linear-gradient(90deg,var(--text-primary) 0 4px,transparent 4px 6px)"></i>Hadamard wire</span><span><i class="sw" style="background:var(--series-4)"></i>T port</span><span><i class="sw" style="background:var(--series-3);border:1px solid var(--text-primary)"></i>S state</span><span>dashed: input or output tile</span></div>
-        <div data-k="steptable" style="margin-top:8px"></div></div>
-      <div class="card wide"><h2>3D volume <span class="muted" data-k="v3head"></span></h2>
+    const dot = (c, more = "") => `<i class="sw" style="border-radius:50%;background:${c};${more}"></i>`;
+    col.innerHTML = `<p class="run-title">${escapeHtml(r.name)}</p>
+      <div class="centre">
+      <div data-pane="board">
+        <div class="card"><h2>Board <span class="muted"><span data-k="bstep"></span></span></h2><div class="scroll"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
+          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch</span><span><i class="sw" style="background:var(--b-brief)"></i>this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>magic state port</span></div></div>
+        <div class="card"><h2>Spacetime <span class="muted" data-k="sthead"></span></h2><div><canvas data-k="st" aria-label="Tile use over time"></canvas></div></div>
+        <div class="card"><h2>Tiles in use <span class="muted" data-k="usehead"></span></h2><div><canvas data-k="use" aria-label="Number of tiles in use in each step"></canvas></div></div>
+      </div>
+      <div data-pane="v3" class="card"><h2>3D volume <span class="muted" data-k="v3head"></span></h2>
         <div class="bar3"><label>Colour <select data-k="colour"><option value="spider">by spider</option><option value="role">by role</option></select></label>
         <label><input type="checkbox" data-k="zx"> ZX diagram</label>
-        <label><input type="checkbox" data-k="follow" checked> build up to the current step</label>
-        <label><input type="checkbox" data-k="focus" checked> selected spider's steps only</label>
-        <label><input type="checkbox" data-k="ghost" checked> the rest faintly</label>
+        <label><input type="checkbox" data-k="follow" checked> up to this step</label>
+        <label><input type="checkbox" data-k="focus" checked> selected spider's steps</label>
+        <label><input type="checkbox" data-k="ghost" checked> rest faintly</label>
         <button data-k="reset">Reset view</button></div>
-        <canvas class="v3" data-k="v3" aria-label="The volume in 3D"></canvas><div class="legend" data-k="v3legend"></div></div>
-      <div class="card wide"><h2>Schedule <span class="muted" data-k="instrhead"></span></h2><div data-k="instr"></div></div>
-      <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
-      <div class="card"><h2>Diagram <span class="muted">running · done · not started</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
-        <div class="legend"><span><i class="sw" style="background:var(--text-primary);border-radius:50%;width:8px;height:8px"></i>input / output</span><span><i class="sw" style="background:var(--surface-1);border:1px solid var(--text-secondary);border-radius:50%"></i>not started</span><span><i class="sw" style="background:var(--open);border-radius:50%"></i>started</span><span><i class="sw" style="background:var(--closed);border-radius:50%"></i>ended</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire made</span><span><i class="sw" style="background:var(--series-1);width:6px;height:6px"></i>Hadamard</span><span>ring: has cells this step</span></div></div>
-      <div class="card wide"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div style="overflow:auto"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
-        <div class="legend" data-k="circlegend"><span><i class="sw" style="background:var(--series-2)"></i>T / T† gate</span><span><i class="sw" style="border:1.5px solid var(--text-primary)"></i>other single-qubit gate</span><span>● control, ⊕ target</span><span class="muted">The circuit as given to the front end; the diagram above is its simplified form.</span></div></div>
-      <div class="card wide"><h2>Spacetime <span class="muted" data-k="sthead">tiles × steps</span></h2><div class="scroll"><canvas data-k="st" aria-label="Tile use over time"></canvas></div>
-        <div class="legend"><span>each row a tile, each column a step, coloured by the spider owning the cell</span></div></div>`;
+        <div><canvas class="v3" data-k="v3" aria-label="The volume in 3D"></canvas></div><div class="legend" data-k="v3legend"></div></div>
+      <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
+        <div class="legend"><span>${dot("var(--text-primary)")}input, output</span><span>${dot("var(--surface-1)", "border:1px solid var(--text-secondary)")}not started</span><span>${dot("var(--open)")}started</span><span>${dot("var(--closed)")}ended</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire made</span><span><i class="sw" style="background:var(--zx-h);width:7px;height:7px"></i>Hadamard</span><span>ring: in this step</span></div></div>
+      <div data-pane="circuit" class="card"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div class="scroll"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
+        <div class="legend" data-k="circlegend"></div></div>
+      </div>
+      <div class="side">
+        <div class="card" data-k="findings"></div>
+        <div class="card"><h2>Result</h2><table class="result">${resultRows(r).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table></div>
+        <div class="card"><h2>Selection</h2><div data-k="selection"></div></div>
+        <div class="card"><h2>Spiders <span class="muted" data-k="spstep"></span></h2><div data-k="steptable"></div></div>
+        <div class="card"><h2>Instructions <span class="muted" data-k="instrhead"></span></h2><div data-k="instr"></div></div>
+      </div>`;
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
-    const view = { ri, col, circuit: q("circuit"), circhead: q("circhead"), circlegend: q("circlegend"), sthead: q("sthead"), board: q("board"), diagram: q("diagram"), st: q("st"), selection: q("selection"), findings: q("findings"), stepTable: q("steptable"), bstep: q("bstep"), instr: q("instr"), instrhead: q("instrhead"),
-      v3: q("v3"), v3head: q("v3head"), v3legend: q("v3legend"), colour: q("colour"), follow: q("follow"), focus: q("focus"), zx: q("zx"), ghost: q("ghost"), reset: q("reset"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
+    const view = { ri, col, stepTable: q("steptable"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
+    for (const k of ["circuit", "circhead", "circlegend", "sthead", "board", "diagram", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
     views.push(view);
     wireView(r, view);
     wire3d(r, view);
@@ -1013,8 +1055,8 @@ function buildViews() {
 
 function wireView(r, view) {
   const pick = (t, spider) => { S.tile = t != null ? { run: view.ri, t } : null; S.spider = spider; render(); };
-  view.board.addEventListener("mousemove", (e) => { const h = boardHit(r, view, e); showTip(e, h && boardTip(r, h)); });
-  view.board.addEventListener("mouseleave", hideTip);
+  view.board.addEventListener("mousemove", (e) => { const h = boardHit(r, view, e); showTip(e, h && boardTip(r, h)); $("foot-tile").textContent = h ? tileName(r, h) : ""; });
+  view.board.addEventListener("mouseleave", () => { hideTip(); $("foot-tile").textContent = ""; });
   view.board.addEventListener("click", (e) => { const h = boardHit(r, view, e); if (h) pick(h.t, h.spider); });
   view.diagram.addEventListener("mousemove", (e) => { const v = diagramHit(r, view, e); showTip(e, v != null && spiderTip(r, v)); });
   view.diagram.addEventListener("mouseleave", hideTip);
@@ -1024,6 +1066,9 @@ function wireView(r, view) {
   view.st.addEventListener("mousemove", (e) => { const h = spacetimeHit(r, view, e); showTip(e, h && (h.t != null && h.spider != null ? `step ${h.step}\n` + cellLabel(r, h.t, h.step) : `step ${h.step}`)); });
   view.st.addEventListener("mouseleave", hideTip);
   view.st.addEventListener("click", (e) => { const h = spacetimeHit(r, view, e); if (!h) return; S.step = h.step; if (h.t != null) pick(h.t, h.spider); else render(); });
+  view.use.addEventListener("mousemove", (e) => { const s = useHit(view, e); showTip(e, s && `step ${s}\n${r.use[s]} of ${r.W * r.H} tiles`); });
+  view.use.addEventListener("mouseleave", hideTip);
+  view.use.addEventListener("click", (e) => { const s = useHit(view, e); if (s) { S.step = s; render(); } });
   view.col.addEventListener("click", (e) => {
     const a = e.target.closest("[data-spider],[data-step],[data-finding]");
     if (!a) return;
@@ -1051,13 +1096,22 @@ function renderNow() {
   S.step = Math.max(0, Math.min(S.maxStep, S.step | 0));
   $("step-slider").max = S.maxStep; $("step-slider").value = S.step;
   $("step-num").max = S.maxStep; $("step-num").value = S.step;
-  $("step-of").textContent = `of ${S.maxStep}`;
-  $("sel-info").textContent = S.spider != null ? `spider ${S.spider} selected` : "";
+  cssSeen.clear();
+  $("step-num").value = Math.min(S.step, S.maxStep - 1);
+  $("step-of").textContent = !S.runs.length ? "" : `of ${S.maxStep - 1}${S.step === 0 ? ", start" : S.step === S.maxStep ? ", end" : ""}`;
+  $("sel-info").textContent = S.spider != null ? `Spider ${S.spider} selected` : "";
+  document.querySelectorAll("#tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === S.tab); b.setAttribute("aria-selected", b.dataset.tab === S.tab); });
   S.runs.forEach((r, i) => {
     const v = views[i];
     if (!v) return;
-    v.bstep.textContent = S.step === 0 ? "0: start (empty board, inputs initialised)" : atEnd() ? `${S.step}: end state (outputs only)` : S.step > r.N && r.N > 0 ? `${S.step} (after the end of this run)` : S.step;
-    drawFindings(r, v); drawBoard(r, v); drawStepTable(r, v); drawInstructions(r, v); drawSelection(r, v); drawDiagram(r, v); drawCircuit(r, v); drawSpacetime(r, v); draw3d(r, v);
+    v.col.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== S.tab; });
+    v.bstep.textContent = `${S.step === 0 ? "Inputs · " : ended(r) ? "End state · " : ""}${r.W} × ${r.H} tiles`;
+    drawFindings(r, v); drawStepTable(r, v); drawInstructions(r, v); drawSelection(r, v);
+    // Only the open tab is drawn.
+    if (S.tab === "board") { drawBoard(r, v); drawSpacetime(r, v); drawUse(r, v); }
+    if (S.tab === "v3") draw3d(r, v);
+    if (S.tab === "diagram") drawDiagram(r, v);
+    if (S.tab === "circuit") drawCircuit(r, v);
   });
 }
 
@@ -1065,6 +1119,8 @@ function setRuns(list) {
   S.runs = list.map((x) => buildRun(x.name, x.schedule, x.findings ?? null));
   S.maxStep = Math.max(1, ...S.runs.map((r) => r.N)) + 1;
   S.step = 0; S.spider = null; S.tile = null; S.fault = null;
+  $("export").disabled = false;
+  $("foot-left").textContent = S.runs.map((r) => r.name).join("  vs  ");
   buildViews();
   const ri = S.runs.findIndex((r) => r.findings && r.findings.length);
   if (ri >= 0) gotoFinding(ri, 0); else render();
@@ -1092,21 +1148,32 @@ $("prev").onclick = () => { S.step--; render(); };
 $("next").onclick = () => { S.step++; render(); };
 $("step-slider").oninput = (e) => { S.step = +e.target.value; render(); };
 $("step-num").onchange = (e) => { S.step = +e.target.value; render(); };
-$("clear-sel").onclick = () => { S.spider = null; S.tile = null; S.fault = null; render(); };
 function togglePlay() {
-  if (S.playing) { clearInterval(S.playing); S.playing = null; $("play").textContent = "▶"; return; }
+  if (S.playing) { clearInterval(S.playing); S.playing = null; $("play-shape").setAttribute("d", "M3 1.5v9L10.5 6z"); return; }
   if (S.step >= S.maxStep) S.step = 0;
-  $("play").textContent = "⏸";
+  $("play-shape").setAttribute("d", "M2.5 2h2.5v8H2.5zM7 2h2.5v8H7z");
   S.playing = setInterval(() => { if (S.step >= S.maxStep) return togglePlay(); S.step++; render(); }, 220);
 }
 $("play").onclick = togglePlay;
-$("open-btn").onclick = () => $("file").click();
-$("file").onchange = (e) => loadFiles(e.target.files);
-$("theme").onclick = () => {
-  const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-  document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
-  render();
+// Inside the GUI page (same origin), Open goes to its list of schedules.
+let host = null;
+try { if (parent !== window && parent.latticeOpen) host = parent; } catch { /* another site's frame */ }
+document.documentElement.classList.toggle("embed", !!host);
+const keep = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* not kept */ } } };
+const tabs = [...document.querySelectorAll("#tabs button")].map((b) => b.dataset.tab);
+const showTab = (t) => { S.tab = t; if (host) keep.set("lattice-tab", t); render(); };
+if (host && tabs.includes(keep.get("lattice-tab"))) S.tab = keep.get("lattice-tab");
+$("tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) { b.blur(); showTab(b.dataset.tab); } };
+$("open-btn").onclick = () => (host ? host.latticeOpen() : $("file").click());
+$("export").onclick = () => {
+  for (const r of S.runs) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(r.sch)], { type: "application/json" }));
+    a.download = `${r.name.replace(/[^\w.-]+/g, "_")}.schedule.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
 };
+$("file").onchange = (e) => loadFiles(e.target.files);
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
   const k = e.key;
@@ -1123,8 +1190,8 @@ addEventListener("drop", (e) => { e.preventDefault(); $("drop").style.display = 
 
 // Embedded data from `weave viz`.
 const embedded = JSON.parse($("lattice-data").textContent);
-if (embedded && embedded.runs && embedded.runs.length) setRuns(embedded.runs);
-window.__lattice = { S, views, render: renderNow, gotoFinding };
+if (embedded && embedded.runs && embedded.runs.length) setRuns(embedded.runs); else render();
+window.__lattice = { S, views, render: renderNow, gotoFinding, showTab };
 </script>
 </body>
 </html>

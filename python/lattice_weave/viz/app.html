@@ -8,118 +8,91 @@
 <style>
 :root {
   color-scheme: light;
-  --paper: #ffffff; --panel: #ffffff; --ink: #1c1b22; --ink-2: #5f5d68; --ink-3: #8d8a95;
-  --rule: #e2e2e7; --field: #ffffff;
-  --accent: #4338ca; --accent-ink: #ffffff; --accent-soft: #e0e0fb;
-  --thread: #d97706;
-  --good: #047857; --bad: #c2410c; --warn: #a16207;
-  --shadow: 0 1px 2px rgba(28,27,34,.06), 0 4px 16px rgba(28,27,34,.06);
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --paper: #121118; --panel: #1a1922; --ink: #ecebf2; --ink-2: #a9a7b4; --ink-3: #75737f;
-    --rule: #2c2a36; --field: #15141c;
-    --accent: #818cf8; --accent-ink: #14132b; --accent-soft: #2a2a55;
-    --thread: #fbbf24;
-    --good: #34d399; --bad: #fb923c; --warn: #facc15;
-    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
-  }
+  --paper: #ffffff; --ink: #1b1d22; --ink-2: #636975; --rule: #e6e8ec; --control: #dfe2e7; --soft: #f1f3f5;
+  --accent: #2459a6; --accent-ink: #ffffff; --good: #2e9e6b; --bad: #c2410c;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
-body { font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--paper); color: var(--ink);
-       display: grid; grid-template-columns: 352px 1fr; }
-aside { background: var(--panel); border-right: 1px solid var(--rule); overflow-y: auto; height: 100vh; }
-.brand { display: flex; gap: 10px; align-items: center; padding: 16px 16px 12px; }
-.brand svg { flex: none; }
-.brand h1 { font-size: 17px; letter-spacing: -.01em; margin: 0; font-weight: 650; }
-section { border-top: 1px solid var(--rule); padding: 12px 16px 14px; }
-section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-2); margin: 0 0 8px; font-weight: 650;
-             display: flex; align-items: center; gap: 8px; }
-section h2 .n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px;
-                background: var(--accent-soft); color: var(--accent); font-size: 11px; letter-spacing: 0; }
-label { display: block; margin: 8px 0 3px; color: var(--ink-2); font-size: 12px; }
-label.check { display: flex; gap: 6px; align-items: center; color: var(--ink); }
+body { font: 12px/1.4 Inter, "Segoe UI", system-ui, -apple-system, sans-serif; background: var(--paper); color: var(--ink); -webkit-font-smoothing: antialiased;
+       display: grid; grid-template-columns: 264px minmax(0, 1fr); }
+aside { background: var(--paper); height: 100vh; display: grid; grid-template-rows: 40px minmax(0, 1fr) auto; min-width: 0; }
+.brand { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 14px; border-bottom: 1px solid var(--rule); }
+h1 { font-size: 13px; margin: 0; font-weight: 600; }
+.list { overflow-y: auto; border-right: 1px solid var(--rule); }
+h2 { font-size: 11.5px; font-weight: 600; margin: 0; padding: 9px 14px 5px; display: flex; justify-content: space-between; }
+h2 span { font-weight: 400; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 input, select, textarea, button { font: inherit; color: inherit; }
-input[type=number], input[type=text], select, textarea { width: 100%; background: var(--field); border: 1px solid var(--rule); border-radius: 7px; padding: 5px 7px; }
+input[type=number], input[type=text], select, textarea { width: 100%; background: var(--paper); border: 1px solid var(--control); border-radius: 5px; padding: 2px 6px; height: 24px; }
 input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-textarea { height: 96px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; resize: vertical; }
-.row { display: flex; gap: 8px; } .row > * { flex: 1; min-width: 0; }
-button { background: var(--field); border: 1px solid var(--rule); border-radius: 7px; padding: 5px 11px; cursor: pointer; margin-top: 8px; }
-button:hover { border-color: var(--ink-3); }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+input[type=checkbox] { accent-color: var(--accent); margin: 0; }
+input[type=file] { width: 100%; font-size: 11px; }
+textarea { height: 110px; font: 10.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; resize: vertical; }
+button { height: 24px; background: var(--paper); border: 1px solid var(--control); border-radius: 5px; padding: 0 8px; cursor: pointer; white-space: nowrap; }
+button:hover { border-color: var(--ink-2); }
+button.primary { height: 26px; border-radius: 6px; padding: 0 12px; background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; min-width: 82px; }
 button.primary:hover { filter: brightness(1.08); }
-button:disabled { opacity: .55; cursor: default; }
-.seg { display: flex; background: var(--field); border: 1px solid var(--rule); border-radius: 8px; padding: 2px; gap: 2px; margin-bottom: 8px; }
-.seg button { margin: 0; flex: 1 1 auto; white-space: nowrap; padding: 3px 6px; font-size: 12px; border: 0; background: transparent; border-radius: 6px; color: var(--ink-2); }
-.seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.pane { display: none; } .pane.on { display: block; }
-.info { margin-top: 8px; font-size: 12px; color: var(--ink-2); }
-.info b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-.ok { color: var(--good); } .err { color: var(--bad); } .warn { color: var(--warn); }
-.runs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.runs li { border: 1px solid var(--rule); border-radius: 9px; padding: 7px 9px; display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: start; }
-.runs li.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
-.runs .name { cursor: pointer; overflow-wrap: anywhere; font-weight: 600; }
-.runs .name small { color: var(--ink-2); display: block; font-weight: 400; margin-top: 2px; }
-.runs .acts { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
-.runs .acts div { display: flex; gap: 3px; }
-.runs .acts button { margin: 0; padding: 1px 7px; font-size: 11px; }
-.runs input[type=checkbox] { margin-top: 3px; accent-color: var(--accent); }
-.runs .acts small.dl { font-size: 11px; color: var(--ink-3); }
-.badge { display: inline-block; border-radius: 9px; padding: 0 7px; font-size: 11px; border: 1px solid currentColor; white-space: nowrap; }
-.empty-runs { color: var(--ink-2); font-size: 12px; }
-main { height: 100vh; display: flex; flex-direction: column; min-width: 0; }
-main .bar { background: var(--panel); border-bottom: 1px solid var(--rule); padding: 7px 14px; display: flex; gap: 12px; align-items: center; min-height: 44px; }
-main .bar span { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-main .bar .seg { margin: 0; flex: none; }
-main .bar .seg button { padding: 3px 12px; white-space: nowrap; }
-main .bar a { color: var(--accent); margin-left: auto; white-space: nowrap; }
-iframe { flex: 1; border: 0; width: 100%; background: var(--paper); }
-.chip { margin-left: auto; font-size: 10px; letter-spacing: .04em; border-radius: 9px; padding: 0 7px; text-transform: none; font-weight: 600; }
-.chip:empty { display: none; }
-.chip.running, .chip.waiting { color: var(--accent); background: var(--accent-soft); }
-.chip.done { color: var(--good); border: 1px solid currentColor; }
-.chip.skipped { color: var(--ink-3); border: 1px solid currentColor; }
-.chip.error { color: var(--bad); border: 1px solid currentColor; }
-section.step.active { background: color-mix(in srgb, var(--accent) 5%, transparent); }
-.prog { margin-top: 6px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.prog:empty { display: none; }
-details { margin-top: 8px; }
-details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; }
-details[open] summary { margin-bottom: 4px; }
-.weights { display: grid; grid-template-columns: 1fr 96px; gap: 5px 8px; align-items: center; margin-top: 8px; }
-.weights label { margin: 0; }
-.seed { display: flex; gap: 6px; align-items: center; } .seed input { flex: 1; min-width: 90px; }
-.seed button.dice { margin: 0; padding: 3px 7px; font-size: 11px; white-space: nowrap; flex: none; }
-#status { position: fixed; right: 16px; bottom: 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px;
-          padding: 9px 13px; max-width: 460px; box-shadow: var(--shadow); display: none; white-space: pre-wrap; }
-#status.err { border-color: var(--bad); }
+button:disabled { opacity: .6; cursor: default; }
+/* A step: its state, its name, its setting; its result below, and the
+   setting's own options when the name is clicked. */
+.step { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; gap: 0 10px; align-items: center; padding: 3px 14px 4px; }
+.step > select { width: auto; max-width: 128px; color: var(--ink); }
+.name { grid-column: 2; height: 24px; border: 0; padding: 0; background: none; text-align: left; }
+button.name::after { content: "›"; display: inline-block; margin-left: 6px; color: var(--ink-2); transition: transform .12s; }
+.step.open button.name::after { transform: rotate(90deg); }
+.chip { width: 6px; height: 6px; border-radius: 50%; background: var(--control); }
+.chip.running, .chip.waiting { background: var(--accent); }
+.chip.running { animation: pulse 1s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .chip.running { animation: none; } }
+.chip.done { background: var(--good); } .chip.error { background: var(--bad); }
+.chip.skipped { background: none; border: 1px solid var(--ink-2); }
+.prog { grid-column: 2 / 4; color: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.chip.error ~ .prog { color: var(--bad); }
+.opts { grid-column: 2 / 4; display: none; gap: 6px; padding: 5px 0 6px; }
+.step.open .opts { display: grid; }
+.opts > div:not([hidden]):not(.weights):not(.row) { display: grid; gap: 6px; }
+.pane { display: none !important; } .pane.on { display: grid !important; }
+.f { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 8px; align-items: center; }
+.f > label { color: var(--ink-2); font-size: 11.5px; } .f > input:nth-of-type(n+2) { grid-column: 2; }
+label.check { display: flex; gap: 6px; align-items: center; }
+.seed { display: flex; gap: 6px; } .seed input { flex: 1; min-width: 84px; }
+.weights { display: grid; grid-template-columns: minmax(0, 1fr) 76px; gap: 4px 8px; align-items: center; } .weights[hidden] { display: none; }
+.weights label { color: var(--ink-2); font-size: 11px; }
+.schedules { border-top: 1px solid var(--rule); margin-top: 6px; padding-bottom: 8px; }
+.runs { list-style: none; margin: 0; padding: 0; }
+.runs li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 8px; padding: 4px 14px; align-items: center; }
+.runs li.sel { background: var(--soft); }
+.runs .name { height: auto; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runs .vol { font-variant-numeric: tabular-nums; font-weight: 500; }
+.runs small { grid-column: 2 / 4; color: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.runs .acts { grid-column: 2 / 4; display: none; gap: 4px; padding: 3px 0; }
+.runs li.sel .acts, .runs li:hover .acts, .runs li:focus-within .acts { display: flex; }
+.runs .acts a { color: inherit; text-decoration: none; }
+.runs .acts button { height: 20px; padding: 0 6px; font-size: 11px; }
+.badge.ok { color: var(--good); } .badge.err { color: var(--bad); }
+.empty-runs { color: var(--ink-2); display: block !important; }
+#status { min-height: 26px; border-top: 1px solid var(--rule); border-right: 1px solid var(--rule); padding: 5px 14px 4px; font-size: 11px; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+#status.err { color: var(--bad); }
+main { height: 100vh; min-width: 0; }
+iframe { display: block; border: 0; width: 100%; height: 100%; background: var(--paper); }
+@media (max-width: 760px) {
+  body { display: block; height: auto; }
+  aside { height: auto; grid-template-rows: 40px auto auto; }
+  .list, #status { border-right: 0; }
+  main { border-top: 1px solid var(--rule); }
+}
 </style>
 </head>
 <body>
 <aside>
-  <div class="brand">
-    <svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#312e81"/><g stroke-width="3.4" stroke-linecap="round" fill="none"><path d="M11 6V17.8M11 24.2V26" stroke="#a5b4fc"/><path d="M21 6V7.8M21 14.2V26" stroke="#a5b4fc"/><path d="M6 11H7.8M14.2 11H26" stroke="#fbbf24"/><path d="M6 21H17.8M24.2 21H26" stroke="#fbbf24"/></g></svg>
-    <h1>Lattice Weave</h1>
-  </div>
-
-  <section class="step" data-step="input">
-    <h2><span class="n">1</span>Circuit<span class="chip" id="chip-input"></span></h2>
-    <div class="seg" data-tabs="circ">
-      <button data-pane="c-example" class="on">Example</button>
-      <button data-pane="c-qasm">QASM</button>
-      <button data-pane="c-random">Random</button>
-      <button data-pane="c-file">Diagram file</button>
-    </div>
-    <div class="pane on" id="c-example">
-      <select id="fixture" aria-label="Example"></select>
-    </div>
-    <div class="pane" id="c-qasm">
-      <input type="text" id="qasm-name" placeholder="name" value="circuit">
-      <textarea id="qasm" spellcheck="false">OPENQASM 2.0;
+  <div class="brand"><h1>Lattice Weave</h1><button id="compile" class="primary">Compile</button></div>
+  <div class="list">
+    <h2>Pipeline <span id="took"></span></h2>
+    <section class="step" data-step="input"><span class="chip" id="chip-input"></span><button class="name" data-open aria-expanded="false">Circuit</button><select id="source" aria-label="Circuit"><option value="c-example">Example</option><option value="c-qasm">QASM</option><option value="c-random">Random</option><option value="c-file">Diagram file</option></select>
+      <div class="prog" id="prog-input"></div><div class="opts">
+        <div class="pane on" id="c-example"><select id="fixture" aria-label="Example"></select></div>
+        <div class="pane" id="c-qasm"><input type="text" id="qasm-name" placeholder="name" value="circuit" aria-label="Name"><textarea id="qasm" spellcheck="false">OPENQASM 2.0;
 include "qelib1.inc";
 qreg q[3];
 h q[0];
@@ -129,118 +102,64 @@ cx q[1],q[2];
 s q[2];
 h q[2];
 </textarea>
-      <input type="file" id="qasm-file" accept=".qasm,.qc,.txt">
-    </div>
-    <div class="pane" id="c-random">
-      <div class="row">
-        <div><label>Qubits</label><input type="number" id="r-q" value="4" min="1" max="40"></div>
-        <div><label>Depth</label><input type="number" id="r-d" value="30" min="1"></div>
-      </div>
-      <div><label>Seed</label><div class="seed"><input type="number" id="r-s" value="1" min="0"><button type="button" class="dice" data-seed="r-s" title="Pick a new random seed">New seed</button></div></div>
-    </div>
-    <div class="pane" id="c-file">
-      <input type="file" id="diagram-file" accept=".json">
-    </div>
-    <div class="prog" id="prog-input"></div>
-  </section>
-
-  <section class="step" data-step="zx">
-    <h2><span class="n">2</span>ZX simplification<span class="chip" id="chip-zx"></span></h2>
-    <div id="zx-opts">
-      <label>Simplification</label><select id="level"><option value="auto">auto</option><option value="fusion">fusion</option><option value="clifford">clifford</option></select>
-      <details><summary>More options</summary>
-        <label class="check"><input type="checkbox" id="check-matrix"> Check against the circuit's matrix (up to 8 qubits)</label>
-      </details>
-    </div>
-    <div class="prog" id="prog-zx"></div>
-  </section>
-
-  <section class="step" data-step="flow">
-    <h2><span class="n">3</span>Flow<span class="chip" id="chip-flow"></span></h2>
-    <div class="prog" id="prog-flow"></div>
-    <div class="info" id="diagram-info"></div>
-  </section>
-
-  <section class="step" data-step="order">
-    <h2><span class="n">4</span>Spider order<span class="chip" id="chip-order"></span></h2>
-    <select id="order" aria-label="Spider order">
+          <input type="file" id="qasm-file" accept=".qasm,.qc,.txt" aria-label="QASM file"></div>
+        <div class="pane" id="c-random"><div class="f"><label for="r-q">Qubits</label><input type="number" id="r-q" value="4" min="1" max="40"><label for="r-d">Depth</label><input type="number" id="r-d" value="30" min="1"><label for="r-s">Seed</label><div class="seed"><input type="number" id="r-s" value="1" min="0"><button type="button" data-seed="r-s" title="A new random seed">New</button></div></div></div>
+        <div class="pane" id="c-file"><input type="file" id="diagram-file" accept=".json" aria-label="Diagram file"></div>
+      </div></section>
+    <section class="step" data-step="zx"><span class="chip" id="chip-zx"></span><button class="name" data-open aria-expanded="false">ZX</button><select id="level" aria-label="Simplification"><option value="auto">Auto</option><option value="fusion">Fusion</option><option value="clifford">Clifford</option></select>
+      <div class="prog" id="prog-zx"></div><div class="opts">
+        <label class="check" title="Up to 8 qubits"><input type="checkbox" id="check-matrix"> Check the circuit's matrix</label>
+      </div></section>
+    <section class="step" data-step="flow"><span class="chip" id="chip-flow"></span><span class="name" style="line-height:24px">Flow</span>
+      <div class="prog" id="prog-flow"></div></section>
+    <section class="step" data-step="order"><span class="chip" id="chip-order"></span><button class="name" data-open aria-expanded="false">Order</button><select id="order" aria-label="Spider order">
       <option value="auto" selected>Automatic</option>
       <option value="greedy">Greedy</option>
-      <option value="greedy-random">Greedy, random ties</option>
+      <option value="greedy-random">Random ties</option>
       <option value="frontier">Frontier</option>
       <option value="flow">Flow (gflow)</option>
       <option value="learned">Learned (old)</option>
       <option value="given">Priority list</option>
     </select>
-    <div id="order-model"><label for="o-path">Model</label><select id="o-path"></select><input type="text" id="o-path-other" hidden style="margin-top:6px" placeholder="/path/to/order.npz" aria-label="Path of another order model"></div>
-    <div id="seed-row" hidden><label>Seed</label><div class="seed"><input type="number" id="seed" value="1" min="1"><button type="button" class="dice" data-seed="seed">New seed</button></div></div>
-    <div id="given-row" hidden><label>Spider ids, first placed first</label><input type="text" id="given" placeholder="4,0,2,1,3"></div>
-    <div class="prog" id="prog-order"></div>
-  </section>
-
-  <section class="step" data-step="width">
-    <h2><span class="n">5</span>Width<span class="chip" id="chip-width"></span></h2>
-    <div class="prog" id="prog-width"></div>
-  </section>
-
-  <section class="step" data-step="board">
-    <h2><span class="n">6</span>Board<span class="chip" id="chip-board"></span></h2>
-    <select id="board-kind" aria-label="Board">
-      <option value="learned" selected>Learned picker</option>
+      <div class="prog" id="prog-order"></div><div class="opts">
+        <div id="order-model"><div class="f"><label for="o-path">Model</label><select id="o-path"></select><input type="text" id="o-path-other" hidden placeholder="/path/to/order.npz" aria-label="Path of another order model"></div></div>
+        <div id="seed-row" hidden><div class="f"><label for="seed">Seed</label><div class="seed"><input type="number" id="seed" value="1" min="1"><button type="button" data-seed="seed" title="A new random seed">New</button></div></div></div>
+        <div id="given-row" hidden><input type="text" id="given" placeholder="Spiders in order: 4,0,2,1,3" aria-label="Spider ids, first placed first"></div>
+      </div></section>
+    <section class="step" data-step="width"><span class="chip" id="chip-width"></span><span class="name" style="line-height:24px">Width</span>
+      <div class="prog" id="prog-width"></div></section>
+    <section class="step" data-step="board"><span class="chip" id="chip-board"></span><button class="name" data-open aria-expanded="false">Board</button><select id="board-kind" aria-label="Board">
+      <option value="learned" selected>Learned</option>
       <option value="size">Set size</option>
       <option value="file">Board file</option>
     </select>
-    <div id="board-learned"><label for="m-path">Model</label><select id="m-path"></select><input type="text" id="m-path-other" hidden style="margin-top:6px" placeholder="/path/to/board-graph.npz" aria-label="Path of another board picker"></div>
-    <div id="board-size" hidden>
-      <div class="row">
-        <div><label for="b-c">Slot columns</label><input type="number" id="b-c" value="6" min="1" max="64"></div>
-        <div><label for="b-r">Slot rows</label><input type="number" id="b-r" value="6" min="1" max="64"></div>
-        <div><label for="b-t">T factories</label><input type="number" id="b-t" value="4" min="1" max="32"></div>
-      </div>
-      <div class="row">
-        <div><label for="b-cols">Columns</label><select id="b-cols"><option>single</option><option>paired</option></select></div>
-        <div><label for="b-rows">Rows</label><select id="b-rows"><option>single</option><option>paired</option></select></div>
-      </div>
-    </div>
-    <div id="board-file-row" hidden><input type="file" id="board-file" accept=".json" aria-label="Board file" style="margin-top:8px"></div>
-    <label for="inputs">Inputs</label><select id="inputs"></select>
-    <div class="prog" id="prog-board"></div>
-  </section>
-
-  <section class="step" data-step="pack">
-    <h2><span class="n">7</span>Pack<span class="chip" id="chip-pack"></span></h2>
-    <select id="route-kind" aria-label="Router weights">
-      <option value="learned" selected>Learned weights</option>
+      <div class="prog" id="prog-board"></div><div class="opts">
+        <div id="board-learned"><div class="f"><label for="m-path">Model</label><select id="m-path"></select><input type="text" id="m-path-other" hidden placeholder="/path/to/board-graph.npz" aria-label="Path of another board picker"></div></div>
+        <div id="board-size" hidden><div class="f"><label for="b-c">Slot columns</label><input type="number" id="b-c" value="6" min="1" max="64"><label for="b-r">Slot rows</label><input type="number" id="b-r" value="6" min="1" max="64" style="grid-column:2"><label for="b-t">T factories</label><input type="number" id="b-t" value="4" min="1" max="32">
+          <label for="b-cols">Columns</label><select id="b-cols"><option>single</option><option>paired</option></select><label for="b-rows">Rows</label><select id="b-rows"><option>single</option><option>paired</option></select></div></div>
+        <div id="board-file-row" hidden><input type="file" id="board-file" accept=".json" aria-label="Board file"></div>
+        <div class="f"><label for="inputs">Inputs</label><select id="inputs"></select></div>
+      </div></section>
+    <section class="step" data-step="pack"><span class="chip" id="chip-pack"></span><button class="name" data-open aria-expanded="false">Pack</button><select id="route-kind" aria-label="Router weights">
+      <option value="learned" selected>Learned</option>
       <option value="set">Set weights</option>
-      <option value="constant">Constant weight</option>
+      <option value="constant">Constant</option>
     </select>
-    <div id="route-learned"><label for="w-path">Model</label><select id="w-path"></select><input type="text" id="w-path-other" hidden style="margin-top:6px" placeholder="/path/to/route.json" aria-label="Path of other router weights"></div>
-    <div id="route-set" class="weights" hidden></div>
-    <div class="prog" id="prog-pack"></div>
-  </section>
-
-  <section class="step" data-step="check">
-    <h2><span class="n">8</span>Check<span class="chip" id="chip-check"></span></h2>
-    <label class="check"><input type="checkbox" id="auto-check" checked> Check the schedule</label>
-    <div class="prog" id="prog-check"></div>
-    <button id="compile" class="primary" style="margin-top:12px;width:100%">Compile</button>
-  </section>
-
-  <section>
-    <h2>Schedules</h2>
-    <ul class="runs" id="runs"></ul>
-    <label style="margin-top:10px">Open a file</label>
-    <input type="file" id="schedule-file" accept=".json">
-  </section>
-</aside>
-<main>
-  <div class="bar">
-    <span id="viewing">No schedule selected</span>
-    <a id="open-tab" href="/view" target="_blank">Open in new tab ↗</a>
+      <div class="prog" id="prog-pack"></div><div class="opts">
+        <div id="route-learned"><div class="f"><label for="w-path">Model</label><select id="w-path"></select><input type="text" id="w-path-other" hidden placeholder="/path/to/route.json" aria-label="Path of other router weights"></div></div>
+        <div id="route-set" class="weights" hidden></div>
+      </div></section>
+    <section class="step" data-step="check"><span class="chip" id="chip-check"></span><span class="name" style="line-height:24px">Check</span><input type="checkbox" id="auto-check" checked aria-label="Check the schedule">
+      <div class="prog" id="prog-check"></div></section>
+    <div class="schedules">
+      <h2>Schedules</h2>
+      <ul class="runs" id="runs"></ul>
+      <input type="file" id="schedule-file" accept=".json" hidden>
+    </div>
   </div>
-  <iframe id="viewer" src="/view" title="Viewer"></iframe>
-</main>
-<div id="status"></div>
+  <div id="status" role="status">Ready</div>
+</aside>
+<main><iframe id="viewer" src="/view" title="Viewer"></iframe></main>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -255,9 +174,9 @@ async function api(what, args = {}) {
 let statusTimer = 0;
 function status(msg, err = false, sticky = false) {
   const el = $("status");
-  el.textContent = msg; el.className = err ? "err" : ""; el.style.display = msg ? "block" : "none";
+  el.textContent = msg || "Ready"; el.className = err ? "err" : "";
   clearTimeout(statusTimer);
-  if (msg && !sticky) statusTimer = setTimeout(() => (el.style.display = "none"), err ? 9000 : 3000);
+  if (msg && !sticky && !err) statusTimer = setTimeout(() => status(""), 3000);
 }
 async function busy(btn, label, fn) {
   const old = btn.textContent; btn.disabled = true; btn.textContent = label;
@@ -268,21 +187,18 @@ async function busy(btn, label, fn) {
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 
-// ---------------------------------------------------------------- tabs
-const circPane = () => document.querySelector('[data-tabs="circ"] button.on').dataset.pane;
-function showCircuitKind() {
-  const given = circPane() === "c-example" || circPane() === "c-file";
-  $("zx-opts").hidden = given;
-}
-document.querySelectorAll("[data-tabs]").forEach((t) => {
-  t.addEventListener("click", (e) => {
-    const b = e.target.closest("button"); if (!b) return;
-    t.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
-    t.parentElement.querySelectorAll(":scope > .pane").forEach((p) => p.classList.toggle("on", p.id === b.dataset.pane));
-    showCircuitKind();
-  });
+// ---------------------------------------------------------------- rows
+const setOpen = (step, open) => { step.classList.toggle("open", open); step.querySelector("[data-open]").setAttribute("aria-expanded", open); };
+document.querySelectorAll("[data-open]").forEach((b) => { const s = b.closest(".step"); b.onclick = () => setOpen(s, !s.classList.contains("open")); });
+// A choice that needs settings of its own opens its row.
+const NEEDS = ["c-example", "c-qasm", "c-random", "c-file", "greedy-random", "given", "size", "file", "set"];
+document.querySelectorAll(".step > select").forEach((el) => el.addEventListener("change", () => { if (NEEDS.includes(el.value)) setOpen(el.closest(".step"), true); }));
+const circPane = () => $("source").value;
+$("source").addEventListener("change", () => {
+  document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.id === circPane()));
+  $("level").disabled = circPane() === "c-example" || circPane() === "c-file"; // these are diagrams already
 });
-showCircuitKind();
+$("source").dispatchEvent(new Event("change"));
 // A new random seed in the field a "New seed" button names.
 document.querySelectorAll("button[data-seed]").forEach((b) => {
   b.onclick = () => { const el = $(b.dataset.seed); el.value = 1 + Math.floor(Math.random() * 2147483646); el.dispatchEvent(new Event("change")); };
@@ -325,10 +241,6 @@ async function refresh() {
   }
   drawRuns();
 }
-function showDiagram(x) {
-  const st = x.stats || {};
-  $("diagram-info").innerHTML = `<b>${x.spiders}</b> spiders, <b>${st.wires ?? "?"}</b> wires, <b>${st.t_spiders ?? 0}</b> T, <b>${st.s_spiders ?? 0}</b> S`;
-}
 
 // ---------------------------------------------------------------- circuit
 let diagramFile = null;  // {name, text} from the Diagram file tab
@@ -360,7 +272,7 @@ function showOrder() {
   $("given-row").hidden = v !== "given";
   $("order-model").hidden = v !== "learned";
 }
-$("order").onchange = showOrder; showOrder();
+$("order").addEventListener("change", showOrder); showOrder();
 function orderArgs() {
   const v = $("order").value, a = { order: v };
   if (v === "greedy-random") a.seed = Math.max(1, +$("seed").value || 1);
@@ -416,9 +328,8 @@ const STATE_TEXT = { pending: "", running: "working", waiting: "waiting", done: 
 function showProgress(steps) {
   for (const s of steps) {
     const chip = $(`chip-${s.key}`);
-    chip.className = `chip ${s.state}`; chip.textContent = STATE_TEXT[s.state] ?? s.state;
+    chip.className = `chip ${s.state}`; chip.title = STATE_TEXT[s.state] ?? s.state;
     $(`prog-${s.key}`).textContent = s.detail || "";
-    document.querySelector(`section[data-step="${s.key}"]`).classList.toggle("active", s.state === "running");
   }
 }
 function resetProgress() {
@@ -428,14 +339,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- compile
 $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
-  resetProgress(); $("diagram-info").textContent = "";
+  resetProgress(); $("took").textContent = "";
+  const t0 = performance.now();
   const args = { source: circuitSource(), ...boardArgs(), inputs: $("inputs").value, ...orderArgs(), ...routeArgs(), check: $("auto-check").checked };
   const { job } = await api("start", args);
   let p;
   for (;;) {
     p = await api("progress", { job });
-    showProgress(p.steps);
-    if (p.diagram) showDiagram(p.diagram);
+    showProgress(p.steps); $("took").textContent = `${((performance.now() - t0) / 1000).toFixed(1)} s`;
     if (p.finished) break;
     await sleep(250);
   }
@@ -455,28 +366,25 @@ $("schedule-file").onchange = async (e) => {
 
 // ---------------------------------------------------------------- schedules
 function checkBadge(r) {
-  if (!r.check && !r.replay) return `<span class="badge" style="color:var(--ink-3)">not checked</span>`;
+  if (!r.check && !r.replay) return "not checked";
   const out = [];
-  if (r.check) {
-    if (!r.check.findings) out.push(`<span class="badge ok" title="Volume checker: block rules, order, meaning">volume ✓</span>`);
-    else out.push(`<span class="badge err" title="${esc(r.check.first?.message || "")}">${r.check.findings} finding${r.check.findings > 1 ? "s" : ""}</span>`);
-  }
+  if (r.check) out.push(r.check.findings ? `<span class="badge err" title="${esc(r.check.first?.message || "")}">${r.check.findings} finding${r.check.findings > 1 ? "s" : ""}</span>` : `<span class="badge ok" title="Block rules, order and meaning">checked ✓</span>`);
   if (r.replay) {
     const st = r.replay.status, t = esc(r.replay.message || "");
-    if (st === "equal") out.push(`<span class="badge ok" title="Replay: ${t}">= circuit ✓</span>`);
-    else if (st === "too large") out.push(`<span class="badge" style="color:var(--ink-3)" title="Replay: ${t}">too large to replay</span>`);
-    else out.push(`<span class="badge err" title="Replay: ${t}">≠ circuit</span>`);
+    if (st === "equal") out.push(`<span class="badge ok" title="${t}">= circuit ✓</span>`);
+    else if (st !== "too large") out.push(`<span class="badge err" title="${t}">≠ circuit</span>`);
   }
-  return out.join(" ");
+  return out.join(" · ");
 }
 function drawRuns() {
   const ul = $("runs");
-  if (!S.runs.length) { ul.innerHTML = `<li class="empty-runs" style="display:block">None yet.</li>`; return; }
+  if (!S.runs.length) { ul.innerHTML = `<li class="empty-runs">None yet</li>`; return; }
   ul.innerHTML = S.runs.slice().reverse().map((r) => {
     const sel = S.selected.includes(r.id);
-    return `<li class="${sel ? "sel" : ""}"><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""} aria-label="Select">
-      <div class="name" data-view="${r.id}">${esc(r.name)}<small>Volume <b>${r.volume}</b> · ${r.width}×${r.height} · ${r.steps} steps${r.t_factories ? ` · ${r.t_factories} T factor${r.t_factories > 1 ? "ies" : "y"}` : ""}</small></div>
-      <div class="acts">${checkBadge(r)}<div><button data-check="${r.id}" title="Run the volume checker and replay the schedule against the circuit">Check</button><a href="/download/${r.id}.json" title="Download the schedule"><button tabindex="-1">↓</button></a><button data-del="${r.id}" title="Remove">×</button></div><small class="dl"><a href="/download/${r.id}.lli" title="Download the schedule's instructions as text">↓ as text</a></small></div></li>`;
+    return `<li class="${sel ? "sel" : ""}"><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""} aria-label="Show ${esc(r.name)}" title="Show; two side by side">
+      <span class="name" data-view="${r.id}" title="${esc(r.name)}">${esc(r.name)}</span><span class="vol" title="Volume">${Number(r.volume).toLocaleString()}</span>
+      <small>${r.width}×${r.height}, ${r.steps} steps · ${checkBadge(r)}</small>
+      <div class="acts"><button data-check="${r.id}">Check</button><a href="/download/${r.id}.json" tabindex="-1"><button>Save</button></a><a href="/download/${r.id}.lli" tabindex="-1"><button title="Save the instructions as text">Text</button></a><button data-del="${r.id}">Remove</button></div></li>`;
   }).join("");
 }
 $("runs").addEventListener("click", async (e) => {
@@ -491,11 +399,11 @@ $("runs").addEventListener("click", async (e) => {
 });
 function view() {
   const url = S.selected.length ? `/view?runs=${S.selected.join(",")}` : "/view";
-  $("viewer").src = url; $("open-tab").href = url;
-  const names = S.selected.map((id) => S.runs.find((r) => r.id === id)?.name).filter(Boolean);
-  $("viewing").textContent = names.length ? names.join("  vs  ") : "No schedule selected";
+  $("viewer").src = url;
 }
 
+// The viewer's Open button.
+window.latticeOpen = () => { $("schedule-file").value = ""; $("schedule-file").click(); };
 refresh().catch((e) => status(e.message, true));
 </script>
 </body>
