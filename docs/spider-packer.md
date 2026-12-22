@@ -229,9 +229,9 @@ layers goes (the first 8 with one, spiders nearest to closing first).
 
 Fact 1 is checked case by case; 2 and 3 are arguments, tested by
 `tests/onepass.rs`: 3,360 packs (33,248 in the long version), greedy and
-   random orders, half on boards
-with the fewest slots that hold the order and half on twice that, with
-searched routes and with the proof's routes only (`proof_only`).
+random orders, half on boards with the fewest slots that hold the order and
+half on twice that, with searched routes and with the proof's routes only
+(`proof_only`).
 
 **Blocks are right by construction.** The search knows the exact frame
 of every link (a union-find with parity over the spiders; a spider with a

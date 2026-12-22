@@ -116,6 +116,7 @@ async function check3d(page, problems) {
   // drawn by the last step; a click on a node selects its spider.
   await at(N);
   await page.locator('input[data-k="zx"]').first().check();
+  await cv.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await page.waitForTimeout(60);
   const zx = await page.evaluate(() => {
     const { S, views } = window.__lattice, r = S.runs[0], view = views[0], { nodes, count } = view.v3dia, b = view.v3.getBoundingClientRect();
