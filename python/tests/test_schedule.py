@@ -7,7 +7,10 @@ are skipped if it has not been built (``pip install -e .``).
 
 import copy
 import json
+import os
 import importlib.util
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
@@ -41,18 +44,26 @@ def matches(lines: list[str], qasm: str) -> bool:
     return overlap(qasm_unitary(qasm), m) > 1 - 1e-9
 
 
+def replay_overlap(f: dict) -> float | None:
+    """How closely a schedule's replay matches its circuit (None: too large)."""
+    try:
+        m, _ = replay(write_schedule(f), MAX_PATCHES)
+    except MemoryError:
+        return None
+    return overlap(qasm_unitary(f["diagram"]["source"]["qasm"]), m)
+
+
 @needs_tool
 def test_every_schedule_is_its_circuit(volumes):
     replayed, too_big = [], []
-    for name, f in volumes.items():
-        lines = write_schedule(f)
-        try:
-            m, _ = replay(lines, MAX_PATCHES)
-        except MemoryError:
-            too_big.append(name)
-            continue
-        assert overlap(qasm_unitary(f["diagram"]["source"]["qasm"]), m) > 1 - 1e-9, name
-        replayed.append(name)
+    # One process per core (spawned: the packer has run threads here).
+    with ProcessPoolExecutor(min(4, os.cpu_count() or 1), get_context("spawn")) as pool:
+        for name, o in zip(volumes, pool.map(replay_overlap, volumes.values())):
+            if o is None:
+                too_big.append(name)
+                continue
+            assert o > 1 - 1e-9, name
+            replayed.append(name)
     # The 2- to 4-qubit fixtures always fit; larger ones may need more patches.
     assert len(replayed) >= 22, (replayed, too_big)
 

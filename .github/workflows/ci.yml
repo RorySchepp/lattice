@@ -1,6 +1,8 @@
 name: ci
+# A commit on main is checked once, a branch through its pull request.
 on:
   push:
+    branches: [main]
   pull_request:
 jobs:
   rust:
@@ -10,6 +12,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/Cargo.toml') }}
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
@@ -18,6 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/Cargo.toml') }}
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -29,13 +43,33 @@ jobs:
       - run: tools/check-all.sh
   python:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The two slow files on machines of their own; `rest` takes any
+        # other file, so a new one always runs.
+        include:
+          - part: schedule
+            tests: python/tests/test_schedule.py
+          - part: route-model
+            tests: python/tests/test_route_model.py
+          - part: rest
+            tests: --ignore=python/tests/test_schedule.py --ignore=python/tests/test_route_model.py
+    name: python (${{ matrix.part }})
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/Cargo.toml') }}
       # Builds the Rust core into the package (maturin).
       - run: pip install -e '.[dev]'
-      - run: python -m pytest -q
-      - run: weave place crates/lattice-weave/tests/fixtures/diagrams/bench20-clifford.json --check
+      - run: python -m pytest -q --durations=5 ${{ matrix.tests }}
+      - if: matrix.part == 'rest'
+        run: weave place crates/lattice-weave/tests/fixtures/diagrams/bench20-clifford.json --check

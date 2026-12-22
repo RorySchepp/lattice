@@ -13,13 +13,21 @@ mkdir -p "$out"
 cd "$root"
 F=crates/lattice-weave/tests/fixtures/diagrams
 pages=()
+jobs=$(nproc 2>/dev/null || echo 2)
+one() {
+  local name; name=$(basename "$1" .json)
+  weave place "$1" -o "$2/$name.json" >/dev/null
+  weave viz "$2/$name.json" -o "$2/$name.html" >/dev/null
+}
+export -f one
+fixtures=()
 for d in "$F"/*.json; do
   name=$(basename "$d" .json)
   case "$name" in bench*) continue ;; esac
-  weave place "$d" -o "$out/$name.json" >/dev/null
-  weave viz "$out/$name.json" -o "$out/$name.html" >/dev/null
+  fixtures+=("$d")
   pages+=("$out/$name.html")
 done
+printf '%s\0' "${fixtures[@]}" | xargs -0 -P "$jobs" -I{} bash -euo pipefail -c 'one "$1" "$2"' _ {} "$out"
 # Large: a fixed 66x49 board, 59 spiders, 509 wires.
 python3 - "$F/bench20-clifford.json" "$out/big-board.json" <<'PY'
 import json, sys
@@ -38,7 +46,8 @@ json.dump(core.board_family(c=8, r=8, inputs=4, outputs=4, t_factories=2), open(
 weave place "$F/fusion-q4-s0.json" --board "$out/square-board.json" --order greedy -o "$out/cmp-b.json" >/dev/null
 weave viz "$out/fusion-q4-s0.json" "$out/cmp-b.json" -o "$out/compare.html" >/dev/null
 pages+=("$out/compare.html")
-node "$root/tools/check.js" "${pages[@]}"
+# Pages in parallel, a few per browser; xargs fails if any check does.
+printf '%s\0' "${pages[@]}" | xargs -0 -P "$jobs" -n 6 node "$root/tools/check.js"
 # The GUI: a few compiles through all eight steps, with live progress.
 port=8799
 weave serve --port "$port" >"$out/serve.log" 2>&1 &
