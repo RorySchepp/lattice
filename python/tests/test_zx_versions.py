@@ -19,7 +19,7 @@ def some():
         yield circuits.structured(kind, 6, 3)
 
 
-@pytest.mark.parametrize("c", some(), ids=lambda c: f"{c.qubits}q{len(c.gates)}g")
+@pytest.mark.parametrize("c", list(some()), ids=lambda c: f"{c.qubits}q{len(c.gates)}g")
 def test_every_version_is_the_circuit(c):
     merged = zx_versions.merge_phases(c)
     assert merged.tcount() <= c.tcount() and zx.compare_tensors(c.to_tensor(), merged.to_tensor())
