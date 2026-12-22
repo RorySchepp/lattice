@@ -35,6 +35,7 @@ python/lattice_weave/
   board_model/            learned board picker: features, data set, PyTorch model
   order_model/            learned placement order: graph network policy, imitation + REINFORCE
   route_model/            learned router costs: cell features, CMA-ES tuning
+  board_net/              board network that reads the spider order (docs/board-net.md)
   viz/                    GUI page and the viewer (board by step, 3D volume)
 bench/diagrams/           scale circuits (8-32 qubits) for `weave bench`
 tools/                    viewer acceptance (check-all.sh, check.js)
@@ -252,6 +253,16 @@ weave-board-eval models/board/board-cost.pt --set scale --t-choices 1,2,4,8 --or
 
 The GUI's safe single pass uses the graph scorer's exported `.npz` to pick
 its one safe board (see Local GUI).
+
+### Board network
+
+A newer board picker that reads the spider order too and learns from the
+one-pass packer. One command makes the data, trains and tests it, and can be
+stopped and carried on ([`docs/board-net.md`](docs/board-net.md)):
+
+```
+weave-board-net run -o runs/board-net
+```
 
 ### Learned placement order
 

@@ -9,3 +9,4 @@ target/
 node_modules/
 python/lattice_weave/*.so
 data/gui-saved/
+runs/

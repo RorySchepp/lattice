@@ -153,10 +153,16 @@ def safe_keys(d: Json, need: int, t_counts: list[int], period: int = 10) -> list
 
 
 def load_scorer(path: str | Path) -> Any:
-    """The board picker in an exported ``.npz`` file (``npgraph``)."""
-    from .board_model.npgraph import Scorer
+    """The board picker in an exported ``.npz`` file: a board network
+    (``board_net``) or a graph scorer (``npgraph``)."""
+    import numpy as np
 
-    return Scorer(path)
+    from .board_model.npgraph import Scorer
+    from .board_net.scorer import KIND, NetScorer
+
+    with np.load(path, allow_pickle=False) as z:
+        kind = json.loads(str(z["__meta__"])).get("kind") if "__meta__" in z.files else None
+    return NetScorer(path) if kind == KIND else Scorer(path)
 
 
 def load_order_model(path: str | Path) -> Any:
@@ -210,7 +216,7 @@ def safety(d: Json, board: Json, need: int) -> list[str]:
     return out
 
 
-def _pick(d: Json, scorer: Any, need: int, period: int) -> tuple[Json, float, int]:
+def _pick(d: Json, scorer: Any, need: int, period: int, order: list[int]) -> tuple[Json, float, int]:
     """The safe board the picker predicts the smallest volume for: its key,
     its predicted log volume and how many it chose among."""
     if core.needs_t(d):
@@ -221,7 +227,10 @@ def _pick(d: Json, scorer: Any, need: int, period: int) -> tuple[Json, float, in
     keys = safe_keys(d, need, t_counts, period)
     if not keys:
         raise ValueError("no family board holds this diagram's inputs")
-    pred = scorer.predict(d, keys, period)
+    if getattr(scorer, "reads_order", False):
+        pred = scorer.predict(d, keys, period, order)
+    else:
+        pred = scorer.predict(d, keys, period)
     best = min(range(len(keys)), key=lambda i: (pred[i], keys[i]["width"] * keys[i]["height"], i))
     return keys[best], pred[best], len(keys)
 
@@ -263,7 +272,7 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
         n_boards, head = 1, f"your board, {n_slots} slots"
     else:
         unsafe = []
-        key, pred, n_boards = _pick(d, scorer, need, period)
+        key, pred, n_boards = _pick(d, scorer, need, period, order)
         board = space.board(d, key, key["t_factories"], period, free_outputs=True)
         head = f"{key['cols']}/{key['rows']} {key['c']}x{key['r']} slots"
     n_t = key["t_factories"]

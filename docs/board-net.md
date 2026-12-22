@@ -1,0 +1,95 @@
+# The board network
+
+Picks the one board the compile packs, given the circuit and the spider
+order. It only chooses among safe boards, so a bad choice costs volume; it
+never makes a pack fail or come out wrong. Many packs teach it; the compile
+still packs once.
+
+## Run it
+
+Needs Python 3.11+ and [Rust](https://rustup.rs). From the repository:
+
+```bash
+python -m venv .venv && . .venv/bin/activate && pip install -e '.[ml]'
+```
+
+See that everything works (a few minutes at most):
+
+```bash
+weave-board-net run -o runs/try --quick
+```
+
+The real run:
+
+```bash
+weave-board-net run -o runs/board-net
+```
+
+It prints how far each part is and the time left. Stop it whenever you like
+and give the same command to carry on. It uses every core for packing
+(`--workers N` for fewer) and a CUDA GPU for training if there is one
+(`--device cpu` or `mps` to choose).
+
+`runs/board-net/test.md` holds the result, ending in **PASS** or **NOT YET**.
+To use the network, copy it to where the GUI looks and choose it there:
+
+```bash
+cp runs/board-net/board-net.npz models/board/
+```
+
+## What the run does
+
+1. **Packs** 3,000 circuits, each in two spider orders on 24 safe boards:
+   some that today's picker likes, some it likes less, some at random. A
+   fifth of the circuits are structured (adders, Toffoli ladders, hidden
+   shift, QAOA-like, GHZ), the rest random Clifford+T.
+2. **Trains** a first network on those packs.
+3. **Packs the network's 8 favourite boards** for every circuit, adds them to
+   the data and trains again; twice. This shows it the boards it wrongly
+   likes.
+4. **Trains the final network**: three from different random starts, whose
+   predictions are averaged.
+5. **Tests** on 300 circuits never trained on, one pack each way, against
+   today's picker.
+
+| Option | Default | |
+|---|---:|---|
+| `--circuits` | 3000 | more is the surest way to a better network |
+| `--rounds` | 2 | rounds of step 3 |
+| `--seeds` | 3 | networks averaged |
+| `--qubits`, `--gates` | 2-32, 10-1200 | sizes of the circuits |
+| `--epochs`, `--hidden`, `--layers` | 30, 96, 4 | training length and network size |
+
+A folder holds one run's settings; use another folder to change them.
+
+## The network
+
+* **It reads the order.** Besides each spider's own numbers, it sees when the
+  spider is placed, how long it stays open and how many are open with it;
+  and for the whole order, curves of the open spiders, the T states used and
+  the wires. The older picker saw the circuit only.
+* **Spiders share what they know** with their neighbours for four rounds:
+  along wires, along the flow both ways, and with the spiders placed just
+  before and after.
+* **Each board looks at the spiders** (attention) and gets one number: the
+  steps it takes per spider. The tiles are known exactly, so they are added,
+  not learned.
+* **It is trained to choose.** The main loss is the extra volume of the board
+  it would pick, over the best one packed for that circuit; the exact
+  volumes count for little.
+
+The compile runs it with numpy alone; PyTorch is for training.
+
+## When it passes
+
+With one pack each on the test circuits, in the greedy order: its volume is
+below the old picker's with the whole 95% interval below zero, no circuit
+size (or the structured ones) is worse on average, and the volume checker
+finds nothing. The table also compares it with today's default, the learned
+order with the old picker.
+
+To test a network again, or on other sizes:
+
+```bash
+weave-board-net test runs/board-net/board-net.npz --gates 600-2000 -o runs/large
+```
