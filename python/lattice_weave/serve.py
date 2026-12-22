@@ -22,12 +22,12 @@ REPO_FIXTURES = Path(__file__).resolve().parents[2] / "crates/lattice-weave/test
 
 
 # The board picker's exported files (``.npz``, see ``board_model.npgraph``)
-# in the models folder, and the one selected by default.
-BOARD_MODELS = ("board", ".npz", "board-graph.npz")
+# in the models folder, and the ones preferred as the default.
+BOARD_MODELS = ("board", ".npz", ("board-net.npz", "board-graph.npz"))
 # The same for the learned spider order (``order_model.nporder``).
-ORDER_MODELS = ("order", ".npz", "order.npz")
+ORDER_MODELS = ("order", ".npz", ("order.npz",))
 # And for the router's learned weights (``route_model.costs``).
-ROUTE_MODELS = ("route", ".json", "route-big.json")
+ROUTE_MODELS = ("route", ".json", ("route-big.json",))
 
 
 class ApiError(Exception):
@@ -138,8 +138,10 @@ class App:
             if not p.is_file() and (folder / given).is_file():
                 p = folder / given
             return str(p.resolve())
-        pref = str(folder / preferred)
-        return pref if pref in files else next(iter(files), None)
+        for name in preferred:
+            if str(folder / name) in files:
+                return str(folder / name)
+        return next(iter(files), None)
 
     def state(self, a: dict) -> dict:
         from . import single
@@ -291,7 +293,7 @@ class App:
             raise ApiError(f"the input layout is one of {', '.join(single.INPUTS)}")
         scorer = None if spec else self.scorer(str(a.get("model") or self.model or ""))
         costs, routing = self.routing(a)
-        kind = a.get("order") or "learned"
+        kind = a.get("order") or "auto"
         if kind not in single.ORDERS:
             raise ApiError(f"the spider order is one of {', '.join(single.ORDERS)}")
         given = None
@@ -315,7 +317,7 @@ class App:
                        + (f", inputs: {single.INPUTS[sm['inputs']].lower()}" if where == "best" else ""))
         J.board = {"board": b, "label": sm["label"]}
         info = {"mode": "placement", "diagram": e["name"], "board": sm["label"], "seconds": time.time() - t0}
-        extra = [] if kind == "learned" else [sm["order"].replace(" (fixed)", "")]
+        extra = [] if kind == "auto" else [sm["order"].replace(" (fixed)", "")]
         extra += ["your board"] if spec else []
         extra += [] if where in ("spread", "board") else [f"inputs {where}"]
         extra += [] if routing == "learned weights" else [routing]

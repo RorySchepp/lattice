@@ -1,14 +1,14 @@
 """The test: circuits never trained on, one pack each way.
 
     today             the learned order, today's picker
-    learned + net     the learned order, the network's board
     greedy + picker   the greedy order, today's picker
     greedy + net      the greedy order, the network's board
+    net               the network's order and board
 
-The network passes when, with the greedy order, its boards beat today's
-picker's overall (the whole 95% interval below zero) and on average in no
-size of circuit does worse. Every pack of its boards is also checked by the
-separate volume checker."""
+The network passes when its pairs beat greedy with today's picker overall
+(the whole 95% interval below zero) and on average in no size of circuit do
+worse. Every pack of its pairs is also checked by the separate volume
+checker."""
 
 from __future__ import annotations
 
@@ -26,29 +26,30 @@ Json = dict[str, Any]
 
 
 def one(job: Json, o: Json) -> Json:
-    d = circuits.diagram(job)
-    text, out, findings = json.dumps(d), {}, []
-    for kind in ("greedy", "learned"):
-        if kind == "learned" and not o["order_model"]:
-            continue
-        order = single.order_for(d, kind, model=data.order_model(o["order_model"]) if kind == "learned" else None)
-        keys = data.safe(d, order, o["period"])
-        for name, path in (("picker", o["first"]), ("net", o["model"])):
-            if not path:
-                continue
-            s = data.scorer(path)
-            seen = s.t_counts()
-            ks = [k for k in keys if not seen or k["t_factories"] in (*seen, 0)]
-            y = data.predict(s, d, ks, o["period"], order)
-            k = ks[min(range(len(ks)), key=lambda i: (y[i], ks[i]["width"] * ks[i]["height"], i))]
-            sch = data.pack(d, text, k, order, o["period"])
-            out[f"{kind} + {name}"] = sch["volume"]
-            if name == "net":
-                findings += [f"{x['rule']}: {x['message']}" for x in check_volume(sch)]
+    d, period = circuits.diagram(job), o["period"]
+    text, out = json.dumps(d), {}
+    net = data.scorer(o["model"])
+    orders = single.greedy_orders(d)
+
+    def pack(way: str, order: list[int], k: Json) -> Json:
+        sch = data.pack(d, text, k, order, period)
+        out[way] = sch["volume"]
+        return sch
+
+    if o["first"]:
+        for kind in ["learned"] * bool(o["order_model"]) + ["greedy"]:
+            order = orders[0] if kind == "greedy" else data.order_model(o["order_model"]).order(d)
+            need = single.need_slots(d, order)[1]
+            pack("today" if kind == "learned" else "greedy + picker", order,
+                 single._pick(d, data.scorer(o["first"]), need, period, order)[0])
+    pack("greedy + net", orders[0], single.score_pairs(d, net, orders[:1], period)[0][2])
+    _, i, k = single.choose_pair(d, net, orders, period)
+    findings = [f"{x['rule']}: {x['message']}" for x in check_volume(pack("net", orders[i], k))]
     n = len(d["spiders"])
     size = ("structured" if job["kind"] != "random" else
             "small, under 60 spiders" if n < 60 else "medium, 60-249 spiders" if n < 250 else "large, 250+ spiders")
-    return {"name": job["name"], "round": 0, "size": size, "spiders": n, "volumes": out, "findings": findings}
+    return {"name": job["name"], "round": 0, "size": size, "spiders": n, "volumes": out, "other_order": i > 0,
+            "findings": findings}
 
 
 def change(rs: list[Json], a: str, b: str) -> float:
@@ -66,14 +67,14 @@ def interval(rs: list[Json], a: str, b: str) -> tuple[float, float]:
 def report(rs: list[Json], o: Json) -> tuple[str, bool]:
     ok = [r for r in rs if "error" not in r]
     ways = list(ok[0]["volumes"]) if ok else []
-    pairs = [(a, b) for a, b in (("greedy + net", "greedy + picker"), ("greedy + net", "learned + picker"),
-                                 ("learned + net", "learned + picker")) if a in ways and b in ways]
-    if not pairs:
+    pairs = [("net", b) for b in ("greedy + picker", "greedy + net", "today") if b in ways]
+    if "greedy + picker" not in ways:
         return "Nothing to compare the network with (no other picker given).\n", False
     sizes = sorted({r["size"] for r in ok})
     pct = lambda x: f"{100 * x:+.1f}%"  # noqa: E731
     out = ["# Board network test", "", f"{len(ok)} circuits it never trained on, one pack each way. "
-           "Below zero is smaller. (Today: learned + picker.)", "",
+           "Below zero is smaller. (Today: the learned order and today's picker.) The network took another order "
+           f"than greedy on {sum(r['other_order'] for r in ok)}.", "",
            "| | circuits | " + " | ".join(f"{a} against {b}" for a, b in pairs) + " |",
            "|---|---:|" + "---:|" * len(pairs)]
     for s in sizes:

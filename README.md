@@ -60,7 +60,8 @@ holds open at once) plus one spare is the number of slots a board needs.
 Outputs have no tiles of their own: each ends on any slot, and the schedule
 says which. Three steps have choices, each starting on the learned one:
 
-* **Spider order:** learned, greedy, greedy with random ties, frontier, flow
+* **Spider order:** automatic (a board network chooses it with the board;
+  greedy without one), greedy, learned, greedy with random ties, frontier, flow
   or a priority list.
 * **Board:** the learned picker's choice among every board with one to three
   times the needed slots; or your own, by size or from a board file. A note
@@ -256,8 +257,8 @@ its one safe board (see Local GUI).
 
 ### Board network
 
-A newer board picker that reads the spider order too and learns from the
-one-pass packer. One command makes the data, trains and tests it, and can be
+Chooses the spider order and the board together, for one pack, and learns
+from the one-pass packer. One command makes the data, trains and tests it, and can be
 stopped and carried on ([`docs/board-net.md`](docs/board-net.md)):
 
 ```

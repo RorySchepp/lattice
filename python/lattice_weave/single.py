@@ -2,7 +2,8 @@
 away and nothing that can fail.
 
 1. **Order.** One spider order, fixed from the graph before any board
-   (``ORDERS``: greedy by default, inputs first, then the spider that
+   (``ORDERS``: "auto" lets a board network choose it together with the
+   board, ``score_pairs``; greedy, inputs first, then the spider that
    adds the fewest open spiders; or greedy with random ties, frontier,
    the flow order, a priority list or the learned order model). The
    step-by-step orders choose as they pack, from the board's state, so
@@ -39,11 +40,18 @@ Json = dict[str, Any]
 INPUTS = {**input_layouts.LAYOUTS, "best": "Best of all (packs each)"}
 """Where the inputs go on the chosen board."""
 
+ORDERS_TRIED = 16
+"""Spider orders a board network chooses among: greedy and random ties."""
+
+SHORTLIST = 200
+"""Boards each further order is scored on."""
+
 MAX_SIZE = 3.0
 """Safe boards have up to this many times the slots the order needs."""
 
 
 ORDERS = {
+    "auto": "Chosen with the board by the board network (greedy without one)",
     "greedy": "Greedy: the spider that adds the fewest open spiders",
     "greedy-random": "Greedy with random ties (seeded)",
     "frontier": "Frontier: the spider with the most placed neighbours",
@@ -63,6 +71,8 @@ def order_for(d: Json, kind: str = "greedy", seed: int = 1, given: list[int] | N
     text = json.dumps(d)
     if kind == "greedy":
         return core.greedy_order(text)
+    if kind == "greedy-random":
+        return core.greedy_order(text, seed)
     if kind == "learned":
         if model is None:
             raise ValueError("the learned order needs an order model file")
@@ -84,24 +94,18 @@ def order_for(d: Json, kind: str = "greedy", seed: int = 1, given: list[int] | N
                 seen.add(v)
                 out.append(v)
         return out
-    if kind not in ("frontier", "greedy-random"):
+    if kind != "frontier":
         raise ValueError(f"unknown spider order {kind!r}")
-    import random
-    rng = random.Random(seed)
     nb: list[list[int]] = [[] for _ in range(n)]
     for w in d["wires"]:
         nb[w["a"]].append(w["b"])
         nb[w["b"]].append(w["a"])
-    outs = {b["spider"] for b in d["outputs"]}
     placed = [False] * n
-    left = [len(x) for x in nb]
     order: list[int] = []
 
     def put(v: int) -> None:
         placed[v] = True
         order.append(v)
-        for u in nb[v]:
-            left[u] -= 1
 
     for v in ins:
         put(v)
@@ -111,12 +115,7 @@ def order_for(d: Json, kind: str = "greedy", seed: int = 1, given: list[int] | N
             if placed[v]:
                 continue
             np_ = sum(placed[u] for u in nb[v])
-            if kind == "frontier":
-                key = (-(2 * np_ - len(nb[v])), v)
-            else:
-                closes = sum(1 for u in nb[v] if placed[u] and left[u] == 1 and u not in outs)
-                stays = np_ < len(nb[v]) or v in outs
-                key = (int(stays) - closes, -np_, rng.random(), v)
+            key = (-(2 * np_ - len(nb[v])), v)
             if best is None or key < best:
                 best = key
         put(best[-1])
@@ -235,6 +234,51 @@ def _pick(d: Json, scorer: Any, need: int, period: int, order: list[int]) -> tup
     return keys[best], pred[best], len(keys)
 
 
+def greedy_orders(d: Json, count: int = ORDERS_TRIED) -> list[list[int]]:
+    """Greedy, then greedy with random ties, each order once."""
+    text = json.dumps(d)
+    out = [core.greedy_order(text)]
+    for seed in range(1, count):
+        o = core.greedy_order(text, seed)
+        if o not in out:
+            out.append(o)
+    return out
+
+
+def score_pairs(d: Json, scorer: Any, orders: list[list[int]], period: int = 10,
+                t_counts: list[int] | None = None) -> list[tuple[float, int, Json]]:
+    """``(predicted log volume, index of the order, board key)`` of every
+    pair of an order and a safe board for it worth a look, smallest first.
+    The first order scores all its boards; the others its ``SHORTLIST`` best
+    and those too small for the first, where they fit."""
+    if t_counts is None:
+        t_counts = (scorer.t_counts() or list(core.T_CHOICES)) if core.needs_t(d) else [0]
+    needs = [need_slots(d, o)[1] for o in orders]
+    keys = safe_keys(d, needs[0], t_counts, period)
+    y = scorer.predict(d, keys, period, orders[0])
+    rank = sorted(range(len(keys)), key=lambda i: y[i])
+    pairs = [(y[i], 0, keys[i]) for i in rank]
+    look = [keys[i] for i in rank[:SHORTLIST]]
+    if min(needs) < needs[0]:
+        look += [k for k in safe_keys(d, min(needs), t_counts, period) if k["c"] * k["r"] < needs[0]]
+    for j, (o, need) in enumerate(zip(orders, needs)):
+        ks = [k for k in look if need <= k["c"] * k["r"] <= MAX_SIZE * need]
+        if j and ks:
+            pairs += [(v, j, k) for v, k in zip(scorer.predict(d, ks, period, o), ks)]
+    return sorted(pairs, key=lambda p: (p[0], p[1], p[2]["width"] * p[2]["height"]))
+
+
+def choose_pair(d: Json, scorer: Any, orders: list[list[int]], period: int = 10) -> tuple[float, int, Json]:
+    """The pair to pack: the best predicted, or the first (greedy) order's
+    best when the other is not better by the margin the network's
+    validation set (``board_net.train.margin``)."""
+    pairs = score_pairs(d, scorer, orders, period)
+    if not pairs:
+        raise ValueError("no family board holds this diagram's inputs")
+    first = next((p for p in pairs if p[1] == 0), pairs[0])
+    return pairs[0] if pairs[0][0] < first[0] - scorer.meta["margin"] else first
+
+
 def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs: list[float] | None = None,
                  progress: Any = None, instructions: bool = True,
                  report: Callable[..., None] | None = None,
@@ -243,7 +287,7 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
     """Run the safe single pass. ``scorer`` is the board picker
     (``load_scorer``); ``order`` is one of ``ORDERS`` (``seed`` for random
     ties, ``given`` for a priority list, ``order_model`` for the learned
-    order); ``route_costs`` the router's cell weights (the built-in learned
+    order; "auto": the network chooses order and board together); ``route_costs`` the router's cell weights (the built-in learned
     ones by default). ``board`` (``user_board``) is packed in place of the
     picker's choice, ``scorer`` then unused; if it is not safe
     (``safety``), ``summary["unsafe"]`` says why and it is packed with the
@@ -256,11 +300,18 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
     text = json.dumps(d)
     say = report or (lambda step, detail, note="": None)
 
-    kind = order
-    order = order_for(d, kind, seed, given, order_model)
-    name = {"greedy": "greedy", "greedy-random": f"greedy with random ties (seed {seed})", "frontier": "frontier",
+    kind, pair = order, None
+    if kind == "auto" and board is None and getattr(scorer, "judges_orders", False):
+        orders = greedy_orders(d)
+        pair = choose_pair(d, scorer, orders, period)
+        order, n_orders = orders[pair[1]], len(orders)
+    else:
+        kind = "greedy" if kind == "auto" else kind
+        order = order_for(d, kind, seed, given, order_model)
+    name = {"auto": "network's order" + (", greedy" if pair and pair[1] == 0 else ""),
+            "greedy": "greedy", "greedy-random": f"greedy with random ties (seed {seed})", "frontier": "frontier",
             "flow": "flow order", "given": "your priority list", "learned": "learned order"}[kind]
-    say("order", f"{name}, {len(order)} spiders")
+    say("order", f"{name}, {len(order)} spiders" + (f", best of {n_orders} orders" if pair else ""))
 
     w, need = need_slots(d, order)
     say("width", f"at most {w} open at once: {need}+ slots")
@@ -272,7 +323,11 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, route_costs
         n_boards, head = 1, f"your board, {n_slots} slots"
     else:
         unsafe = []
-        key, pred, n_boards = _pick(d, scorer, need, period, order)
+        if pair:
+            pred, _, key = pair
+            n_boards = len(safe_keys(d, need, scorer.t_counts() or list(core.T_CHOICES) if core.needs_t(d) else [0], period))
+        else:
+            key, pred, n_boards = _pick(d, scorer, need, period, order)
         board = space.board(d, key, key["t_factories"], period, free_outputs=True)
         head = f"{key['cols']}/{key['rows']} {key['c']}x{key['r']} slots"
     n_t = key["t_factories"]

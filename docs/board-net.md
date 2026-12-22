@@ -1,7 +1,16 @@
 # The board network
 
-Picks the one board the compile packs, given the circuit and the spider
-order. It only chooses among safe boards, so a bad choice costs volume; it
+Chooses the spider order and the board together; the compile then packs that
+one pair:
+
+1. **ZX**: the circuit becomes a simplified ZX diagram.
+2. **Flow**: which spider must come before which.
+3. **Order and board**: greedy and 15 variations of it (ties broken at
+   random). Each needs a number of slots, and only boards with that many are
+   listed, so whatever is chosen fits. The network scores the pairs.
+4. **Pack**, once.
+
+The network only chooses among safe boards, so a bad choice costs volume; it
 never makes a pack fail or come out wrong. Many packs teach it; the compile
 still packs once.
 
@@ -31,7 +40,8 @@ and give the same command to carry on. It uses every core for packing
 (`--device cpu` or `mps` to choose).
 
 `runs/board-net/test.md` holds the result, ending in **PASS** or **NOT YET**.
-To use the network, copy it to where the GUI looks and choose it there:
+To use the network, copy it to where the GUI looks. The GUI then starts with
+it, the order on "Automatic":
 
 ```bash
 cp runs/board-net/board-net.npz models/board/
@@ -39,16 +49,18 @@ cp runs/board-net/board-net.npz models/board/
 
 ## What the run does
 
-1. **Packs** 3,000 circuits, each in two spider orders on 24 safe boards:
-   some that today's picker likes, some it likes less, some at random. A
-   fifth of the circuits are structured (adders, Toffoli ladders, hidden
-   shift, QAOA-like, GHZ), the rest random Clifford+T.
+1. **Packs** 3,000 circuits, each in up to six spider orders (greedy, random
+   ties, and one other) on 12 safe boards: some that today's picker likes,
+   some it likes less, some at random. A fifth of the circuits are structured
+   (adders, Toffoli ladders, hidden shift, QAOA-like, GHZ), the rest random
+   Clifford+T.
 2. **Trains** a first network on those packs.
-3. **Packs the network's 8 favourite boards** for every circuit, adds them to
-   the data and trains again; twice. This shows it the boards it wrongly
+3. **Packs the 8 pairs the network likes best** for every circuit, adds them
+   to the data and trains again; twice. This shows it the pairs it wrongly
    likes.
 4. **Trains the final network**: three from different random starts, whose
-   predictions are averaged.
+   predictions are averaged. The validation circuits then set how sure it
+   must be before it takes another order than greedy's.
 5. **Tests** on 300 circuits never trained on, one pack each way, against
    today's picker.
 
@@ -56,6 +68,7 @@ cp runs/board-net/board-net.npz models/board/
 |---|---:|---|
 | `--circuits` | 3000 | more is the surest way to a better network |
 | `--rounds` | 2 | rounds of step 3 |
+| `--orders`, `--boards` | 6, 12 | orders per circuit, boards per order |
 | `--seeds` | 3 | networks averaged |
 | `--qubits`, `--gates` | 2-32, 10-1200 | sizes of the circuits |
 | `--epochs`, `--hidden`, `--layers` | 30, 96, 4 | training length and network size |
@@ -74,19 +87,20 @@ A folder holds one run's settings; use another folder to change them.
 * **Each board looks at the spiders** (attention) and gets one number: the
   steps it takes per spider. The tiles are known exactly, so they are added,
   not learned.
-* **It is trained to choose.** The main loss is the extra volume of the board
-  it would pick, over the best one packed for that circuit; the exact
+* **It is trained to choose.** The main loss is the extra volume of what
+  it would pick over the best packed, among one order's boards and among all
+  of a circuit's pairs; the exact
   volumes count for little.
 
 The compile runs it with numpy alone; PyTorch is for training.
 
 ## When it passes
 
-With one pack each on the test circuits, in the greedy order: its volume is
-below the old picker's with the whole 95% interval below zero, no circuit
-size (or the structured ones) is worse on average, and the volume checker
-finds nothing. The table also compares it with today's default, the learned
-order with the old picker.
+With one pack each on the test circuits, its pairs' volume is below greedy
+with the old picker's with the whole 95% interval below zero, no circuit size
+(or the structured ones) is worse on average, and the volume checker finds
+nothing. The table also compares it with its own board for greedy, which shows
+what choosing the order adds, and with the learned order and old picker.
 
 To test a network again, or on other sizes:
 

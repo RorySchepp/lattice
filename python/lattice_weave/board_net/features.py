@@ -33,7 +33,38 @@ BOARD_FEATURES = ["cols_paired", "rows_paired", "c", "r", "width", "height", "ar
 LISTS = {"node": NODE_FEATURES, "circuit": CIRCUIT_FEATURES, "board": BOARD_FEATURES}
 
 
-def open_until(d: Json, seq: list[int]) -> tuple[list[int], list[int]]:
+class Circuit:
+    """What every order of a circuit shares: read once."""
+
+    def __init__(self, d: Json):
+        n = len(d["spiders"])
+        self.d = d
+        g = spiders.graph(d, None, 0, 0)
+        self.x = np.asarray(g.x)[:, :len(spiders.SPIDER_FEATURES)]
+        wires = np.asarray(g.wires, np.int64).reshape(-1, 2)
+        self.wires = np.concatenate([wires, wires[:, ::-1]]).T
+        self.flow = np.asarray(g.flow, np.int64).reshape(-1, 2).T
+        f = circuit.diagram_features(d)
+        self.side = [math.log1p(float(f[k])) for k in circuit.DIAGRAM_FEATURES]
+        self.nb: list[list[int]] = [[] for _ in range(n)]
+        for w in d["wires"]:
+            self.nb[w["a"]].append(w["b"])
+            self.nb[w["b"]].append(w["a"])
+        self._links: dict[str, np.ndarray] | None = None
+
+    def links(self) -> dict[str, np.ndarray]:
+        """For the numpy network: the matrices that average each spider's
+        neighbours along the wires and the flow both ways."""
+        if self._links is None:
+            def mean(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+                n = len(self.x)
+                a = np.bincount(dst * n + src, minlength=n * n).reshape(n, n).astype(np.float32)
+                return a / np.maximum(a.sum(1, keepdims=True), 1)
+            self._links = {"wire": mean(*self.wires), "pred": mean(*self.flow), "succ": mean(*self.flow[::-1])}
+        return self._links
+
+
+def open_until(d: Json, seq: list[int], flow: np.ndarray | None = None) -> tuple[list[int], list[int]]:
     """For each spider, the placement it opens at and the one it can close
     after (``n`` for an output), as ``guarantee.rs`` works out the width."""
     n = len(d["spiders"])
@@ -48,21 +79,17 @@ def open_until(d: Json, seq: list[int]) -> tuple[list[int], list[int]]:
         end[b] = max(end[b], pos[a])
     for v in outs:
         end[v] = n
-    corr = d.get("corr") or [[] for _ in range(n)]
-    odd = d.get("odd_corr") or [[] for _ in range(n)]
-    before: list[set[int]] = [set() for _ in range(n)]
-    for s in range(n):
-        for t in {*corr[s], *odd[s]} - {s}:
-            before[t].add(s)
-    changed = True
-    while changed:
-        changed = False
-        for v in range(n):
-            if v not in outs:
-                e = min(n, max([end[v]] + [end[s] for s in before[v]]))
-                if e != end[v]:
-                    end[v], changed = e, True
-    return pos, end
+    s, t = (Circuit(d).flow if flow is None else flow)
+    e = np.array(end)
+    out = np.zeros(n, bool)
+    out[list(outs)] = True
+    s, t = s[~out[t]], t[~out[t]]
+    while True:
+        new = e.copy()
+        np.maximum.at(new, t, e[s])
+        if (new == e).all():
+            return pos, e.tolist()
+        e = new
 
 
 def _curve(values: np.ndarray) -> np.ndarray:
@@ -80,14 +107,17 @@ class Case:
     side: np.ndarray     # CIRCUIT_FEATURES
     need: int
     n_t: int
+    circuit: Circuit
 
 
-def case(d: Json, order: list[int]) -> Case:
+def case(d: Json, order: list[int], shared: Circuit | None = None) -> Case:
+    """``shared``: the circuit's own part, if already read."""
+    shared = shared or Circuit(d)
     n = len(d["spiders"])
     ins = sorted({b["spider"] for b in d["inputs"]})
     seen: set[int] = set()
     seq = [v for v in [*ins, *order, *range(n)] if not (v in seen or seen.add(v))]
-    pos, end = open_until(d, seq)
+    pos, end = open_until(d, seq, shared.flow)
     step = np.zeros(n + 1)
     for v in range(n):
         step[pos[v]] += 1
@@ -95,29 +125,22 @@ def case(d: Json, order: list[int]) -> Case:
     now = np.cumsum(step[:n])
     width = int(now.max())
     need = width + core.SAFE_SPARE
-    nb: list[list[int]] = [[] for _ in range(n)]
-    for w in d["wires"]:
-        nb[w["a"]].append(w["b"])
-        nb[w["b"]].append(w["a"])
+    nb = shared.nb
     placed = [sum(pos[u] < pos[v] for u in nb[v]) for v in range(n)]
     closes = [0] * n
     for v in range(n):
         if end[v] < n:
             closes[seq[end[v]]] += 1
-    g = spiders.graph(d, None, 0, 0)
     extra = [[pos[v] / max(1, n - 1), (end[v] - pos[v]) / n, now[pos[v]] / width,
               placed[v] / max(1, len(nb[v])), math.log1p(closes[v])] for v in range(n)]
-    x = np.concatenate([np.asarray(g.x)[:, :len(spiders.SPIDER_FEATURES)], extra], 1)
-    wires = np.asarray(g.wires, np.int64).reshape(-1, 2)
+    x = np.concatenate([shared.x, extra], 1)
     is_t = np.array([d["spiders"][v]["k"] % 2 for v in seq], float)
-    f = circuit.diagram_features(d)
     side = np.concatenate([
-        [math.log1p(float(f[k])) for k in circuit.DIAGRAM_FEATURES], np.log1p([width, need]),
+        shared.side, np.log1p([width, need]),
         _curve(now / width), _curve(np.cumsum(is_t) / max(1.0, is_t.sum())),
         _curve(np.log1p([placed[v] for v in seq]))])
-    return Case(x.astype(np.float32), np.concatenate([wires, wires[:, ::-1]]).T,
-                np.asarray(g.flow, np.int64).reshape(-1, 2).T, np.asarray(seq, np.int64),
-                side.astype(np.float32), need, int(is_t.sum()))
+    return Case(x.astype(np.float32), shared.wires, shared.flow, np.asarray(seq, np.int64),
+                side.astype(np.float32), need, int(is_t.sum()), shared)
 
 
 def boards(c: Case, keys: list[Json], period: int) -> tuple[np.ndarray, np.ndarray]:

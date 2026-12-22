@@ -137,9 +137,9 @@ def test_gui_runs_the_safe_single_pass():
     app = serve.App(FIXTURES)
     d = app.fixture({"name": "clifford-q5-s1"})
     r = app.run({"diagram": d["id"]})
-    # The learned order, picker and router weights are the defaults.
-    want = single.compile_safe(diagram("clifford-q5-s1"), single.load_scorer(PICKER), instructions=False, order="learned",
-                               order_model=single.load_order_model(ROOT / "models/order/order.npz"))
+    # The learned picker and router weights are the defaults; the greedy order,
+    # as this picker does not judge orders.
+    want = single.compile_safe(diagram("clifford-q5-s1"), single.load_scorer(PICKER), instructions=False)
     assert r["volume"] == want["schedule"]["volume"]
     assert r["board"] == want["summary"]["label"]
     with pytest.raises(serve.ApiError, match="no board picker"):
@@ -209,6 +209,8 @@ def test_gui_order_choices():
     r = app.run({"diagram": d["id"], "order": "frontier"})
     assert "frontier" in r["name"]
     r = app.run({"diagram": d["id"], "order": "learned"})
+    assert "learned" in r["name"]
+    r = app.run({"diagram": d["id"]})
     assert r["name"] == "fusion-q4-s1"
     with pytest.raises(serve.ApiError, match="spider order is one of"):
         app.run({"diagram": d["id"], "order": "step"})

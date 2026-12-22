@@ -188,10 +188,11 @@ SAFE_T_CHOICES = (1, 2, 4, 8)
 """T factory counts the safe pass tries when the count is "auto"."""
 
 
-def greedy_order(diagram: Json | str) -> list[int]:
+def greedy_order(diagram: Json | str, seed: int | None = None) -> list[int]:
     """The fixed spider order of the pass that always finishes: inputs
-    first, then the spider that adds the fewest open spiders."""
-    return _core.greedy_order(_text(diagram))
+    first, then the spider that adds the fewest open spiders (``seed``: ties
+    broken at random)."""
+    return _core.greedy_order(_text(diagram), seed)
 
 
 def order_width(diagram: Json | str, order: list[int]) -> int:

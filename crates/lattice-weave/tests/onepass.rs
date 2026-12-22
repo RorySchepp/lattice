@@ -79,7 +79,7 @@ fn check(prefix: &str, random: usize, factories: &[usize]) {
                     let d = Diagram::from_json(&fs::read_to_string(p).unwrap()).unwrap();
                     let needs_t = (0..d.n() as u32).any(|v| d.needs_t(v));
                     let mut rng = Rng::new(11);
-                    let mut orders = vec![greedy_order(&d)];
+                    let mut orders = vec![greedy_order(&d, None)];
                     for _ in 0..random {
                         let mut o: Vec<u32> = (0..d.n() as u32).collect();
                         rng.shuffle(&mut o);

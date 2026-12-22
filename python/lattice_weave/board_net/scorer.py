@@ -45,6 +45,12 @@ class NetScorer:
                     i, name = k.split("/", 1)
                     self.members[int(i)][name] = z[k]
         self.config, self.meta, self.path = m["config"], m["meta"], str(path)
+        self._last: features.Circuit | None = None
+
+    @property
+    def judges_orders(self) -> bool:
+        """Was it trained to compare spider orders too?"""
+        return "margin" in self.meta
 
     def t_counts(self) -> list[int] | None:
         return self.meta.get("t_factories") or None
@@ -55,21 +61,12 @@ class NetScorer:
             raise ValueError("the board network reads the spider order: pass it")
         if not keys:
             return []
-        c = features.case(d, order)
+        if self._last is None or self._last.d is not d:  # one circuit, many orders
+            self._last = features.Circuit(d)
+        c = features.case(d, order, self._last)
         b, base = features.boards(c, keys, period)
         y = sum(forward(w, self.config, c, b) for w in self.members) / len(self.members)
         return [float(v) for v in base + y]
-
-
-def _mean(h: np.ndarray, src: np.ndarray, dst: np.ndarray) -> np.ndarray:
-    out = np.zeros_like(h)
-    if len(src):
-        o = np.argsort(dst, kind="stable")
-        t = dst[o]
-        starts = np.flatnonzero(np.r_[True, t[1:] != t[:-1]])
-        out[t[starts]] = np.add.reduceat(h[src[o]], starts, axis=0)
-        out /= np.maximum(np.bincount(dst, minlength=len(h)), 1).astype(h.dtype)[:, None]
-    return out
 
 
 def forward(w: dict[str, np.ndarray], config: Json, c: features.Case, boards: np.ndarray,
@@ -81,12 +78,15 @@ def forward(w: dict[str, np.ndarray], config: Json, c: features.Case, boards: np
         return y if b is None else y + b
 
     h = np.maximum(lin("inp", (c.x - w["node_mean"]) / w["node_std"]), 0)
+    near = c.circuit.links()
     prev, nxt = c.seq[:-1], c.seq[1:]
     for i in range(config["layers"]):
         p = f"layers.{i}."
-        m = (lin(p + "self_", h) + lin(p + "wire", _mean(h, *c.wires)) + lin(p + "pred", _mean(h, *c.flow))
-             + lin(p + "succ", _mean(h, *c.flow[::-1])) + lin(p + "before", _mean(h, prev, nxt))
-             + lin(p + "after", _mean(h, nxt, prev)))
+        before, after = np.zeros_like(h), np.zeros_like(h)
+        before[nxt], after[prev] = h[prev], h[nxt]
+        m = lin(p + "self_", h) + lin(p + "before", before) + lin(p + "after", after)
+        for k, mean in near.items():
+            m += lin(p + k, mean @ h)
         m = (m - m.mean(-1, keepdims=True)) / np.sqrt(m.var(-1, keepdims=True) + 1e-5)
         h = h + np.maximum(m * w[p + "norm.weight"] + w[p + "norm.bias"], 0)
     k = lin("key", h).T / np.float32(math.sqrt(h.shape[1]))

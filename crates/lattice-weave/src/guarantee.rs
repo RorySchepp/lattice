@@ -14,13 +14,16 @@
 //! [`crate::onepass`].
 
 use crate::diagram::Diagram;
+use crate::rng::Rng;
 
 /// A spider order fixed before packing: the input spiders first (they
 /// start as columns), then again and again the unplaced spider that adds
 /// the fewest open spiders (its own, if it will wait on unplaced
 /// neighbours, minus the neighbours whose last unplaced neighbour it is);
-/// ties go to the one with the most placed neighbours, then the lowest id.
-pub fn greedy_order(d: &Diagram) -> Vec<u32> {
+/// ties go to the one with the most placed neighbours, then the lowest id,
+/// or with `seed` a random one.
+pub fn greedy_order(d: &Diagram, seed: Option<u64>) -> Vec<u32> {
+    let mut rng = seed.map(Rng::new);
     let n = d.n();
     let mut placed = vec![false; n];
     let mut order = Vec::with_capacity(n);
@@ -43,7 +46,7 @@ pub fn greedy_order(d: &Diagram) -> Vec<u32> {
         }
     }
     while order.len() < n {
-        let mut best: Option<(i64, i64, usize)> = None;
+        let mut best: Option<(i64, i64, u64, usize)> = None;
         for v in 0..n {
             if placed[v] {
                 continue;
@@ -60,12 +63,17 @@ pub fn greedy_order(d: &Diagram) -> Vec<u32> {
                 }
             }
             let stays = (np as usize) < d.spider_wires[v].len() || d.is_output[v];
-            let key = (i64::from(stays) - closes, -np, v);
+            let key = (
+                i64::from(stays) - closes,
+                -np,
+                rng.as_mut().map_or(0, Rng::next_u64),
+                v,
+            );
             if best.is_none_or(|b| key < b) {
                 best = Some(key);
             }
         }
-        let (_, _, v) = best.expect("an unplaced spider");
+        let (_, _, _, v) = best.expect("an unplaced spider");
         place(v, &mut placed, &mut left, &mut order);
     }
     order

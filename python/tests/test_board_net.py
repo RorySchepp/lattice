@@ -59,10 +59,11 @@ def test_structured_circuits_become_diagrams(kind, q):
 def test_a_stopped_line_is_dropped_and_rounds_merge(tmp_path):
     f = tmp_path / "data.jsonl"
     b = lambda v: {"volume": v, "cut": False}  # noqa: E731
-    f.write_text(json.dumps({"name": "a", "round": 0, "groups": [{"boards": [b(1)]}]}) + "\n"
-                 + json.dumps({"name": "a", "round": 1, "groups": [{"boards": [b(2)]}]}) + '\n{"name": "b", "ro')
+    f.write_text(json.dumps({"name": "a", "round": 0, "groups": [{"order": [0, 1], "boards": [b(1)]}]}) + "\n"
+                 + json.dumps({"name": "a", "round": 1, "groups": [{"order": [1, 0], "boards": [b(3)]},
+                                                                {"order": [0, 1], "boards": [b(2)]}]}) + '\n{"name": "b", "ro')
     r = data.merged(data.read(f))
-    assert len(r) == 1 and [x["volume"] for x in r[0]["groups"][0]["boards"]] == [1, 2]
+    assert len(r) == 1 and [[x["volume"] for x in g["boards"]] for g in r[0]["groups"]] == [[1, 2], [3]]
 
 
 @needs_torch
@@ -94,6 +95,33 @@ def test_numpy_gives_the_pytorch_numbers_and_the_compile_takes_it(tmp_path):
     assert r["summary"]["t_factories"] in (0, 2, 4)
     with pytest.raises(ValueError, match="order"):
         s.predict(d, keys, 10)
+
+
+@needs_torch
+def test_the_network_chooses_a_pair_that_fits(tmp_path):
+    import torch
+
+    from lattice_weave.board_net import net, scorer
+
+    torch.manual_seed(2)
+    m = net.BoardNet(hidden=16, layers=1, heads=2)
+    f = tmp_path / "n.npz"
+    for margin in (0.0, 9.0):
+        scorer.save(f, m.config, [m.weights()], {"t_factories": [2, 4], "margin": margin})
+        s = single.load_scorer(f)
+        for p in DIAGRAMS[::9]:
+            d = json.loads(p.read_text())
+            orders = single.greedy_orders(d)
+            assert orders[0] == single.order_for(d, "greedy") and len({tuple(o) for o in orders}) == len(orders)
+            pairs = single.score_pairs(d, s, orders)
+            for y, i, k in pairs[:: len(pairs) // 50 + 1]:
+                assert k["c"] * k["r"] >= single.need_slots(d, orders[i])[1]
+            y, i, k = single.choose_pair(d, s, orders)
+            assert (i == 0) if margin else (y == pairs[0][0])
+            # The numbers of a shortlist are the full scan's.
+            assert s.predict(d, [k], 10, orders[i])[0] == pytest.approx(y, abs=1e-4)
+            r = single.compile_safe(d, s, instructions=False, order="auto")
+            assert r["summary"]["board"] == k and r["summary"]["order"].startswith("network's order")
 
 
 @needs_torch

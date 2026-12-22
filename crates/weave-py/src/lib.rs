@@ -332,9 +332,10 @@ fn check_costs(c: Option<Vec<f64>>) -> PyResult<Vec<f64>> {
 /// The fixed spider order of the pass that always finishes
 /// ([`lattice_weave::guarantee::greedy_order`]).
 #[pyfunction]
-fn greedy_order(diagram: &str) -> PyResult<Vec<u32>> {
+#[pyo3(signature = (diagram, seed=None))]
+fn greedy_order(diagram: &str, seed: Option<u64>) -> PyResult<Vec<u32>> {
     let d = Diagram::from_json(diagram).map_err(err)?;
-    Ok(lattice_weave::guarantee::greedy_order(&d))
+    Ok(lattice_weave::guarantee::greedy_order(&d, seed))
 }
 
 /// The most spiders an order holds open at once

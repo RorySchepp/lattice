@@ -20,7 +20,7 @@ from typing import Any
 
 Json = dict[str, Any]
 MODELS = Path(__file__).resolve().parents[3] / "models"
-QUICK = {"circuits": 60, "test_circuits": 12, "rounds": 1, "seeds": 1, "epochs": 4, "boards": 12, "top": 4,
+QUICK = {"circuits": 60, "test_circuits": 12, "rounds": 1, "seeds": 1, "epochs": 4, "orders": 4, "boards": 8, "top": 4,
          "gates": (10, 150), "qubits": (2, 10), "hidden": 32, "layers": 2}
 
 
@@ -63,12 +63,13 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--order-model", default=default("order/order.npz"), help="the learned order (or none)")
     run.add_argument("--quick", action="store_true", help="a tiny run, to see that everything works")
     run.add_argument("--circuits", type=int, default=3000, help="training and validation circuits (default 3000)")
-    run.add_argument("--boards", type=int, default=24, help="boards packed per circuit and order at first")
+    run.add_argument("--boards", type=int, default=12, help="boards packed per order at first (default 12)")
+    run.add_argument("--orders", type=int, default=6, help="spider orders packed per circuit (default 6)")
     run.add_argument("--rounds", type=int, default=2, help="rounds of packing the network's own favourites")
-    run.add_argument("--top", type=int, default=8, help="favourites packed per round")
+    run.add_argument("--top", type=int, default=8, help="favourite pairs packed per round")
     run.add_argument("--seeds", type=int, default=3, help="networks averaged in the final one (default 3)")
     run.add_argument("--epochs", type=int, default=30)
-    run.add_argument("--batch", type=int, default=16)
+    run.add_argument("--batch", type=int, default=4, help="circuits per training step (default 4)")
     run.add_argument("--lr", type=float, default=1e-3)
     run.add_argument("--hidden", type=int, default=96)
     run.add_argument("--layers", type=int, default=4)
@@ -112,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     f.write_text(json.dumps(config, indent=1))
 
     plan = {"qubits": a.qubits, "gates": a.gates}
-    o = {"first": first, "order_model": om, "period": a.period, "boards": a.boards, "top": a.top}
+    o = {"first": first, "order_model": om, "period": a.period, "boards": a.boards, "orders": a.orders, "top": a.top}
     path = out / "data.jsonl"
     final = out / "board-net.npz"
     if not final.exists():

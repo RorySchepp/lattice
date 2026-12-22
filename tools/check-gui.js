@@ -68,23 +68,23 @@ async function compile(page, label, setup) {
   // White, not off-white, and the learned choices first.
   const bg = await page.evaluate(() => ["body", "aside"].map((q) => getComputedStyle(document.querySelector(q)).backgroundColor));
   if (bg.some((c) => c !== "rgb(255, 255, 255)")) { console.log(`FAIL the page is not white: ${bg.join(", ")}`); bad++; }
-  for (const id of ["order", "board-kind", "route-kind"]) {
+  for (const [id, first] of [["order", "auto"], ["board-kind", "learned"], ["route-kind", "learned"]]) {
     const v = await page.inputValue(`#${id}`);
-    if (v !== "learned") { console.log(`FAIL #${id} starts at ${v}, not learned`); bad++; }
+    if (v !== first) { console.log(`FAIL #${id} starts at ${v}, not ${first}`); bad++; }
   }
   // Each choice shows only its own settings; constant weight has none.
   for (const [pick, own] of [["board-kind", { learned: "board-learned", size: "board-size", file: "board-file-row" }],
     ["route-kind", { constant: null, set: "route-set", learned: "route-learned" }],
-    ["order", { greedy: null, "greedy-random": "seed-row", given: "given-row", learned: "order-model" }]]) {
+    ["order", { auto: null, greedy: null, "greedy-random": "seed-row", given: "given-row", learned: "order-model" }]]) {
     for (const [value, shown] of Object.entries(own)) {
       await page.selectOption(`#${pick}`, value);
       for (const id of Object.values(own).filter(Boolean)) {
         if ((await page.locator(`#${id}`).isVisible()) !== (id === shown)) { console.log(`FAIL ${pick} ${value}: #${id} should ${id === shown ? "" : "not "}show`); bad++; }
       }
     }
-    await page.selectOption(`#${pick}`, "learned");
+    await page.selectOption(`#${pick}`, pick === "order" ? "auto" : "learned");
   }
-  bad += await compile(page, "example, everything learned", async () => {});
+  bad += await compile(page, "example, the defaults", async () => {});
   bad += await compile(page, "random circuit, new seed", async (p) => {
     await p.click('[data-pane="c-random"]');
     const s0 = await p.inputValue("#r-s");
