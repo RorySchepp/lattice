@@ -15,7 +15,7 @@
   --series-1: #3b7bcb; --series-2: #dd7a40; --series-3: #1fab8e; --series-4: #dba428;
   --series-5: #d982a8; --series-6: #1f7d33; --series-7: #6d55c8; --series-8: #d0504e;
   /* the board, after "A Game of Surface Codes" */
-  --b-board: #eef0f1; --b-grid: #cfd3d6; --b-patch: #e6cf8f; --b-brief: #eadfcf; --b-merge: #6fa9cf; --b-plain: #7cc08a;
+  --b-board: #eef0f1; --b-grid: #cfd3d6; --b-patch: #e6cf8f; --b-brief: #eadfcf; --b-merge: #6fa9cf;
   --b-magic: #fdf0cc; --b-ink: #16161a; --b-dead: #a9adb3;
   /* roles in 3D */
   --r-patch: #e6cf8f; --r-wire: #6fa9cf; --r-t: #dd7a40; --r-s: #1fab8e; --r-in: #6d55c8; --r-out: #1b1d22;
@@ -229,6 +229,9 @@ function buildRun(name, sch, findings) {
     name, sch, instr, ...fixes, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, fromPrev, toNext, use, inj, injOf, stepsOf, cellsOf,
     firstStep, lastStep, realisedStep, factories, tPort, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
   };
+  // Whether a tile's cell is there in the step before or after, or is an input's
+  // or output's: a patch. Any other is part of an ancilla.
+  run.stays = (step, t) => fromPrev[step].has(t) || toNext[step].has(t) || (step === 1 && inTile.has(t)) || (step === N && outTile.has(t));
   run.circuit = d.source && d.source.qasm ? parseQasm(d.source.qasm) : null;
   return run;
 }
@@ -640,10 +643,11 @@ const flip = (k) => (k === "Z" ? "X" : "Z");
 const edgeType = (kind, upright, open) => (open ? flip((kind || "ZX")[upright ? 1 : 0]) : (kind || "ZX")[upright ? 0 : 1]);
 function drawBoard(r, view) {
   // Drawn as in Litinski's "A Game of Surface Codes": patches with solid (Z)
-  // and dashed (X) edges, a rectangle where two are merged: blue with a
-  // Hadamard, green without. A cell that is there the step before or after is a
-  // patch, with all its edges; those of this step only are ancillas, in one
-  // piece where they are joined. T ports are outside, at the board's edge.
+  // and dashed (X) edges, a blue rectangle where two are merged. A cell
+  // that is there the step before or after is a patch. Those of this step only,
+  // of any spider, are one plain ancilla where they are joined, as in its Fig. 2e:
+  // it measures the product of the edges it is merged with. T ports are outside,
+  // at the board's edge, and an ancilla runs to one to take its state.
   const cv = view.board, W = r.W, H = r.H, below = 18;
   // Tiles and insets fall on whole screen pixels, or joined tiles show a hairline.
   const dpr = window.devicePixelRatio || 1, snap = (x, f = Math.round) => Math.max(1, f(x * dpr)) / dpr;
@@ -655,7 +659,7 @@ function drawBoard(r, view) {
   const ts = snap(Math.max(6, Math.min(104, fitW, Math.max(fitH, 15))), Math.floor), o = snap(Math.max(ts * 0.07, Math.min(2, ts * 0.14))); // small tiles too leave room for a merge's colour
   const step = S.step, g = setupCanvas(cv, ox + ts * W + pad[0] + 4, oy + ts * H + pad[2] + below);
   Object.assign(view, { ts, ox, oy });
-  const ink = css("--b-ink"), patch = css("--b-patch"), brief = css("--b-brief"), merges = { had: css("--b-merge"), plain: css("--b-plain") }, muted = css("--text-secondary"), sel = css("--select");
+  const ink = css("--b-ink"), patch = css("--b-patch"), brief = css("--b-brief"), merge = css("--b-merge"), muted = css("--text-secondary"), sel = css("--select");
   const X = (t) => (t % W) * ts, Y = (t) => Math.floor(t / W) * ts, lw = Math.max(1, Math.min(3, ts * 0.034));
   // Axes: x along the bottom, y down the side.
   g.font = "10px Inter, system-ui, sans-serif"; g.fillStyle = muted; g.textBaseline = "middle";
@@ -676,68 +680,62 @@ function drawBoard(r, view) {
   const cells = ends ? new Map([...ends.keys()].map((t) => [t, r.layers[step === 0 ? 1 : r.N].get(t) || { v: null, kind: "ZXZ" }])) : r.layers[step];
   const pipes = ends ? [] : r.pipes[step], inj = ends ? [] : r.inj[step];
   const key = (a, b) => (a < b ? `${a},${b}` : `${b},${a}`), joined = new Set();
-  // There in the step before or after: also an input's or output's only cell.
-  const stays = (t) => ends || r.fromPrev[step].has(t) || r.toNext[step].has(t) || (step === 1 && r.inTile.has(t)) || (step === r.N && r.outTile.has(t));
-  const plain = pipes.filter((p) => p.wire == null && (stays(p.a) || stays(p.b)));
-  for (const p of pipes) if (p.wire == null && !stays(p.a) && !stays(p.b)) joined.add(key(p.a, p.b));
+  const stays = (t) => ends || r.stays(step, t);
+  // The ancillas' tiles, with the spider of each, and those to a T port: the side it is on.
+  const ancilla = new Map([...cells].filter(([t]) => !stays(t)).map(([t, c]) => [t, c.v])), way = new Map(), merged = [];
+  for (const x of inj) if (x.kind === "T") { ancilla.set(x.from, x.spider); way.set(x.from, outer(x.from)); }
+  for (const [a, b] of [...pipes.map((p) => [p.a, p.b]), ...inj.map((x) => [x.from, x.at])]) ancilla.has(a) && ancilla.has(b) ? joined.add(key(a, b)) : merged.push([a, b]);
   // Sides: 0 right, 1 left, 2 bottom, 3 top.
   const DX = [1, -1, 0, 0], DY = [0, 0, 1, -1];
   const J = (t, s) => { const x = (t % W) + DX[s], y = Math.floor(t / W) + DY[s]; return x >= 0 && y >= 0 && x < W && y < H && joined.has(key(t, y * W + x)); };
-  for (const [t] of cells) {
-    g.fillStyle = stays(t) ? patch : brief;
-    const L = J(t, 1) ? 0 : o, R = J(t, 0) ? 0 : o, U = J(t, 3) ? 0 : o, D = J(t, 2) ? 0 : o;
+  for (const t of new Set([...cells.keys(), ...ancilla.keys()])) {
+    g.fillStyle = ancilla.has(t) ? brief : patch;
+    const [R, L, D, U] = [0, 1, 2, 3].map((s) => (J(t, s) || way.get(t) === s ? 0 : o));
     g.fillRect(X(t) + L, Y(t) + o, ts - L - R, ts - 2 * o); g.fillRect(X(t) + o, Y(t) + U, ts - 2 * o, ts - U - D);
   }
-  const between = (a, b, had) => {
+  const between = (a, b) => {
     const h = Y(a) === Y(b), x = Math.max(X(a), X(b)), y = Math.max(Y(a), Y(b)), k = Math.max(o * 1.6, 1.5);
-    g.fillStyle = had ? merges.had : merges.plain; h ? g.fillRect(x - k, y + o, 2 * k, ts - 2 * o) : g.fillRect(x + o, y - k, ts - 2 * o, 2 * k);
+    g.fillStyle = merge; h ? g.fillRect(x - k, y + o, 2 * k, ts - 2 * o) : g.fillRect(x + o, y - k, ts - 2 * o, 2 * k);
   };
   const open = new Set(); // merged sides, as "tile,side"
   const opens = (a, b) => { const s = b === a + 1 ? 0 : b === a - 1 ? 1 : b > a ? 2 : 3; open.add(`${a},${s}`).add(`${b},${s ^ 1}`); };
-  for (const p of pipes) if (p.wire != null) { between(p.a, p.b, p.had); opens(p.a, p.b); }
-  for (const p of plain) { between(p.a, p.b, false); opens(p.a, p.b); }
-  for (const x of inj) opens(x.from, x.at);
+  for (const [a, b] of merged) opens(a, b);
   const font = (k, it) => { g.font = `${it ? "italic " : ""}${Math.max(7, Math.round(ts * k))}px "Latin Modern Math", "STIX Two Text", "Times New Roman", serif`; };
   const text = (s, x, y, k, it) => { g.fillStyle = ink; g.textAlign = "center"; g.textBaseline = "middle"; font(k, it); g.fillText(s, x, y); };
   const sub = (n) => [...String(n)].map((c) => "₀₁₂₃₄₅₆₇₈₉"[c]).join("");
   const edges = [];
-  // The states taken in this step, each an ancilla beside the spider that takes
-  // it: an S state is made there, a T state comes in from its port.
-  const way = new Map();
-  for (const x of inj) {
-    const t = x.from, side = x.kind === "T" ? outer(t) : -1, x0 = X(t) + (side === 1 ? 0 : o), y0 = Y(t) + (side === 3 ? 0 : o);
-    g.fillStyle = brief; g.fillRect(x0, y0, X(t) + ts - (side === 0 ? 0 : o) - x0, Y(t) + ts - (side === 2 ? 0 : o) - y0);
-    const up = Y(t) === Y(x.at), touch = edgeType(cells.get(x.at).kind, up, true);
-    if (side >= 0) way.set(t, side);
-    for (let s = 0; s < 4; s++) if (s !== side) edges.push([t, s, (s < 2) === up ? touch : flip(touch), -1]);
-    if (ts >= 20 && side < 0) text("|Y⟩", X(t) + ts / 2, Y(t) + ts / 2, 0.27, true);
-    between(t, x.at, false);
+  // S states, each a patch of its own beside what takes it.
+  for (const x of inj) if (x.kind !== "T") {
+    const t = x.from, up = Y(t) === Y(x.at), touch = edgeType(cells.get(x.at).kind, up, true);
+    g.fillStyle = patch; g.fillRect(X(t) + o, Y(t) + o, ts - 2 * o, ts - 2 * o);
+    for (let s = 0; s < 4; s++) edges.push([t, s, (s < 2) === up ? touch : flip(touch), -1]);
+    if (ts >= 20) text("|Y⟩", X(t) + ts / 2, Y(t) + ts / 2, 0.27, true);
   }
-  // Edges in one line along joined tiles, so dashes run on unbroken.
-  for (const [t, c] of cells) for (let s = 0; s < 4; s++) if (!J(t, s)) edges.push([t, s, edgeType(c.kind, s < 2, open.has(`${t},${s}`)), c.v]);
+  for (const [a, b] of merged) between(a, b);
+  const fl = faultLoc(), bad = fl && fl.r === r ? fl.f.at.spider : null;
+  // Edges in one line along joined tiles; an ancilla's have no type, and are of
+  // all its spiders but one that is marked.
+  for (const [t, v] of ancilla) for (let s = 0; s < 4; s++) if (!J(t, s) && way.get(t) !== s) edges.push([t, s, "", v === S.spider || v === bad ? v : -1]);
+  for (const [t, c] of cells) if (!ancilla.has(t)) for (let s = 0; s < 4; s++) edges.push([t, s, edgeType(c.kind, s < 2, open.has(`${t},${s}`)), c.v]);
   const lines = new Map();
   for (const [t, s, k, v] of edges) {
     const up = s < 2, base = up ? Y(t) : X(t), at = (up ? X(t) : Y(t)) + (s % 2 ? o : ts - o);
-    // Past a joined tile's border: on into its edge, or to the corner there.
-    const past = (d) => {
-      if (v < 0) return way.get(t) === d ? 0 : -o;
-      if (!J(t, d)) return -o;
-      const u = t + DX[d] + W * DY[d];
-      return J(u, s) || edgeType(cells.get(u).kind, up, open.has(`${u},${s}`)) === k ? o : 0;
-    };
+    // On into a joined tile, to the corner there or its own edge, or to the port.
+    const past = (d) => (J(t, d) ? o : way.get(t) === d && !k ? 0 : -o);
     const lo = base - past(up ? 3 : 1), hi = base + ts + past(up ? 2 : 0), id = `${s},${at},${k},${v}`;
     if (!lines.has(id)) lines.set(id, { up, at, k, v, runs: [] });
     lines.get(id).runs.push([lo, hi]);
   }
-  const fl = faultLoc(), bad = fl && fl.r === r ? fl.f.at.spider : null;
   const drawEdges = (list, colour, width) => {
-    g.strokeStyle = colour; g.lineWidth = width; g.lineCap = "butt";
+    g.strokeStyle = colour; g.lineCap = "butt";
     for (const e of list) {
+      const wide = e.k ? width : Math.max(1, width * 0.45);
+      g.lineWidth = wide;
       g.setLineDash(e.k === "X" ? [lw * 2.4, lw * 1.6] : []);
       const m = [];
       for (const q of e.runs.sort((a, b) => a[0] - b[0])) m.length && q[0] <= m[m.length - 1][1] + 0.01 ? (m[m.length - 1][1] = Math.max(q[1], m[m.length - 1][1])) : m.push([...q]);
       // Ends run on by half the line's width, so solid corners close.
-      for (const [a, b] of m) { const z = e.k === "X" ? 0 : width / 2; g.beginPath(); e.up ? (g.moveTo(e.at, a - z), g.lineTo(e.at, b + z)) : (g.moveTo(a - z, e.at), g.lineTo(b + z, e.at)); g.stroke(); }
+      for (const [a, b] of m) { const z = e.k === "X" ? 0 : wide / 2; g.beginPath(); e.up ? (g.moveTo(e.at, a - z), g.lineTo(e.at, b + z)) : (g.moveTo(a - z, e.at), g.lineTo(b + z, e.at)); g.stroke(); }
     }
     g.setLineDash([]);
   };
@@ -746,12 +744,20 @@ function drawBoard(r, view) {
   drawEdges(all.filter(hot), bad != null ? css("--fault") : sel, lw * 1.7);
   // Labels.
   if (ts >= 13) {
-    // One label to a slot; a joined piece without a slot has one too.
-    const named = new Set(), name = (t) => { const todo = [t]; while (todo.length) { const u = todo.pop(); if (named.has(u)) continue; named.add(u); for (let s = 0; s < 4; s++) if (J(u, s)) todo.push(u + DX[s] + W * DY[s]); } };
-    for (const [t] of cells) if (r.tiles[t] === "S") name(t);
+    // "ancilla" once on each, in the middle of its longest row.
+    const seen = new Set();
+    if (ts >= 40) for (const t0 of ancilla.keys()) {
+      const todo = [t0]; let best = null;
+      while (todo.length) {
+        const t = todo.pop(); if (seen.has(t)) continue; seen.add(t);
+        for (let s = 0; s < 4; s++) if (J(t, s)) todo.push(t + DX[s] + W * DY[s]);
+        if (!J(t, 1)) { let n = 1; while (J(t + n - 1, 0)) n++; if (!best || n > best[1]) best = [t, n]; }
+      }
+      if (best) text("ancilla", X(best[0]) + (best[1] * ts) / 2, Y(best[0]) + ts / 2, best[1] > 1 ? 0.24 : 0.2);
+    }
     const qubit = ends || (step === 1 ? r.inTile : new Map());
     for (const [t, c] of cells) {
-      if (r.tiles[t] !== "S" && !qubit.has(t)) { if (named.has(t)) continue; name(t); }
+      if (ancilla.has(t)) continue;
       const x = X(t) + ts / 2, y = Y(t) + ts / 2;
       if (!qubit.has(t)) text(c.v, x, y, ts < 28 ? 0.42 : 0.27, true);
       else if (ts < 28) text(`q${sub(qubit.get(t))}`, x, y, 0.4, true);
@@ -761,16 +767,16 @@ function drawBoard(r, view) {
   if (S.tile && S.tile.run === view.ri) { g.strokeStyle = sel; g.lineWidth = 1; g.strokeRect(X(S.tile.t) + 0.5, Y(S.tile.t) + 0.5, ts - 1, ts - 1); }
   g.restore();
   g.strokeStyle = ink; g.lineWidth = Math.max(1.5, lw * 0.8); roundRect(g, 0, 0, W * ts, H * ts, Math.min(6, ts * 0.2)); g.stroke();
-  // The T ports outside, each with the steps until its state is ready; open to
-  // the board while its state comes in.
+  // The T ports outside, each with the steps until its state is ready, and
+  // merged with the ancilla that takes it.
   view.ports = r.factories.map((f, i) => {
-    const s = outer(f.pos), w = f.wait[Math.min(step, r.N + 1)] ?? f.period, taken = way.has(f.pos), in0 = snap(1), up = s < 2;
+    const s = outer(f.pos), w = f.wait[Math.min(step, r.N + 1)] ?? f.period, taken = way.has(f.pos), up = s < 2;
     const x = s === 1 ? -depth : s === 0 ? W * ts : X(f.pos) + o, y = s === 3 ? -depth : s === 2 ? H * ts : Y(f.pos) + o, pw = up ? depth : ts - 2 * o, ph = up ? ts - 2 * o : depth;
-    g.fillStyle = taken ? brief : css("--b-magic"); g.fillRect(x, y, pw, ph);
+    g.fillStyle = css("--b-magic"); g.fillRect(x, y, pw, ph);
     g.strokeStyle = ink; g.lineWidth = Math.max(1, lw * 0.6); g.strokeRect(x, y, pw, ph);
-    if (taken) { const e = Math.max(3, lw * 2); g.fillStyle = brief; up ? g.fillRect((s === 1 ? 0 : W * ts) - e / 2, y + in0, e, ph - 2 * in0) : g.fillRect(x + in0, (s === 3 ? 0 : H * ts) - e / 2, pw - 2 * in0, e); }
+    if (taken) { const e = Math.max(o * 1.6, 2); g.fillStyle = merge; up ? g.fillRect((s === 1 ? 0 : W * ts) - e, y, 2 * e, ph) : g.fillRect(x, (s === 3 ? 0 : H * ts) - e, pw, 2 * e); }
     g.fillStyle = ink; g.globalAlpha = w ? 0.6 : 1; g.textAlign = "center"; g.textBaseline = "middle";
-    const cx = x + pw / 2, cy = y + ph / 2, when = taken ? "" : w ? `in ${w}` : "ready", face = (z, it) => { g.font = `${it ? "italic " : ""}${z}px "Latin Modern Math", "STIX Two Text", "Times New Roman", serif`; };
+    const off = taken ? Math.max(o * 1.6, 2) / 2 : 0, cx = x + pw / 2 + (s === 0 ? off : s === 1 ? -off : 0), cy = y + ph / 2 + (s === 2 ? off : s === 3 ? -off : 0), when = taken ? "" : w ? `in ${w}` : "ready", face = (z, it) => { g.font = `${it ? "italic " : ""}${z}px "Latin Modern Math", "STIX Two Text", "Times New Roman", serif`; };
     if (up && ph >= 40) { face(14, true); g.fillText("|m⟩", cx, cy - 8); face(11); g.fillText(when, cx, cy + 8, pw - 2); }
     else if (!up && pw >= 58) { face(14); g.fillText(`|m⟩ ${when}`.trim(), cx, cy, pw - 4); }
     else { face(Math.min(12, pw - 2), !w); g.fillText(w || "|m⟩", cx, cy, pw - 2); }
@@ -786,7 +792,7 @@ function boardHit(r, view, e) {
   const t = y * r.W + x, c = ended(r) ? null : (r.layers[S.step] || new Map()).get(t);
   // On a merge: within its rectangle, on either side of the edge.
   let on = null;
-  if (S.step >= 1 && !ended(r)) for (const p of r.pipes[S.step]) if (p.wire != null && (p.a === t || p.b === t)) {
+  if (S.step >= 1 && !ended(r)) for (const p of r.pipes[S.step]) if ((p.wire != null || r.stays(S.step, p.a) || r.stays(S.step, p.b)) && (p.a === t || p.b === t)) {
     const u = p.a === t ? p.b : p.a, d = u === t + 1 ? 1 - (fx - x) : u === t - 1 ? fx - x : u > t ? 1 - (fy - y) : fy - y;
     if (d < 0.14) on = p;
   }
@@ -794,20 +800,20 @@ function boardHit(r, view, e) {
 }
 function mergeText(r, p, step) {
   const type = (t) => edgeType(r.layers[step].get(t).kind, Math.abs(p.a - p.b) === 1, true);
-  return `${type(p.a)}⊗${type(p.b)} merge, wire ${p.wire}${p.had ? " (Hadamard)" : ""}`;
+  return `${type(p.a)}⊗${type(p.b)} merge, ${p.wire == null ? "one spider" : `wire ${p.wire}${p.had ? " (Hadamard)" : ""}`}`;
 }
 function portTip(view, e) {
   const rect = view.board.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
   return (view.ports || []).find((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h)?.tip;
 }
 function boardTip(r, h) {
-  if (h.merge) return `${mergeText(r, h.merge, S.step)}\nspiders ${r.layers[S.step].get(h.merge.a).v} and ${r.layers[S.step].get(h.merge.b).v}`;
+  if (h.merge) { const [a, b] = [h.merge.a, h.merge.b].map((t) => r.layers[S.step].get(t).v); return `${mergeText(r, h.merge, S.step)}\n${a === b ? `spider ${a}` : `spiders ${a} and ${b}`}`; }
   const lines = [];
   if (S.step === 0 && r.inTile.has(h.t)) lines.push(`input q${r.inTile.get(h.t)}`);
   if (ended(r) && r.outTile.has(h.t)) lines.push(`output q${r.outTile.get(h.t)}`);
-  for (const x of (ended(r) ? [] : r.inj[S.step]) || []) if (x.from === h.t) lines.push(x.kind === "T" ? `T state from port ${x.source} for spider ${x.spider}` : `|Y⟩ state for spider ${x.spider}${x.kind === "fix" ? " (fix)" : ""}`);
+  for (const x of (ended(r) ? [] : r.inj[S.step]) || []) if (x.from === h.t) lines.push(x.kind === "T" ? `ancilla for the T state from port ${x.source} for spider ${x.spider}` : `|Y⟩ state for spider ${x.spider}${x.kind === "fix" ? " (fix)" : ""}`);
   const c = ended(r) ? "" : cellLabel(r, h.t, S.step);
-  if (c) lines.push(c);
+  if (c) lines.push(S.step >= 1 && !r.stays(S.step, h.t) ? `ancilla, ${c}` : c);
   return lines.join("\n");
 }
 const tileName = (r, h) => `Tile ${h.x}, ${h.y} · ${{ S: "slot", ".": "lane", "#": "dead" }[r.tiles[h.t]] || "tile"}`;
@@ -1708,7 +1714,7 @@ function buildViews() {
       <div class="centre">
       <div data-pane="board">
         <div class="card"><h2>Board <span class="muted"><span data-k="bstep"></span></span></h2><div class="scroll"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch, also there the step before or after</span><span><i class="sw" style="background:var(--b-brief)"></i>ancilla, this step only</span><span><i class="sw" style="background:var(--b-plain)"></i>merge</span><span><i class="sw" style="background:var(--b-merge)"></i>Hadamard merge</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>T port, and the steps until its state is ready</span></div></div>
+          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch, labelled with its spider</span><span><i class="sw" style="background:var(--b-brief);border:1px solid var(--b-ink)"></i>ancilla, this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge: each ancilla measures one product of the edges it is merged with</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>T port, and the steps until its state is ready</span></div></div>
         <div class="card"><h2>Spacetime <span class="muted" data-k="sthead"></span></h2><div><canvas data-k="st" aria-label="Tile use over time"></canvas></div></div>
         <div class="card"><h2>Tiles in use <span class="muted" data-k="usehead"></span></h2><div><canvas data-k="use" aria-label="Number of tiles in use in each step"></canvas></div></div>
       </div>

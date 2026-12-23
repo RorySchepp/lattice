@@ -81,12 +81,13 @@ slot, and the schedule says which. The choices:
 * **Board:** which trained board network to use.
 
 The board is drawn as in Litinski's *A Game of Surface Codes*: patches with
-solid (Z) and dashed (X) edges, and a rectangle where two are merged: green, or
-blue with a Hadamard, where a solid edge meets a dashed one. A cell that is also
-there the step before or after is a patch with all its edges; ancillas, there
-for one step only, are paler and in one piece where they are joined. T ports
-are outside the board, with the steps until their state is ready; a state comes
-in through an ancilla from the edge. Point at a merge to see its wire.
+solid (Z) and dashed (X) edges, and a blue rectangle where two are merged. A
+cell that is also there the step before or after is a patch, labelled with its
+spider. Those there for one step only are drawn as the paper's ancillas: a plain
+box where they are joined, of whichever spiders, which measures the product of
+the edges it is merged with. T ports are outside the board, with the steps until
+their state is ready, and an ancilla runs to one to take its state. Point at a
+tile for its spider, or at a merge for its wire and whether it is a Hadamard.
 
 Click a step's name for its other settings. In the 3D tab, **ZX diagram** makes
 the blocks see-through and draws the diagram inside them: spiders as nodes,

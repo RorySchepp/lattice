@@ -70,27 +70,27 @@ async function checkLayers(page, problems) {
     if (await page.locator('[data-k="corr"] li.current').count() !== 1) problems.push("clicking a correction does not pick it");
     await page.evaluate(() => { window.__lattice.S.fix = null; });
   }
-  // The board: a merge is blue with a Hadamard and green without, but two cells
-  // of one spider that are both there in this step only are one piece; a T port
-  // is outside the board, and its tile an ancilla only while a state comes in.
+  // The board: every merge is blue, but cells there in this step only are one
+  // ancilla where they are joined; a T port is outside the board, and its tile
+  // an ancilla only while a state comes in.
   await openTab(page, "board");
   problems.push(...await page.evaluate(async () => {
     const { S, render, views } = window.__lattice, r = S.runs[0], v = views[0], bad = [], was = S.step;
     const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
     const rgb = (name) => { const h = getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(name).trim(); return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).join(); };
-    const col = Object.fromEntries(["--b-merge", "--b-plain", "--b-brief", "--b-patch", "--b-board"].map((k) => [k, rgb(k)]));
+    const col = Object.fromEntries(["--b-merge", "--b-brief", "--b-patch", "--b-board"].map((k) => [k, rgb(k)]));
     const busy = [...new Set([1, r.N, ...r.sch.injections.filter((x) => x.kind === "T").slice(0, 3).map((x) => x.cell[2]), Math.ceil(r.N / 2)])];
     for (const s of busy) {
       S.step = s; render(); await frame();
       const d = window.devicePixelRatio || 1, g = v.board.getContext("2d"), at = (x, y) => [...g.getImageData(Math.round((v.ox + x * v.ts) * d), Math.round((v.oy + y * v.ts) * d), 1, 1).data].slice(0, 3).join();
       const mid = (a, b) => [((a % r.W) + (b % r.W) + 1) / 2, (Math.floor(a / r.W) + Math.floor(b / r.W) + 1) / 2];
-      const stays = (t) => r.fromPrev[s].has(t) || r.toNext[s].has(t) || (s === 1 && r.inTile.has(t)) || (s === r.N && r.outTile.has(t));
+      const stays = (t) => r.stays(s, t);
       for (const p of r.pipes[s]) {
-        const want = p.wire != null ? "--b-merge" : stays(p.a) || stays(p.b) ? "--b-plain" : "--b-brief";
+        const want = stays(p.a) || stays(p.b) ? "--b-merge" : "--b-brief";
         if (at(...mid(p.a, p.b)) !== col[want]) bad.push(`board, step ${s}: tiles ${p.a} and ${p.b} are not joined in ${want}`);
       }
       const taken = new Set(r.inj[s].filter((x) => x.kind === "T").map((x) => x.from));
-      for (const x of r.inj[s]) if (at(...mid(x.from, x.at)) !== col["--b-plain"]) bad.push(`board, step ${s}: a ${x.kind} state is not merged with its spider`);
+      for (const x of r.inj[s]) if (at(...mid(x.from, x.at)) !== col[x.kind === "T" && !stays(x.at) ? "--b-brief" : "--b-merge"]) bad.push(`board, step ${s}: a ${x.kind} state is not merged with its spider`);
       r.factories.forEach((f, i) => {
         const p = v.ports[i], W = v.ox + r.W * v.ts, H = v.oy + r.H * v.ts, x = p.x + p.w / 2, y = p.y + p.h / 2;
         if (x > v.ox && x < W && y > v.oy && y < H) bad.push(`board: T port ${i} is on the board`);
