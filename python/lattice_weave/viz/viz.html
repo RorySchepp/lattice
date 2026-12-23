@@ -1422,6 +1422,7 @@ function drawSteps(r, view) {
     const uses = (x) => [nodeSpider(D, x.node), ...[...L.cols.values()].filter((c) => c.m.includes(x.id)).flatMap((c) => [...[...c.to.values()].map((q) => nodeSpider(D, q.n)), ...c.fix.map((i) => nodeSpider(D, L.chain[i].n))])];
     if (!picked.length && S.spider != null) { spiders.add(S.spider); for (const x of D.vars) if (uses(x).includes(S.spider)) results.add(x.id); }
     for (const id of results) { const x = L.byId.get(id); for (const v of uses(x)) spiders.add(v); for (const p of x.pills) if (p.kind === "blue") wires.add(String(p.i)); }
+    for (const id of picked) { const w = whyWires(D, L, L.byId.get(id), uses(L.byId.get(id))); for (const i of w.wires) wires.add(String(i)); if (w.via != null) spiders.add(w.via); }
     for (const p of view.stepsParts) p.el.classList.toggle("dim", !!key && !(p.v ? p.v.some((id) => results.has(id)) : p.h != null ? wires.has(p.h) || (!picked.length && p.s.includes(S.spider)) : p.s.some((v) => spiders.has(v))));
   }
   view.stepsinfo.textContent = picked.length ? picked.map((id) => resultText(r, L.byId.get(id))).join(" ") : S.spider != null ? `Spider ${S.spider}, and the results from and to it.` : "Click a result or a spider to follow it.";
@@ -1435,6 +1436,20 @@ function drawSteps(r, view) {
   }
 }
 const nodeSpider = (D, i) => D.nodes[i].v;
+// Why the corrections for a result work: an X on a spider is a Z on each it has
+// a Hadamard wire to, as is the X of a join's own result. Those wires, up to that step; with no X, those of the one
+// spider that has ended (via), if its wires go to just the spiders with a Z.
+function whyWires(D, L, x, used) {
+  const v = (i) => nodeSpider(D, i), on = new Set(used), xs = new Set(x.on ? [v(x.node)] : []), zs = new Set(x.on ? [] : [v(x.node)]);
+  for (const c of L.cols.values()) if (c.m.includes(x.id)) for (const q of c.to.values()) { const had = q.e[0] === "output" && D.outs[q.e[1]].had; if (had ? q.z : q.x) xs.add(v(q.n)); if (had ? q.x : q.z) zs.add(v(q.n)); }
+  const blue = D.blue.flatMap((e, i) => (e && D.nodes[e.a].t <= x.t ? [[i, v(e.a), v(e.b)]] : []));
+  const wires = blue.filter(([, a, b]) => on.has(a) && on.has(b) && (xs.has(a) || xs.has(b))).map(([i]) => i);
+  if (xs.size || x.on || zs.size < 2) return { wires, via: null };
+  const open = new Set([...D.black.filter((e) => D.nodes[e.a].t <= x.t && D.nodes[e.b].t > x.t).map((e) => v(e.a)), ...D.outs.map((q) => v(q.n))]), near = new Map();
+  for (const [i, a, b] of blue) for (const [p, q] of [[a, b], [b, a]]) { if (!near.has(p)) near.set(p, new Map()); near.get(p).set(q, i); }
+  for (const [u, l] of near) if (!open.has(u) && l.size === zs.size && [...zs].every((z) => l.has(z))) return { wires: [...l.values()], via: u };
+  return { wires, via: null };
+}
 // A result in words: where it is measured, and what it does if it is 1.
 function resultText(r, x) {
   const { D, L } = r.steps, on = new Map(), parts = [];

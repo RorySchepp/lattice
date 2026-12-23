@@ -137,6 +137,14 @@ async function checkLayers(page, problems) {
       if (!v.stepsinfo.textContent.includes(x.id)) bad.push("Steps tab: a picked result is not explained");
       S.fix = null;
     }
+    // With a result picked, the Hadamard wires its X's go through stand out.
+    for (const x of D.vars.slice(0, 40)) {
+      S.fix = { run: 0, id: x.id }; render();
+      const lit = [...all("[data-h]:not(.dim)")].map((g) => [+g.dataset.s, +g.dataset.r]), v = (i) => D.nodes[i].v, to = D.to.filter((q) => q.m.length === 1 && q.m[0] === x.id);
+      for (const q of to) if (v(q.n) !== v(x.node) && q.pauli === (q.e[0] === "output" && D.outs[q.e[1]].had ? "Z" : "X")) for (const e of D.blue) if (e && D.nodes[e.a].t <= x.t && [v(e.a), v(e.b)].includes(v(q.n)) && [v(e.a), v(e.b)].includes(v(x.node)) && !lit.some((l) => l.includes(v(q.n)) && l.includes(v(x.node)))) bad.push(`Steps tab: the wire that ${x.id} is corrected through is not shown`);
+      S.fix = null;
+    }
+    render();
     const n = all(".n")[0]; n.dispatchEvent(new MouseEvent("click", { bubbles: true })); await frame();
     if (S.spider !== D.nodes[+n.dataset.n].v) bad.push("Steps tab: a click does not select the spider");
     S.spider = null; render(); await frame();
