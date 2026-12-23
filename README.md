@@ -89,6 +89,12 @@ Click a step's name for its other settings. In the 3D tab, **ZX diagram** makes
 the blocks see-through and draws the diagram inside them: spiders as nodes,
 their cells as lines, and each wire and T or S state where it is made.
 
+The ZX tab draws Hadamard wires blue. **Order** puts an arrowhead on each wire,
+to the spider that finishes later. The other options follow the measurement
+results `m` along classical wires: a T they turn around, `T^((-1)^m)`, to its
+fix `S^m`, and the Paulis `X^m`, `Z^m` they decide on other spiders (those that
+stay on their own spider are left out). Select a spider to see only its own.
+
 The schedule is the only file: view it as a 3D block volume or layer by
 layer (two side by side), download it (JSON, or its instructions as text)
 and open it again later.

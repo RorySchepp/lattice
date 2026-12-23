@@ -19,7 +19,7 @@
   --b-magic: #fdf0cc; --b-ink: #16161a; --b-dead: #a9adb3;
   /* roles in 3D */
   --r-patch: #e6cf8f; --r-wire: #6fa9cf; --r-t: #dd7a40; --r-s: #1fab8e; --r-in: #6d55c8; --r-out: #1b1d22;
-  --zx-h: #e8c200; --use: #8fa9cc;
+  --zx-h: #2f80ed; --use: #8fa9cc;
   --select: #c62f2f; --fault: #c2410c; --corr: #b0207a; --closed: #a7abb2; --open: #2459a6; --good: #2e9e6b;
 }
 * { box-sizing: border-box; }
@@ -218,6 +218,14 @@ function buildRun(name, sch, findings) {
     name, sch, instr, ...fixes, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, fromPrev, toNext, use, inj, injOf, stepsOf, cellsOf,
     firstStep, lastStep, realisedStep, factories, tPort, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
   };
+  // The order of each wire's ends: from the spider that finishes first; in
+  // one step the diagram's order decides. Outputs stay, so two have none.
+  const rank = new Map((d.order || []).map((v, i) => [v, i])), outs = new Set(d.outputs.map((x) => x.spider));
+  run.wireDir = wires.map(([a, b]) => {
+    if (outs.has(a) && outs.has(b)) return 0;
+    if (outs.has(a) !== outs.has(b)) return outs.has(b) ? 1 : -1;
+    return Math.sign(lastStep[b] - lastStep[a]) || Math.sign((rank.get(b) ?? b) - (rank.get(a) ?? a));
+  });
   run.layout = layoutDiagram(run, d);
   run.circuit = d.source && d.source.qasm ? parseQasm(d.source.qasm) : null;
   return run;
@@ -260,7 +268,17 @@ function readCorrections(lines) {
   }
   for (const x of kept) if (!x.simple) { if (!hard.has(x.step)) hard.set(x.step, []); hard.get(x.step).push(x); }
   const fixOf = new Map(kept.filter((x) => x.fix).map((x) => [x.spider, x]));
-  return { hard, fixOf, turned, simpleIds: new Set(kept.filter((x) => x.simple).map((x) => x.id)), results: all };
+  // Each result's way to where it is used on another spider, or into an S fix.
+  const flows = [];
+  for (const x of kept) if (!x.fix) {
+    const seen = new Set();
+    for (const p of x.paulis) if (p.spider !== x.spider && !seen.has(p.spider + p.pauli + p.given)) {
+      seen.add(p.spider + p.pauli + p.given);
+      flows.push({ kind: "pauli", id: x.id, step: x.step, from: x.spider, to: p.spider, pauli: p.pauli, given: p.given });
+    }
+    for (const t of x.turns) flows.push({ kind: "s", id: x.id, step: x.step, from: x.spider, to: t, fixStep: fixOf.get(t)?.step ?? null });
+  }
+  return { hard, fixOf, turned, flows, simpleIds: new Set(kept.filter((x) => x.simple).map((x) => x.id)), results: all };
 }
 // The corrections to draw in this step: the one picked, or all that leave their spider.
 function shownFixes(r, ri) {
@@ -270,7 +288,7 @@ function shownFixes(r, ri) {
 }
 function arrow(g, x0, y0, x1, y1, cut, dash) {
   const a = Math.atan2(y1 - y0, x1 - x0), d = Math.hypot(x1 - x0, y1 - y0);
-  if (d < 2 * cut + 4) return;
+  if (d < 2 * cut + 4) return null;
   const bx = x0 + cut * Math.cos(a), by = y0 + cut * Math.sin(a), ex = x1 - cut * Math.cos(a), ey = y1 - cut * Math.sin(a);
   // Bent a little, so that arrows on one line stay apart.
   const mx = (bx + ex) / 2 - (ey - by) * 0.12, my = (by + ey) / 2 + (ex - bx) * 0.12, t = Math.atan2(ey - my, ex - mx), h = 7;
@@ -278,6 +296,34 @@ function arrow(g, x0, y0, x1, y1, cut, dash) {
   g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(mx, my, ex, ey); g.stroke();
   g.setLineDash([]);
   g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex - h * Math.cos(t - 0.45), ey - h * Math.sin(t - 0.45)); g.lineTo(ex - h * Math.cos(t + 0.45), ey - h * Math.sin(t + 0.45)); g.closePath(); g.fill();
+  return [0.64 * bx + 0.32 * mx + 0.04 * ex, 0.64 * by + 0.32 * my + 0.04 * ey]; // a fifth of the way, for a label
+}
+// What the ZX tab shows of the results: the chosen steps, the picked
+// correction, the selected spider's own.
+function shownFlows(r, view) {
+  const when = view.zxwhen.value, now = S.step, here = (r.hard.get(now) || []);
+  const one = S.fix && S.fix.run === view.ri && !ended(r) ? here.find((x) => x.id === S.fix.id) : null;
+  return r.flows.filter((f) => {
+    if (!(f.kind === "s" ? view.zxts : view.zxpauli).checked) return false;
+    if (one) return one.fix ? f.kind === "s" && f.to === one.spider : f.id === one.id;
+    if (S.spider != null && f.from !== S.spider && f.to !== S.spider) return false;
+    return when === "all" || (when === "past" ? f.step <= now : !ended(r) && (f.step === now || f.fixStep === now));
+  });
+}
+const xorText = (ids, most = Infinity) => ids.length > most ? `${ids.slice(0, most - 1).join("⊕")}⊕… (${ids.length})` : ids.join("⊕");
+const pauliExp = (f) => f.id + (f.given ? `·(${f.given.replaceAll("^", "⊕")})` : "");
+// Text with exponents: [text, level] pairs, each level smaller and higher.
+function powerText(g, x, y, parts, size, col, right) {
+  const font = (l) => `600 ${Math.max(7, size * 0.8 ** l)}px Inter, system-ui, sans-serif`;
+  let w = 0;
+  for (const [t, l] of parts) { g.font = font(l); w += g.measureText(t).width; }
+  g.textAlign = "left"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--surface-1"); g.fillStyle = col;
+  if (right) x -= w;
+  x = Math.max(2, Math.min(x, g.canvas.clientWidth - w - 2));
+  const at = [];
+  for (const [t, l] of parts) { g.font = font(l); at.push([t, l, x]); x += g.measureText(t).width; }
+  for (const [t, l, u] of at) { g.font = font(l); g.strokeText(t, u, y - l * size * 0.36); }
+  for (const [t, l, u] of at) { g.font = font(l); g.fillText(t, u, y - l * size * 0.36); }
 }
 
 function parseQasm(text) {
@@ -564,18 +610,27 @@ function drawDiagram(r, view) {
   for (const c of (r.layers[step] || new Map()).values()) active.add(c.v);
   const rad = Math.max(3, Math.min(8, (h - 2 * m) / L.maxColSize / 2.6));
   view.diagRad = rad;
-  // Wires.
+  // Wires: a Hadamard one blue, dashed until it is made; with the order
+  // shown, a head points to the end that finishes later.
+  const order = view.zxorder.checked, count = { order: 0, s: 0, pauli: 0 };
+  const head = (x0, y0, x1, y1, h) => {
+    const t = Math.atan2(y1 - y0, x1 - x0), px = x0 + (x1 - x0) * 0.58, py = y0 + (y1 - y0) * 0.58;
+    g.setLineDash([]); g.fillStyle = g.strokeStyle;
+    g.beginPath(); g.moveTo(px, py); g.lineTo(px - h * Math.cos(t - 0.45), py - h * Math.sin(t - 0.45)); g.lineTo(px - h * Math.cos(t + 0.45), py - h * Math.sin(t + 0.45)); g.closePath(); g.fill();
+    count.order++;
+  };
   for (let i = 0; i < r.wires.length; i++) {
     const [a, b, had] = r.wires[i];
     const rs = r.realisedStep[i];
     const done = rs != null && rs <= step, now = rs === step;
     const sel = S.spider === a || S.spider === b;
-    g.strokeStyle = sel ? css("--select") : done ? css("--text-primary") : css("--closed");
-    g.globalAlpha = done || sel ? 0.85 : 0.5;
+    g.strokeStyle = css(had ? "--zx-h" : "--text-primary");
+    g.globalAlpha = sel ? 1 : S.spider != null ? 0.15 : done ? 0.8 : 0.35;
     g.lineWidth = now ? 3 : sel ? 2 : 1;
     g.setLineDash(done ? [] : [3, 3]);
     g.beginPath(); g.moveTo(X(a), Y(a)); g.lineTo(X(b), Y(b)); g.stroke();
-    if (had && rad >= 4) { const mx = (X(a) + X(b)) / 2, my = (Y(a) + Y(b)) / 2; g.setLineDash([]); g.globalAlpha = 1; g.fillStyle = css("--zx-h"); g.fillRect(mx - 3, my - 3, 6, 6); }
+    const dir = r.wireDir[i], [u, v] = dir < 0 ? [b, a] : [a, b];
+    if (order && dir) head(X(u), Y(u), X(v), Y(v), sel || now ? 9 : 6);
   }
   g.setLineDash([]); g.globalAlpha = 1;
   // Boundary wires and nodes: inputs on the left, outputs on the right, in black.
@@ -583,12 +638,12 @@ function drawDiagram(r, view) {
   for (const b of bnd) {
     const bx = b.out ? w - m : m, by = QY(b.qubit), rs = b.out ? r.N : 1;
     const done = rs != null && rs <= step, sel = S.spider === b.spider;
-    g.strokeStyle = sel ? css("--select") : done ? css("--text-primary") : css("--closed");
-    g.globalAlpha = done || sel ? 0.85 : 0.5; g.lineWidth = rs === step ? 3 : sel ? 2 : 1;
+    g.strokeStyle = css(b.hadamard ? "--zx-h" : "--text-primary");
+    g.globalAlpha = sel ? 1 : S.spider != null ? 0.15 : done ? 0.8 : 0.35; g.lineWidth = rs === step ? 3 : sel ? 2 : 1;
     g.setLineDash(done ? [] : [3, 3]);
     g.beginPath(); g.moveTo(bx, by); g.lineTo(X(b.spider), Y(b.spider)); g.stroke();
+    if (order) { if (b.out) head(X(b.spider), Y(b.spider), bx, by, 6); else head(bx, by, X(b.spider), Y(b.spider), 6); }
     g.setLineDash([]); g.globalAlpha = 1;
-    if (b.hadamard && rad >= 4) { g.fillStyle = css("--zx-h"); g.fillRect((bx + X(b.spider)) / 2 - 2.5, (by + Y(b.spider)) / 2 - 2.5, 5, 5); }
   }
   g.font = "10px system-ui"; g.textBaseline = "middle";
   for (const b of bnd) {
@@ -610,15 +665,45 @@ function drawDiagram(r, view) {
     if (active.has(v)) { g.strokeStyle = css(colourOf(v)); g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 3, 0, 2 * Math.PI); g.stroke(); }
     if (S.spider === v) { g.strokeStyle = css("--select"); g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 6, 0, 2 * Math.PI); g.stroke(); }
   }
-  // Corrections of this step, spider to spider; dashed: into an S fix.
-  g.strokeStyle = g.fillStyle = css("--corr"); g.lineWidth = 2;
-  const drawnTo = new Set();
-  const go = (a, b, dash) => { const k = `${a},${b},${dash}`; if (a === b || drawnTo.has(k)) return; drawnTo.add(k); arrow(g, X(a), Y(a), X(b), Y(b), rad + 4, dash); };
-  for (const x of shownFixes(r, view.ri)) {
-    for (const p of x.paulis || []) go(x.spider, p.spider, false);
-    for (const t of x.turns || []) go(x.spider, t, true);
-    if (x.fix) for (const m of x.from) go(m.spider, x.spider, true);
+  // Measurement results on their classical wires: to the Paulis they decide
+  // on other spiders and, dashed, into the S fix of a T they turn around.
+  const flows = shownFlows(r, view), few = flows.length <= 14, corr = css("--corr");
+  // The S sits above its spider, to the right; its T's label to the left.
+  const up = rad + 11, sx = (v) => X(v) + up, sy = (v) => Y(v) - up, sr = Math.max(4, rad * 0.75);
+  g.lineWidth = few ? 2 : 1.3;
+  const pairs = new Map(), fixes = new Set(), at = new Map();
+  for (const f of flows) {
+    count[f.kind]++;
+    const k = `${f.kind},${f.from},${f.to}`;
+    if (!pairs.has(k)) pairs.set(k, { ...f, ids: new Set() });
+    pairs.get(k).ids.add(f.id);
+    if (f.kind === "s") fixes.add(f.to);
+    else { if (!at.has(f.to)) at.set(f.to, []); at.get(f.to).push(f); }
   }
+  const names = [];
+  for (const p of pairs.values()) {
+    g.strokeStyle = g.fillStyle = corr;
+    if (p.from === p.to) { g.setLineDash([3, 2]); g.beginPath(); g.moveTo(X(p.to) + rad * 0.8, Y(p.to) - rad * 0.8); g.lineTo(sx(p.to) - sr * 0.7, sy(p.to) + sr * 0.7); g.stroke(); g.setLineDash([]); continue; }
+    const m = arrow(g, X(p.from), Y(p.from), p.kind === "s" ? sx(p.to) : X(p.to), p.kind === "s" ? sy(p.to) : Y(p.to), p.kind === "s" ? sr + 2 : rad + 4, p.kind === "s");
+    if (m && few) names.push([m, [...p.ids]]);
+  }
+  for (const [m, ids] of names) powerText(g, m[0], m[1], [[ids.length > 3 ? `${ids.slice(0, 2).join(", ")}, … (${ids.length})` : ids.join(", "), 0]], 10, corr);
+  // T to the (-1)^m, and its fix, S to the m, beside the spider.
+  for (const v of fixes) {
+    const e = xorText(r.turned.get(v).map((x) => x.id), S.spider === v ? Infinity : 3);
+    g.fillStyle = css("--surface-1"); g.strokeStyle = corr; g.lineWidth = 1.5;
+    g.beginPath(); g.arc(sx(v), sy(v), sr, 0, 2 * Math.PI); g.fill(); g.stroke();
+    if (rad >= 4) {
+      powerText(g, sx(v) + sr + 2, sy(v), [["S", 0], [e, 1]], 11, corr);
+      powerText(g, X(v) + 3, sy(v), [["T", 0], ["(−1)", 1], [e, 2]], 11, corr, true);
+    }
+  }
+  if (few || S.spider != null) for (const [v, fs] of at) {
+    const most = S.spider === v ? 12 : 3, parts = fs.slice(0, most).flatMap((f) => [[(f === fs[0] ? "" : " ") + f.pauli, 0], [pauliExp(f), 1]]);
+    if (fs.length > most) parts.push([` +${fs.length - most}`, 0]);
+    powerText(g, X(v) + rad + 4, Y(v) + rad + 9, parts, 11, corr);
+  }
+  view.diagCount = count;
 }
 function diagramHit(r, view, e) {
   const rect = view.diagram.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
@@ -629,6 +714,7 @@ function diagramHit(r, view, e) {
 function spiderTip(r, v) {
   const lines = [`spider ${v}: phase ${r.k[v]}π/4 (${spiderStatus(r, v, S.step)})`];
   if (r.firstStep[v] != null) lines.push(`cells in steps ${r.firstStep[v]}–${r.lastStep[v]} (${r.cellsOf[v]} cells)`);
+  if (r.turned.has(v)) lines.push(`T^((−1)^m), then S^m, with m = ${xorText(r.turned.get(v).map((x) => x.id))}`);
   return lines.join("\n");
 }
 
@@ -882,14 +968,16 @@ function drawZx(g, r, V, o) {
   const near = (v) => sel == null || v === sel || V.nbrs[sel].has(v), on = (c) => c[2] >= t0 && c[2] <= t1;
   const alpha = (v) => (near(v) ? 1 : ghost ? 0.15 : 0);
   const thick = Math.max(2, Math.min(5, sc * 0.09)), ink = css("--text-primary"), paper = css("--surface-1");
-  const lines = (list, col, width, a) => {
+  const lines = (list, col, width, a, dash) => {
     if (!a || !list.length) return;
     g.globalAlpha = a; g.lineCap = "round";
     g.beginPath(); for (const [p, q] of list) { g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); }
     g.strokeStyle = paper; g.lineWidth = width + 2; g.stroke();
-    g.strokeStyle = col; g.lineWidth = width; g.stroke();
+    if (dash) { g.lineCap = "butt"; g.setLineDash([6, 3]); }
+    g.strokeStyle = col; g.lineWidth = width; g.stroke(); g.setLineDash([]);
   };
-  const line = (p, q, col, width, a) => lines([[p, q]], col, width, a);
+  // A Hadamard wire is blue, and dashed to stand apart from blue spiders.
+  const line = (p, q, col, width, a) => lines([[p, q]], col, width, a, col === css("--zx-h"));
   const text = (p, t, size, col) => { g.font = `600 ${size}px Inter, system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 3; g.strokeStyle = paper; g.strokeText(t, p[0], p[1]); g.fillStyle = col; g.fillText(t, p[0], p[1]); };
   const badge = (p, size, col, a) => { if (!a) return; g.globalAlpha = a; g.fillStyle = col; g.strokeStyle = paper; g.lineWidth = 1; g.beginPath(); g.rect(p[0] - size / 2, p[1] - size / 2, size, size); g.fill(); g.stroke(); };
   const box = Math.max(6, Math.min(13, sc * 0.22)), count = { wires: 0, states: 0 };
@@ -898,8 +986,7 @@ function drawZx(g, r, V, o) {
     if (!on(e.a)) continue;
     const [a, b, had] = r.wires[e.wire], p = at(e.a), q = at(e.b);
     const al = sel == null || a === sel || b === sel ? 1 : ghost ? 0.15 : 0;
-    line(p, q, ink, thick, al);
-    if (had) badge([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], box, css("--zx-h"), al);
+    line(p, q, had ? css("--zx-h") : ink, thick, al);
     count.wires++;
   }
   for (const e of f.injections) {
@@ -914,8 +1001,7 @@ function drawZx(g, r, V, o) {
     const c = [...tiles[q], z], al = alpha(e.spider);
     if (!on(c) || !al) return;
     const p = at(c), end = at(c, out ? 1.15 : -0.65);
-    line(p, end, ink, thick, al);
-    if (e.hadamard) badge([(p[0] + end[0]) / 2, (p[1] + end[1]) / 2], box, css("--zx-h"), al);
+    line(p, end, e.hadamard ? css("--zx-h") : ink, thick, al);
     g.globalAlpha = al; text([end[0], end[1] + (out ? -8 : 8)], `q${q}`, 11, ink);
   });
   const rad = Math.max(5, Math.min(12, sc * 0.2)), nodes = [];
@@ -1065,7 +1151,7 @@ function draw3d(r, view) {
       : colour === "role"
         ? sw("var(--r-patch)", "patch") + sw("var(--r-wire)", "merge") + sw("var(--r-t)", "T state") + sw("var(--r-s)", "S state") + sw("var(--r-in)", "input") + sw("var(--r-out)", "output")
         : "";
-    if (zx) leg = `<span><i class="sw" style="border:2px solid var(--series-1);border-radius:50%"></i>spider</span><span><i class="sw line" style="background:var(--series-1)"></i>its cells</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire</span>` + sw("var(--zx-h)", "Hadamard") + sw("var(--r-t)", "T state") + sw("var(--r-s)", "S state");
+    if (zx) leg = `<span><i class="sw" style="border:2px solid var(--series-1);border-radius:50%"></i>spider</span><span><i class="sw line" style="background:var(--series-1)"></i>its cells</span><span><i class="edge x" style="border-color:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span>` + sw("var(--r-t)", "T state") + sw("var(--r-s)", "S state");
     if (faintMany) leg += "<span>too many blocks to draw the rest faintly</span>";
     Object.assign(C, { solid, leg, dia, a0, a1, t0, t1 });
     view.v3cache = C;
@@ -1145,8 +1231,13 @@ function buildViews() {
         <label><input type="checkbox" data-k="ghost" checked> rest faintly</label>
         <button data-k="reset">Reset view</button></div>
         <div><canvas class="v3" data-k="v3" aria-label="The volume in 3D"></canvas></div><div class="legend" data-k="v3legend"></div></div>
-      <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires</span></h2><div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
-        <div class="legend"><span>${dot("var(--text-primary)")}input, output</span><span>${dot("var(--surface-1)", "border:1px solid var(--text-secondary)")}not started</span><span>${dot("var(--open)")}started</span><span>${dot("var(--closed)")}ended</span><span><i class="sw line" style="background:var(--text-primary)"></i>wire made</span><span><i class="sw" style="background:var(--zx-h);width:7px;height:7px"></i>Hadamard</span><span>ring: in this step</span><span><i class="sw line" style="background:var(--corr)"></i>correction on another spider (dashed: for its S fix)</span></div></div>
+      <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires</span></h2>
+        <div class="bar3"><label title="An arrowhead on each wire, to the spider that finishes later"><input type="checkbox" data-k="zxorder" checked> Order</label>
+        <span data-k="zxres" class="bar3" style="margin:0"><label title="Which measurement results turn a T around, and the S they decide"><input type="checkbox" data-k="zxts" checked> T and S by measurement results</label>
+        <label title="Paulis a measurement result decides on another spider"><input type="checkbox" data-k="zxpauli" checked> Pauli corrections</label>
+        <label>Results of <select data-k="zxwhen"><option value="step">this step</option><option value="past">steps up to this one</option><option value="all">all steps</option></select></label></span></div>
+        <div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
+        <div class="legend"><span>${dot("var(--text-primary)")}input, output</span><span>${dot("var(--surface-1)", "border:1px solid var(--text-secondary)")}not started</span><span>${dot("var(--open)")}started</span><span>${dot("var(--closed)")}ended</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span>dashed: not made yet</span><span>ring: in this step</span><span><i class="sw line" style="background:var(--corr)"></i>measurement result, to a Pauli on another spider (dashed: to an S fix)</span></div></div>
       <div data-pane="circuit" class="card"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div class="scroll"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
         <div class="legend" data-k="circlegend"></div></div>
       </div>
@@ -1161,7 +1252,7 @@ function buildViews() {
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
     const view = { ri, col, stepTable: q("steptable"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
-    for (const k of ["circuit", "circhead", "circlegend", "sthead", "board", "diagram", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
+    for (const k of ["circuit", "circhead", "circlegend", "sthead", "board", "diagram", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "zxorder", "zxts", "zxpauli", "zxwhen", "zxres", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
     views.push(view);
     wireView(r, view);
     wire3d(r, view);
@@ -1169,6 +1260,8 @@ function buildViews() {
 }
 
 function wireView(r, view) {
+  view.zxres.hidden = !r.results;
+  for (const k of ["zxorder", "zxts", "zxpauli", "zxwhen"]) view[k].addEventListener("change", render);
   const pick = (t, spider) => { S.tile = t != null ? { run: view.ri, t } : null; S.spider = spider; render(); };
   view.board.addEventListener("mousemove", (e) => { const h = boardHit(r, view, e); showTip(e, h && boardTip(r, h)); $("foot-tile").textContent = h ? tileName(r, h) : ""; });
   view.board.addEventListener("mouseleave", () => { hideTip(); $("foot-tile").textContent = ""; });

@@ -64,6 +64,37 @@ async function checkLayers(page, problems) {
     if (await page.locator('[data-k="corr"] li.current').count() !== 1) problems.push("clicking a correction does not pick it");
     await page.evaluate(() => { window.__lattice.S.fix = null; });
   }
+  // The ZX tab: an arrowhead on every wire that has an order, which goes
+  // round no cycle; each option adds and removes what it names; a selected
+  // spider shows only its own results.
+  await openTab(page, "diagram");
+  const zxTab = await page.evaluate(async () => {
+    const { S, render, views } = window.__lattice, r = S.runs[0], v = views[0], bad = [];
+    const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    const set = async (k, x) => { v[k][typeof x === "boolean" ? "checked" : "value"] = x; v[k].dispatchEvent(new Event("change")); await frame(); return { ...v.diagCount }; };
+    const next = r.stepsOf.map(() => []), into = r.stepsOf.map(() => 0);
+    r.wires.forEach(([a, b], i) => { const d = r.wireDir[i]; if (d) { next[d > 0 ? a : b].push(d > 0 ? b : a); into[d > 0 ? b : a]++; } });
+    const todo = into.flatMap((n, u) => (n ? [] : [u])); let seen = 0;
+    while (todo.length) { const u = todo.pop(); seen++; for (const w of next[u]) if (!--into[w]) todo.push(w); }
+    if (seen !== r.n) bad.push("the wires' order goes round in a cycle");
+    const s = r.flows.filter((f) => f.kind === "s").length, pauli = r.flows.length - s;
+    const heads = r.wireDir.filter(Boolean).length + r.sch.diagram.inputs.length + r.sch.diagram.outputs.length;
+    const want = (got, w, what) => { if (JSON.stringify(got) !== JSON.stringify(w)) bad.push(`ZX tab, ${what}: drew ${JSON.stringify(got)}, not ${JSON.stringify(w)}`); };
+    want(await set("zxwhen", "all"), { order: heads, s, pauli }, "all steps");
+    want(await set("zxorder", false), { order: 0, s, pauli }, "no order");
+    want(await set("zxts", false), { order: 0, s: 0, pauli }, "no T and S");
+    want(await set("zxpauli", false), { order: 0, s: 0, pauli: 0 }, "no Paulis");
+    await set("zxorder", true); await set("zxts", true); await set("zxpauli", true);
+    if (r.flows.length) {
+      const u = S.spider = r.flows[0].to; render(); await frame();
+      const own = r.flows.filter((f) => f.from === u || f.to === u);
+      want({ ...v.diagCount }, { order: heads, s: own.filter((f) => f.kind === "s").length, pauli: own.filter((f) => f.kind === "pauli").length }, `spider ${u} selected`);
+      S.spider = null;
+    }
+    await set("zxwhen", "step");
+    return bad;
+  });
+  problems.push(...zxTab);
   // Replay every step in every tab. Only the open one is drawn.
   const t0 = Date.now();
   await page.evaluate(() => { const { S, render } = window.__lattice; for (const tab of ["v3", "diagram", "circuit", "board"]) { S.tab = tab; for (let s = 0; s <= S.maxStep; s++) { S.step = s; render(); } } });
