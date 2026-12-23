@@ -137,6 +137,18 @@ async function checkLayers(page, problems) {
       if (!v.stepsinfo.textContent.includes(x.id)) bad.push("Steps tab: a picked result is not explained");
       S.fix = null;
     }
+    // Classical wires are shown for the picked result only, or all if asked for.
+    const wiresSeen = () => [...all(".bitwire")].filter((g) => getComputedStyle(g).display !== "none"), total = all(".bitwire").length;
+    render(); await frame();
+    if (wiresSeen().length) bad.push("Steps tab: classical wires shown with nothing picked");
+    for (const x of D.vars.slice(0, 10)) {
+      S.fix = { run: 0, id: x.id }; render();
+      if (wiresSeen().some((g) => !g.dataset.v.split(" ").includes(x.id)) || (D.to.some((q) => q.m.includes(x.id)) && !wiresSeen().length)) bad.push(`Steps tab: not just the classical wires of ${x.id}`);
+      S.fix = null;
+    }
+    v.stepswires.click(); await frame();
+    if (wiresSeen().length !== total) bad.push("Steps tab: not all classical wires shown when asked for");
+    v.stepswires.click(); await frame();
     // With a result picked, the Hadamard wires its X's go through stand out.
     for (const x of D.vars.slice(0, 40)) {
       S.fix = { run: 0, id: x.id }; render();

@@ -78,6 +78,7 @@ canvas.v3 { cursor: grab; } canvas.v3.dragging { cursor: grabbing; }
 .steps-box path { fill: none; stroke-width: 2; } .steps-box .plain { stroke: var(--text-primary); } .steps-box .had { stroke: var(--zx-h); }
 .steps-box .gap { stroke: var(--surface-0); stroke-width: 9; } .steps-box .bit { stroke: var(--corr); stroke-width: 4.4; } .steps-box .hollow { stroke: var(--surface-0); stroke-width: 1.7; }
 .steps-box .dot { fill: var(--corr); } .steps-box .z { fill: var(--zx-z); } .steps-box .x { fill: var(--zx-x); } .steps-box :is(.z, .x) { stroke: var(--text-primary); stroke-width: 1.3; }
+.steps-box:not(.all) .bitwire:not(.lit) { display: none; }
 .steps-box .fixes { fill: #fbf1f7; } .steps-box .now { fill: #e6effb; } .steps-box .dim { opacity: .12; } .steps-box :is(.v, .bitwire, .w[data-s]:not([data-h])) { cursor: pointer; }
 .legend { display: flex; flex-wrap: wrap; gap: 3px 14px; color: var(--text-secondary); font-size: 11px; margin-top: 6px; }
 .legend.board { padding-left: 26px; }
@@ -1401,8 +1402,9 @@ function drawSteps(r, view) {
   if (error) { box.textContent = `This schedule cannot be drawn step by step: ${error}.`; view.stepszoom.disabled = true; return; }
   if (!box.firstChild) {
     box.innerHTML = `<svg class="steps-head" aria-hidden="true">${svg.head}</svg><svg class="steps-body" role="img" aria-label="The schedule as a ZX diagram, step by step">${svg.body}</svg>`;
-    view.stepsParts = [...box.querySelectorAll(".w")].map((el) => ({ el, s: [el.dataset.s, el.dataset.r].filter((x) => x != null).map(Number), v: el.dataset.v ? el.dataset.v.split(" ") : null, h: el.dataset.h }));
+    view.stepsParts = [...box.querySelectorAll(".w")].map((el) => ({ el, s: [el.dataset.s, el.dataset.r].filter((x) => x != null).map(Number), v: el.dataset.v ? el.dataset.v.split(" ") : null, h: el.dataset.h, wire: el.classList.contains("bitwire") }));
   }
+  box.classList.toggle("all", view.stepswires.checked);
   const zoom = view.stepszoom.value / 100, [head, body] = box.children;
   if (view.stepsZoom !== zoom) {
     const mid = view.stepsZoom ? (box.scrollLeft + box.clientWidth / 2) / view.stepsZoom : 0;
@@ -1423,6 +1425,7 @@ function drawSteps(r, view) {
     if (!picked.length && S.spider != null) { spiders.add(S.spider); for (const x of D.vars) if (uses(x).includes(S.spider)) results.add(x.id); }
     for (const id of results) { const x = L.byId.get(id); for (const v of uses(x)) spiders.add(v); for (const p of x.pills) if (p.kind === "blue") wires.add(String(p.i)); }
     for (const id of picked) { const w = whyWires(D, L, L.byId.get(id), uses(L.byId.get(id))); for (const i of w.wires) wires.add(String(i)); for (const v of w.via) spiders.add(v); }
+    for (const p of view.stepsParts) if (p.wire) p.el.classList.toggle("lit", p.v.some((id) => picked.includes(id)));
     for (const p of view.stepsParts) p.el.classList.toggle("dim", !!key && !(p.v ? p.v.some((id) => results.has(id)) : p.h != null ? wires.has(p.h) || (!picked.length && p.s.includes(S.spider)) : p.s.some((v) => spiders.has(v))));
   }
   view.stepsinfo.textContent = picked.length ? picked.map((id) => resultText(r, L.byId.get(id))).join(" ") : S.spider != null ? `Spider ${S.spider}, and the results from and to it.` : "Click a result or a spider to follow it.";
@@ -1858,7 +1861,7 @@ function buildViews() {
         <div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
         <div class="legend"><span>${dot("var(--text-primary)")}input, output</span><span>${dot("var(--surface-1)", "border:1px solid var(--text-secondary)")}not started</span><span>${dot("var(--open)")}started</span><span>${dot("var(--closed)")}ended</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span>dashed: not made yet</span><span>ring: in this step</span><span><svg width="10" height="9" viewBox="0 0 10 9"><path d="M1 1v7l8-3.5z" fill="var(--zx-h)" stroke="var(--zx-h)"/></svg>arrow on a wire: from the spider that finishes first, as gflow needs</span><span><svg width="10" height="9" viewBox="0 0 10 9"><path d="M1 1v7l8-3.5z" fill="none" stroke="var(--zx-h)"/></svg>finishes first in this schedule, not needed by gflow</span><span><i class="sw line" style="background:var(--corr)"></i>measurement result to a spider in its gflow correction set</span><span><i class="sw line" style="background:var(--corr-own)"></i>to another spider, still in use at that step</span><span>to an S fix: dashed</span></div></div>
       <div data-pane="steps" class="card steps-pane"><h2>Step by step <span class="muted">each step, then its corrections</span></h2>
-        <div class="bar3"><label>Size <input type="range" data-k="stepszoom" min="25" max="150" step="5" value="100"></label><span class="muted" data-k="stepsinfo"></span></div>
+        <div class="bar3"><label>Size <input type="range" data-k="stepszoom" min="25" max="150" step="5" value="100"></label><label title="Off: only those of the result you click"><input type="checkbox" data-k="stepswires"> All classical wires</label><span class="muted" data-k="stepsinfo"></span></div>
         <div class="steps-box" data-k="steps"></div>
         <div class="legend"><span><i class="sw line" style="background:var(--text-primary)"></i>same spider, or a state joined to it</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw" style="width:16px;height:5px;border:solid var(--corr);border-width:1.4px 0"></i>classical wire</span><span>${dot("var(--zx-z)", "border:1px solid var(--text-primary)")}Z spider</span><span>${dot("var(--zx-x)", "border:1px solid var(--text-primary)")}X spider</span><span>number: the spider</span><span title="Read after the corrections of its step so far that are not drawn">a, b, …: a measurement result, 0 for +1 and 1 for −1</span><span>not drawn: other results corrected on their own spider</span></div></div>
       <div data-pane="circuit" class="card"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div class="scroll"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
@@ -1875,7 +1878,7 @@ function buildViews() {
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
     const view = { ri, col, stepTable: q("steptable"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
-    for (const k of ["circuit", "circhead", "circlegend", "sthead", "board", "diagram", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "zxorder", "zxts", "zxpauli", "zxwhen", "zxres", "steps", "stepszoom", "stepsinfo", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
+    for (const k of ["circuit", "circhead", "circlegend", "sthead", "board", "diagram", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "zxorder", "zxts", "zxpauli", "zxwhen", "zxres", "steps", "stepszoom", "stepswires", "stepsinfo", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
     views.push(view);
     wireView(r, view);
     wire3d(r, view);
@@ -1892,6 +1895,7 @@ function wireView(r, view) {
   view.diagram.addEventListener("mousemove", (e) => { const v = diagramHit(r, view, e); showTip(e, v != null ? spiderTip(r, v) : flowHit(view, e)?.text); });
   view.diagram.addEventListener("mouseleave", hideTip);
   view.diagram.addEventListener("click", (e) => { S.tile = null; S.spider = diagramHit(r, view, e); render(); });
+  view.stepswires.addEventListener("change", render);
   view.stepszoom.addEventListener("input", render);
   view.steps.addEventListener("mousemove", (e) => { const h = stepsHit(e); showTip(e, h && (h.v ? h.v.map((id) => resultText(r, r.steps.L.byId.get(id))).join("\n") : spiderTip(r, h.s))); });
   view.steps.addEventListener("mouseleave", hideTip);
