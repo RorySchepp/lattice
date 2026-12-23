@@ -163,3 +163,69 @@ def test_too_large_is_refused_before_running():
     assert peak_patches(lines) == 40
     with pytest.raises(MemoryError):
         replay(lines, 22)
+
+
+HEAD = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[3];\n'
+
+
+def same_as_compiler(src: str) -> bool:
+    from lattice_weave.frontend import circuit_from_qasm
+    return overlap(circuit_from_qasm(src).to_matrix(), qasm_unitary(src)) > 1 - 1e-9
+
+
+@pytest.mark.parametrize("gate", [
+    *(f"{g} q[1];" for g in ("h", "s", "sdg", "t", "tdg", "x", "y", "z", "sx", "sxdg")),
+    *(f"{g}({a}) q[1];" for g in ("rx", "ry", "rz", "p", "u1") for a in ("pi/4", "-3*pi/4", "0.25*pi", "pi")),
+    "cx q[2],q[0];", "cz q[2], q[0];", "swap q[0],q[2];", "ccx q[2],q[0],q[1];", "ccz q[0],q[1],q[2];"])
+def test_replay_reads_each_gate_as_the_compiler_does(gate):
+    # Between gates that no other gate commutes through unnoticed.
+    around = "h q[0]; t q[0]; h q[1]; t q[1]; h q[1]; cx q[0],q[2]; h q[2]; t q[2];\n"
+    assert same_as_compiler(HEAD + around + gate + "\n" + around)
+    assert overlap(qasm_unitary(HEAD), qasm_unitary(HEAD + gate)) < 1 - 1e-3
+
+
+def test_replay_reads_random_circuits_as_the_compiler_does():
+    import random
+    r = random.Random(3)
+    for _ in range(40):
+        out = []
+        for _ in range(25):
+            a, b, c = r.sample(range(3), 3)
+            out.append(r.choice([f"{r.choice(['h', 't', 'sx', 'y'])} q[{a}];",
+                                 f"{r.choice(['rx', 'ry', 'rz', 'p'])}({r.randrange(-7, 8)}*pi/4) q[{a}];",
+                                 f"{r.choice(['cx', 'cz', 'swap'])} q[{a}],q[{b}];", f"ccx q[{a}],q[{b}],q[{c}];"]))
+        assert same_as_compiler(HEAD + r.choice([" ", "\n"]).join(out))
+
+
+def test_replay_reads_statements_not_lines():
+    two = "OPENQASM 2.0;\nqreg a[1]; qreg b[2]; // h a[0];\nh\n b; cx a[0],b[1]; barrier a, b;"
+    assert same_as_compiler("OPENQASM 2.0;\nqreg q[3];\nh q[1];\nh q[2];\ncx q[0],q[2];")
+    assert overlap(qasm_unitary(two), qasm_unitary("qreg q[3];\nh q[1];\nh q[2];\ncx q[0],q[2];")) > 1 - 1e-9
+
+
+@pytest.mark.parametrize("bad", ["u3(1,2,3) q[0];", "foo q[0];", "rz q[0];", "h(pi) q[0];", "rz(tau) q[0];",
+                                 "rz(pi/0) q[0];", "h q[3];", "h r[0];", "cx q[0];", "cx q[0],q[0];", "h q[0]",
+                                 "measure q[0] -> c[0];", "gate g a { h a; } g q[0];", "if (c==1) x q[0];"])
+def test_replay_refuses_what_it_cannot_read(bad):
+    with pytest.raises(ValueError):
+        qasm_unitary(HEAD + bad)
+
+
+@needs_tool
+def test_circuit_with_angles_compiles_and_replays(tmp_path):
+    from lattice_weave import models, single
+    from lattice_weave.frontend import circuit_from_qasm, circuit_to_diagram
+    from lattice_weave.schedule_replay import check, main as replay_main
+    src = ("OPENQASM 2.0;\ninclude \"qelib1.inc\";\nqreg q[2];\n"
+           "rx(pi/4) q[0]; ry(pi/2) q[1];\ncx q[0],q[1]; rz(-pi/4) q[1]; swap q[0],q[1];\n")
+    d = circuit_to_diagram(circuit_from_qasm(src))
+    sch = single.compile_safe(d, single.load_scorer(models.default()))["schedule"]
+    sch["diagram"]["source"]["qasm"] = src
+    assert check(sch)[0] == "equal"
+    sch["diagram"]["source"]["qasm"] = src.replace("rz(-pi/4)", "rz(pi/4)")
+    assert check(sch)[0] == "differs"
+    sch["diagram"]["source"]["qasm"] = src + "u3(1,2,3) q[0];"
+    assert check(sch)[0] == "unreadable"
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps(sch))
+    assert replay_main([str(p)]) == 2

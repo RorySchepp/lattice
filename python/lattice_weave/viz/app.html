@@ -295,6 +295,7 @@ function checkBadge(r) {
   if (r.replay) {
     const st = r.replay.status, t = esc(r.replay.message || "");
     if (st === "equal") out.push(`<span class="badge ok" title="${t}">= circuit ✓</span>`);
+    else if (st === "unreadable") out.push(`<span class="badge" title="${t}">not compared</span>`);
     else if (st !== "too large") out.push(`<span class="badge err" title="${t}">≠ circuit</span>`);
   }
   return out.join(" · ");

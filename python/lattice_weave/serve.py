@@ -263,7 +263,7 @@ class App:
                 c = self.check({"run": r["id"]})
                 f = c["check"]["findings"]
                 rep = c["replay"] or {}
-                job.set("check", "done" if not f and rep.get("status") in ("equal", "too large") else "error",
+                job.set("check", "done" if not f and rep.get("status") in ("equal", "too large", "unreadable") else "error",
                         ("volume and outcomes: no findings" if not f else f"volume and outcomes: {f} findings")
                         + f" · replay: {rep.get('status', '?')}")
                 job.run = c

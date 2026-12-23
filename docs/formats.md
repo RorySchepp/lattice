@@ -225,7 +225,10 @@ Three checks read the instructions alone:
 * `weave-replay` runs the schedule on a state vector, with all results +1 or
   (`--random SEED`) random ones and their corrections, and compares the map
   with the circuit's unitary up to a scalar (`--max-patches`, default 22,
-  bounds the patches alive at once).
+  bounds the patches alive at once). It reads the circuit itself: `id`, `h`,
+  `s`, `sdg`, `t`, `tdg`, `x`, `y`, `z`, `sx`, `sxdg`, `rx`, `ry`, `rz`, `p`,
+  `u1`, `cx`, `cz`, `swap`, `ccx` and `ccz`. With anything else it says so and
+  compares nothing.
 
 Not covered: errors and decoding, a decoder slower than one step, and patch
 positions on the board (`weave-check` has those).

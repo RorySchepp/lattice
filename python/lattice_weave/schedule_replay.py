@@ -25,7 +25,9 @@ obeyed. The result must equal the circuit's unitary up to a global scalar.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
+import operator
 import random
 import re
 import sys
@@ -175,33 +177,87 @@ def replay(lines: list[str], max_patches: int = 22, rng: random.Random | None = 
     return psi.reshape(2**n, 2**n), st.peak
 
 
-def qasm_unitary(src: str) -> np.ndarray:
-    """The unitary of an OpenQASM 2 circuit (h, s, sdg, t, tdg, x, z, cx, cz)."""
-    m = re.search(r"qreg\s+\w+\[(\d+)\]", src)
-    if not m:
-        raise ValueError("no qreg in the circuit")
-    n = int(m.group(1))
-    u = np.eye(2**n, dtype=complex).reshape([2] * 2 * n)
+def _angle(text: str) -> float:
+    """An angle such as ``-3*pi/4`` or ``0.25*pi``."""
+    def value(e: ast.AST) -> float:
+        if isinstance(e, ast.Constant) and type(e.value) in (int, float):
+            return e.value
+        if isinstance(e, ast.Name) and e.id == "pi":
+            return np.pi
+        if isinstance(e, ast.UnaryOp) and type(e.op) in (ast.USub, ast.UAdd):
+            return -value(e.operand) if isinstance(e.op, ast.USub) else value(e.operand)
+        if isinstance(e, ast.BinOp) and type(e.op) in _SUMS:
+            return _SUMS[type(e.op)](value(e.left), value(e.right))
+        raise ValueError
+    try:
+        return float(value(ast.parse(text.strip(), mode="eval").body))
+    except (SyntaxError, ValueError, ZeroDivisionError):
+        raise ValueError(f"cannot read the angle {text!r}") from None
 
-    def apply(g, qs):
-        nonlocal u
+
+_SUMS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
+
+
+def _phase(a: float) -> np.ndarray:
+    return np.diag([1, np.exp(1j * a)])
+
+
+def _controlled(u: np.ndarray) -> np.ndarray:
+    """``u`` on the last qubits if the first is 1."""
+    n = len(u)
+    out = np.eye(2 * n, dtype=complex)
+    out[n:, n:] = u
+    return out
+
+
+# Up to a global phase, as the comparison is.
+SX = H @ S @ H
+GATES = {"id": np.eye(2), "h": H, "s": S, "sdg": S.conj().T, "t": T, "tdg": T.conj().T, "x": X, "y": 1j * X @ Z,
+         "z": Z, "sx": SX, "sxdg": SX.conj().T, "cx": _controlled(X), "cz": _controlled(Z),
+         "swap": np.eye(4)[[0, 2, 1, 3]], "ccx": _controlled(_controlled(X)), "ccz": _controlled(_controlled(Z))}
+TURNS = {"rz": _phase, "p": _phase, "u1": _phase, "rx": lambda a: H @ _phase(a) @ H,
+         "ry": lambda a: S @ H @ _phase(a) @ H @ S.conj().T}
+
+
+def qasm_unitary(src: str) -> np.ndarray:
+    """The unitary of an OpenQASM 2 circuit of the gates in ``GATES`` and
+    ``TURNS``, up to a global phase. Anything else is a ValueError: no
+    statement is skipped but the header, ``creg`` and ``barrier``."""
+    regs: dict[str, range] = {}
+    n = 0
+    todo: list[tuple[np.ndarray, list[int]]] = []
+    *statements, rest = re.sub(r"//[^\n]*", "", src).split(";")
+    if rest.strip():
+        raise ValueError(f"cannot read {rest.strip()[:60]!r} (no ';')")
+    for text in (x.strip() for x in statements):
+        if not text or re.match(r"(OPENQASM|include|creg|barrier)\b", text):
+            continue
+        if m := re.fullmatch(r"qreg\s+(\w+)\s*\[\s*(\d+)\s*\]", text):
+            regs[m[1]] = range(n, n + int(m[2]))
+            n += int(m[2])
+            continue
+        m = re.fullmatch(r"(\w+)\s*(?:\((.*)\))?\s*([\w\s,\[\]]*)", text, re.S)
+        if not m or m[1] not in (GATES if m[2] is None else TURNS):
+            raise ValueError(f"unsupported statement {text[:60]!r}")
+        g = GATES[m[1]] if m[2] is None else TURNS[m[1]](_angle(m[2]))
+        args = []
+        for arg in m[3].split(","):
+            q = re.fullmatch(r"(\w+)\s*(?:\[\s*(\d+)\s*\])?", arg.strip())
+            if not q or q[1] not in regs or q[2] and int(q[2]) >= len(regs[q[1]]):
+                raise ValueError(f"no such qubit in {text[:60]!r}")
+            args.append([regs[q[1]][int(q[2])]] if q[2] else list(regs[q[1]]))
+        # A one-qubit gate on a whole register is on each of its qubits.
+        for qs in [[q] for q in args[0]] if len(args) == 1 else [[q for a in args for q in a]]:
+            if len(g) != 2 ** len(qs) or len(set(qs)) != len(qs):
+                raise ValueError(f"wrong qubits in {text[:60]!r}")
+            todo.append((g, qs))
+    if not n:
+        raise ValueError("no qreg in the circuit")
+    u = np.eye(2**n, dtype=complex).reshape([2] * 2 * n)
+    for g, qs in todo:
         k = len(qs)
         u = np.tensordot(g.reshape([2] * 2 * k), u, axes=(list(range(k, 2 * k)), qs))
         u = np.moveaxis(u, list(range(k)), qs)
-
-    one = {"h": H, "s": S, "sdg": S.conj().T, "t": T, "tdg": T.conj().T, "x": X, "z": Z}
-    two = {"cx": np.eye(4)[[0, 1, 3, 2]], "cz": np.diag([1, 1, 1, -1])}
-    for raw in src.splitlines():
-        m = re.match(r"\s*(\w+)\s+(.*?);", raw)
-        if not m or m.group(1) in ("OPENQASM", "include", "qreg", "creg", "barrier"):
-            continue
-        g, qs = m.group(1), [int(x) for x in re.findall(r"\[(\d+)\]", m.group(2))]
-        if g in one:
-            apply(one[g], qs)
-        elif g in two:
-            apply(two[g], qs)
-        else:
-            raise ValueError(f"unsupported gate {g!r}")
     return u.reshape(2**n, 2**n)
 
 
@@ -226,7 +282,8 @@ def overlap(a: np.ndarray, b: np.ndarray) -> float:
 
 def check(schedule: dict, max_patches: int = 22) -> tuple[str, str]:
     """Replay a schedule's instructions against the circuit it carries:
-    (status, message), status one of equal, differs, too large, no circuit."""
+    (status, message), status one of equal, differs, too large, no circuit,
+    unreadable (a circuit with gates the replay does not know)."""
     qasm = ((schedule.get("diagram") or {}).get("source") or {}).get("qasm")
     if qasm is None:
         return "no circuit", "no circuit to compare with"
@@ -236,7 +293,11 @@ def check(schedule: dict, max_patches: int = 22) -> tuple[str, str]:
         return "too large", f"too large to replay ({e})"
     except ValueError as e:
         return "differs", f"FAILS ({e})"
-    ov = overlap(qasm_unitary(qasm), m)
+    try:
+        u = qasm_unitary(qasm)  # after the replay: its size bounds the circuit's
+    except ValueError as e:
+        return "unreadable", f"not compared: {e}"
+    ov = overlap(u, m)
     ok = ov > 1 - 1e-9
     return ("equal" if ok else "differs"), (f"{'equals the circuit' if ok else 'DIFFERS from the circuit'} "
                                             f"(overlap {ov:.9f}, at most {peak} patches at once)")
@@ -265,7 +326,11 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as e:
         print(f"{a.schedule}: FAILS ({e})")
         return 1
-    u = qasm_unitary(qasm)  # after the replay: its size bounds the circuit's
+    try:
+        u = qasm_unitary(qasm)  # after the replay: its size bounds the circuit's
+    except ValueError as e:
+        print(f"{a.schedule}: not compared: {e}")
+        return 2
     ov = overlap(u, m)
     ok = ov > 1 - 1e-9
     print(f"{a.schedule}: {'equals the circuit' if ok else 'DIFFERS from the circuit'} "
