@@ -93,7 +93,8 @@ tile for its spider, or at a merge for its wire and whether it is a Hadamard.
 Click a step's name for its other settings. The 3D tab draws the schedule as
 pipes, time going up: blue sides are Z edges, red ones X edges, a yellow band is
 a Hadamard, and a T or S state is a tan block. Click a spider to fade all but it
-and its Hadamards. **ZX diagram** makes
+and its Hadamards. The two handles of **Steps** choose the first and last step
+shown (drag the bar between them to move both). **ZX diagram** makes
 the blocks see-through and draws the diagram inside them: spiders as nodes,
 their cells as lines, and each wire and T or S state where it is made.
 

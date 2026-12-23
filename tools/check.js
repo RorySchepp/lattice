@@ -289,6 +289,20 @@ async function check3d(page, problems) {
     if (r.v3.vox.some((v) => !/^[XZ]{3}$/.test(v.kind) || v.legs.some((l) => { const o = [0, 0, 0]; o[l.d >> 1] = l.d & 1 ? 1 : -1; return l.d < 4 && !r.v3.vox.some((u) => u.x === v.x + o[0] && u.y === v.y + o[1] && u.z === v.z && u.legs.some((k) => k.d === (l.d ^ 1))); }))) bad.push("3D: a pipe has no colour or ends nowhere");
     return bad;
   }));
+  // The window of steps: only its steps are drawn, by a handle or a typed number.
+  problems.push(...await page.evaluate(() => {
+    const { S, views } = window.__lattice, N = S.runs[0].N, v = views[0], bad = [];
+    const put = (k, x, type) => { v[k].value = x; v[k].dispatchEvent(new Event(type)); };
+    const want = (a, b, how) => { if (!v.v3geo.length || v.v3geo.some((q) => q.z0 < a || q.z1 > b) || v.v3head.textContent !== `steps ${a}–${b} of ${N}` || +v.from.value !== a || +v.to.value !== b) bad.push(`3D: ${how} shows ${v.v3head.textContent}, not ${a} to ${b}`); };
+    const a = Math.ceil(N / 3), b = Math.ceil((2 * N) / 3);
+    put("from", a, "input"); want(a, N, "the first handle");
+    put("tonum", b, "change"); want(a, b, "a typed end");
+    if (b < N && v.follow.checked) bad.push("3D: a chosen end still follows the step");
+    put("from", N, "input"); want(N, N, "the first handle past the second");
+    put("fromnum", 1, "change"); want(1, N, "a typed start");
+    v.follow.checked = true; v.follow.dispatchEvent(new Event("change")); want(1, N, "following the step");
+    return bad;
+  }));
   // The graphics card's picture and the one without it show the same sides,
   // and what is picked at a point is what is drawn there.
   problems.push(...await page.evaluate(() => {
