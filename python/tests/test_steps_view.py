@@ -33,7 +33,7 @@ def drawings(volumes):
     if not shutil.which("node"):
         pytest.skip("needs node")
     page = (ROOT / "python/lattice_weave/viz/viz.html").read_text()
-    model = re.search(r"^function buildSteps\(.*?^}\n", page, re.S | re.M).group()
+    model = "".join(re.search(rf"^function {f}\(.*?^}}\n", page, re.S | re.M).group() for f in ("atEnd", "buildSteps"))
     files = {k: {**f, "instructions": write_schedule(f)} for k, f in volumes.items()}
     run = subprocess.run(["node", "-e", model + RUN], input=json.dumps(files), capture_output=True, text=True, check=True)
     return {k: (files[k], d) for k, d in json.loads(run.stdout).items()}
@@ -48,13 +48,8 @@ def graph(d: dict, val: dict[str, int]):
     for x in d["vars"]:
         if x["on"] is None:
             g.add_edge((nodes[x["node"]], z(val[x["id"]])))
-        for kind, i, _ in x["on"] or []:
+        for kind, i in x["on"] or []:
             near[kind, i, x["node"] if kind == "blue" else None].append((VertexType.X, val[x["id"]]))
-        for c in x["here"]:
-            if "leg" in c:
-                near[*c["leg"][:2], c["n"] if c["leg"][0] == "blue" else None].append((VertexType.X, val[x["id"]]))
-            else:
-                g.add_edge((nodes[c["n"]], z(val[x["id"]])))
     for x in d["to"]:
         fixes[tuple(x["e"])].append((VertexType.X if x["pauli"] == "X" else VertexType.Z, term(x["m"])))
 
@@ -128,6 +123,8 @@ def test_every_piece_that_ends_shows_its_measurement(drawings):
     for name, (f, d) in drawings.items():
         on = {e["a"] for e in d["black"]} | {x["n"] for x in d["outs"]}
         assert set(range(len(d["nodes"]))) - on <= {x["node"] for x in d["vars"] if x["on"] is None}, name
-        for x in [x for x in d["vars"] if x["here"]][:2]:  # its correction made at once is needed
-            less = {**d, "vars": [{**y, "here": []} if y is x else y for y in d["vars"]]}
+        for n in sorted(set(range(len(d["nodes"]))) - on)[:3]:  # and its corrections, in that step, are needed
+            x = next(x for x in d["vars"] if x["node"] == n and x["on"] is None)
+            assert {c["t"] for c in d["to"] if x["id"] in c["m"]} <= {x["t"]}, (name, x["id"])
+            less = {**d, "to": [c for c in d["to"] if c["m"] != [x["id"]]]}
             assert not equal(f, less, {y["id"]: int(y is x) for y in d["vars"]}), (name, x["id"])

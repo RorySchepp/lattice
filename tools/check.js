@@ -123,6 +123,10 @@ async function checkLayers(page, problems) {
     if (/NaN|undefined/.test(v.steps.innerHTML)) bad.push("Steps tab: something has no place");
     const spots = [...all("circle.z")].map((c) => c.getAttribute("cx") + "," + c.getAttribute("cy"));
     if (new Set(spots).size !== spots.length) bad.push("Steps tab: nodes overlap");
+    // Time runs to the right: each correction comes after its measurement.
+    for (const x of D.vars) for (const c of L.cols.values()) if (c.to.size && c.m.includes(x.id) && x.pills.some((p) => p.x >= c.x)) bad.push(`Steps tab: a correction for ${x.id} is not after it`);
+    const places = D.vars.flatMap((x) => x.pills.map((p) => p.x + "," + p.y));
+    if (new Set(places).size !== places.length) bad.push("Steps tab: results overlap");
     // A wire that splits only later in the picture may carry one correction for two.
     const sites = new Map();
     for (const c of L.cols.values()) for (const q of c.to.values()) { const k = c.x + "," + L.rowEnd(q.e); if (sites.has(k) && sites.get(k) !== q.n) bad.push("Steps tab: corrections overlap"); sites.set(k, q.n); }

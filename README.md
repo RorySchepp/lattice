@@ -108,8 +108,9 @@ is measured, and one with the same phase for each correction, with a classical
 wire between them. For any values of the variables the diagram is the circuit.
 Corrections happen during a step; here they are moved to its end. Results that
 are corrected on their own spider are left out, but for the last measurement of
-each piece that ends: that is drawn with its correction, which may be made at
-once, on a Hadamard wire not yet joined to the other spider. Click a result or a spider to
+each piece that ends. The instructions may correct that one at once, on a
+Hadamard wire not yet joined to the other spider; it is drawn with the
+corrections at the end of the step that do the same. Click a result or a spider to
 follow it.
 
 The schedule is the only file: view it as a 3D block volume or layer by
