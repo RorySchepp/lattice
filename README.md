@@ -100,7 +100,9 @@ spider to see its wires, or click it to keep them.
 
 The Steps tab draws the whole schedule as one ZX diagram in time: step 1, its
 corrections, step 2, and so on. A spider is a row of nodes joined by plain
-wires, a node in each step in which it does something; Hadamard wires are blue, and T and S are spiders joined to a node. A
+wires, a node in each step in which it does something. Where it splits or its
+parts merge, it has a node on each of the rows, joined by a plain wire. A Hadamard is a yellow box on a wire, where one spider ends and the next
+begins, and T and S are spiders joined to a node. A
 measurement result is a variable, 0 for +1 and 1 for -1: a spider `aπ` where it
 is measured, and one with the same phase for each correction, with a classical
 wire between them. For any values of the variables the diagram is the circuit.

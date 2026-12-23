@@ -137,11 +137,30 @@ async function checkLayers(page, problems) {
     if (r.steps.error) return ["Steps tab: " + r.steps.error];
     const { D, L } = r.steps, all = (q) => v.steps.querySelectorAll(q);
     const pills = D.vars.reduce((n, x) => n + x.pills.length, 0) + D.states.length + [...L.cols.values()].reduce((n, c) => n + [...c.to.values()].reduce((m, q) => m + q.x + q.z, 0), 0);
-    if (all("circle.z").length !== L.idle.filter((x) => !x).length || all("rect.z, rect.x").length !== pills) bad.push(`Steps tab: drew ${all("circle.z").length} nodes and ${all("rect.z, rect.x").length} spiders on them, not ${L.idle.filter((x) => !x).length} and ${pills}`);
+    const dots = L.ys.reduce((n, l, i) => n + (L.idle[i] ? 0 : l.length), 0);
+    if (all("circle.z").length !== dots || all("rect.z, rect.x").length !== pills) bad.push(`Steps tab: drew ${all("circle.z").length} nodes and ${all("rect.z, rect.x").length} spiders on them, not ${dots} and ${pills}`);
     if (D.nodes.some((n) => !D.nodes.some((m, i) => m.v === n.v && !L.idle[i]))) bad.push("Steps tab: a spider has no node");
     if (/NaN|undefined/.test(v.steps.innerHTML)) bad.push("Steps tab: something has no place");
     const spots = [...all("circle.z")].map((c) => c.getAttribute("cx") + "," + c.getAttribute("cy"));
     if (new Set(spots).size !== spots.length) bad.push("Steps tab: nodes overlap");
+    // Plain wires are straight along a row, and each two dots of one spider are
+    // joined, past all others and with no other wire in the same lane.
+    if ([...all("path.plain")].some((w) => !w.closest("[data-v], .join") && !/^M[\d.]+ [\d.]+(H[\d.]+|L[\d.]+ [\d.]+H[\d.]+)$/.test(w.getAttribute("d")))) bad.push("Steps tab: a plain wire is not straight");
+    if (all(".join").length !== L.ys.reduce((n, l) => n + l.length - 1, 0)) bad.push("Steps tab: a merge is not drawn");
+    const lanes = new Map();
+    for (const [n, a, b, lane] of [...L.joins.map((q) => [q.n, q.a, q.b, q.lane]), ...D.blue.flatMap((e, i) => (e ? [[e.a, Math.min(...L.hadY[i]), Math.max(...L.hadY[i]), L.lane[i]]] : []))]) {
+      const k = D.nodes[n].t + "," + lane, l = lanes.get(k) || []; lanes.set(k, l);
+      if (!(lane > 15) || l.some(([c, d]) => a < d && c < b)) bad.push(`Steps tab: wires run over each other or a spider in step ${D.nodes[n].t}`);
+      l.push([a, b]);
+    }
+    // A Hadamard box on each such wire, past the results on both sides of it.
+    const hads = D.blue.filter((e) => e).length, boxes = [...all(".hbox")], ends = [...D.ins, ...D.outs].filter((q) => q.had).length;
+    if (boxes.length !== hads + ends) bad.push(`Steps tab: drew ${boxes.length} Hadamard boxes, not ${hads + ends}`);
+    for (const b of boxes) {
+      const h = b.closest("g").dataset.h, Y = +b.getAttribute("y") + 6.5; if (h == null) continue;
+      const [lo, hi] = [...L.hadY[h]].sort((p, q) => p - q), on = D.vars.flatMap((x) => x.pills.filter((p) => p.kind === "blue" && p.i === +h));
+      if (!(Y > lo + 15 && Y < hi - 15) || on.some((p) => (p.y - Y) * p.dir > -15)) bad.push(`Steps tab: the Hadamard box of wire ${h} is on the wrong side of a result or on a spider`);
+    }
     // Time runs to the right: each correction comes after its measurement.
     for (const x of D.vars) for (const c of L.cols.values()) if (c.to.size && c.m.includes(x.id) && x.pills.some((p) => p.x >= c.x)) bad.push(`Steps tab: a correction for ${x.id} is not after it`);
     const places = D.vars.flatMap((x) => x.pills.map((p) => p.x + "," + p.y));
