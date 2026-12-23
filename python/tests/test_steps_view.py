@@ -48,8 +48,13 @@ def graph(d: dict, val: dict[str, int]):
     for x in d["vars"]:
         if x["on"] is None:
             g.add_edge((nodes[x["node"]], z(val[x["id"]])))
-        for kind, i in x["on"] or []:
+        for kind, i, _ in x["on"] or []:
             near[kind, i, x["node"] if kind == "blue" else None].append((VertexType.X, val[x["id"]]))
+        for c in x["here"]:
+            if "leg" in c:
+                near[*c["leg"][:2], c["n"] if c["leg"][0] == "blue" else None].append((VertexType.X, val[x["id"]]))
+            else:
+                g.add_edge((nodes[c["n"]], z(val[x["id"]])))
     for x in d["to"]:
         fixes[tuple(x["e"])].append((VertexType.X if x["pauli"] == "X" else VertexType.Z, term(x["m"])))
 
@@ -117,3 +122,12 @@ def test_every_spider_is_drawn_in_its_steps(drawings):
         wires = sorted(tuple(sorted((d["nodes"][e["a"]]["v"], d["nodes"][e["b"]]["v"]))) for e in d["blue"] if e)
         want = sorted(tuple(sorted((w["a"], w["b"]))) for w in f["diagram"]["wires"] if w["hadamard"])
         assert wires == want, name
+
+
+def test_every_piece_that_ends_shows_its_measurement(drawings):
+    for name, (f, d) in drawings.items():
+        on = {e["a"] for e in d["black"]} | {x["n"] for x in d["outs"]}
+        assert set(range(len(d["nodes"]))) - on <= {x["node"] for x in d["vars"] if x["on"] is None}, name
+        for x in [x for x in d["vars"] if x["here"]][:2]:  # its correction made at once is needed
+            less = {**d, "vars": [{**y, "here": []} if y is x else y for y in d["vars"]]}
+            assert not equal(f, less, {y["id"]: int(y is x) for y in d["vars"]}), (name, x["id"])

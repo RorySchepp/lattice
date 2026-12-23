@@ -305,7 +305,9 @@ function readCorrections(lines) {
 //   ZZ of two patches       an X on every wire of one of the sides it joins;
 // and every correction is moved to the end of its step, through the
 // measurements after it: what it flips there is a correction by it as well.
-// A result all of whose corrections stay on its own spider is left out (as 0).
+// A result all of whose corrections stay on its own spider is left out (as 0),
+// but for the last one of a piece that ends: that is drawn with its correction
+// where it is made, most often on a Hadamard wire not yet joined at its far end.
 function buildSteps(sch) {
   const lines = sch.instructions || [], one = (m) => new Map([[m, [m]]]);
   // Boolean polynomials: monomials (sorted ids), by their key.
@@ -318,8 +320,9 @@ function buildSteps(sch) {
   const root = (up, i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
   let step = 1, spider = -1;
   const fresh = (p, v) => { at.set(p, seg.length); seg.push({ t: step, v, legs: [] }); tie.push(tie.length); return seg.length - 1; };
-  const leg = (s, kind, i) => seg[s].legs.push([kind, i]);
-  const ops = [], alive = []; // alive[t]: patch -> the plain wire it leaves step t on
+  const ops = [];
+  const leg = (s, kind, i) => seg[s].legs.push([kind, i, ops.length]); // with when
+  const alive = []; // alive[t]: patch -> the plain wire it leaves step t on
   for (const ln of lines) {
     let m;
     if ((m = /^# block \S+ of spider (\d+)/.exec(ln))) { spider = +m[1]; continue; }
@@ -351,11 +354,11 @@ function buildSteps(sch) {
       const s = at.get(p), k = w[0] === "SGate" ? 2 : 4, l = seg[s].legs.find(([kind, i]) => kind === "state" && !states[i].by);
       if (l) states[l[1]].k = (states[l[1]].k + k) % 8; else { leg(s, "state", states.length); states.push({ s, k, by: null }); }
     } else if (w[0] === "If" && w[2] === "SGate") { const s = at.get(w[3]); leg(s, "state", states.length); w.state = states.length; states.push({ s, k: 2, by: none }); }
-    else if (w[0] === "If" && w[2] === "LogicalPauli") continue;
+    else if (w[0] === "If" && w[2] === "LogicalPauli") { w.s = at.get(w[3]); w.at = ops.length; }
     else if (w[0] === "MultiBodyMeasure" && /^\w+:Z,\w+:Z$/.test(p)) {
       const [a, b] = p.split(",").map((x) => at.get(x.split(":")[0])), ra = root(tie, a), rb = root(tie, b);
       seg[a].used = seg[b].used = true; stepOf.set(id, step);
-      if (ra !== rb) { tie[ra] = rb; single.set(id, { merge: merges.length }); merges.push({ a, b, v: spider }); }
+      if (ra !== rb) { tie[ra] = rb; single.set(id, { merge: merges.length }); merges.push({ a, b, v: spider, at: ops.length }); }
     } else if (w[0] === "MeasureSinglePatch" && w[2] === "X") { single.set(id, { x: at.get(p) }); stepOf.set(id, step); at.delete(p); }
     else throw new Error(`cannot draw "${ln}"`);
   }
@@ -419,15 +422,42 @@ function buildSteps(sch) {
   // 4. Where each result's own phase is: the node, or the wires of one side.
   const turns = new Set(states.flatMap((x) => (x.by || []).flat()));
   const side = (from, cut) => { const seen = new Set([from]), todo = [from], legs = []; while (todo.length) { const s = todo.pop(); legs.push(...seg[s].legs); for (const [q, i] of joins[s]) if (i !== cut && !seen.has(q)) { seen.add(q); todo.push(q); } } return legs; };
-  const vars = [...drawn].map((id) => ({ id, t: stepOf.get(id), node: home(id), on: null })).sort((a, b) => a.t - b.t || a.id.slice(1) - b.id.slice(1));
+  // The last result of each piece that ends, unless one is drawn there already.
+  const goesOn = new Set([...black.map((e) => nodeOf[e.a]), ...outs.map((x) => nodeOf[x.s])]), last = new Map(), given = new Map(), local = new Map();
+  for (const [id, { x }] of single) if (x != null && !goesOn.has(nodeOf[x])) last.set(nodeOf[x], id);
+  for (const id of drawn) if (single.get(id).x != null) last.delete(home(id));
+  for (const id of last.values()) given.set(id, []);
+  for (const w of ops) if (w[0] === "If") for (const id of w[1].split(/[&^]/)) if (given.has(id)) given.get(id).push(w);
+  const wireOf = nodes.map(() => null);
+  black.forEach((e, i) => { wireOf[nodeOf[e.a]] ??= ["black", i]; }); outs.forEach((x, i) => { wireOf[nodeOf[x.s]] ??= ["output", i]; });
+  const held = (l) => l.filter(([kind]) => kind === "state").length, better = (p, q) => ((held(p) - held(q) || p.length - q.length) <= 0 ? p : q);
+  to = to.filter((x) => shown(x.m)); // before these are added
+  for (const [id, by] of given) {
+    if (by.some((w) => w[1] !== id || w[2] !== "LogicalPauli")) continue; // not a plain correction
+    const here = [], t = stepOf.get(id), ways = [];
+    for (const w of by) {
+      const end = alive[t].get(w[3]), done = w.s == null || seg[w.s].gone; // done: at its output already
+      const put = (pauli, e) => ways.push({ m: [id], t, pauli: !done && e[0] === "output" && outs[e[1]].had ? (pauli === "X" ? "Z" : "X") : pauli, e });
+      if (done) { put(w[4], end); continue; }
+      const e = end && (end[0] === "black" ? black[end[1]].a : outs[end[1]].s) === w.s ? end : null, n = nodeOf[w.s];
+      if (w[4] === "Z") { const f = e || wireOf[n]; if (f) put("Z", f); else here.push({ n }); continue; }
+      // An X is on what the patch has been joined to so far, or on all that comes later.
+      const part = (late) => [...seg[w.s].legs.filter((l) => l[2] > w.at === late), ...joins[w.s].filter(([, i]) => merges[i].at > w.at === late).flatMap(([q, i]) => side(q, i))];
+      const later = part(true);
+      if (e && later.every(([kind]) => kind === "out" || kind === "output")) put("X", e);
+      else for (const [kind, i] of better(part(false), later)) here.push({ n, leg: [kind, i] });
+    }
+    local.set(id, here); to.push(...ways); drawn.add(id);
+  }
+  const vars = [...drawn].map((id) => ({ id, t: stepOf.get(id), node: home(id), on: null, here: local.get(id) || [] })).sort((a, b) => a.t - b.t || a.id.slice(1) - b.id.slice(1));
   vars.forEach((x, i) => {
     x.name = "abcdefghjkmnpqrstuvwxyz"[i % 23] + (i < 23 ? "" : String(Math.floor(i / 23)).replace(/\d/g, (c) => "₀₁₂₃₄₅₆₇₈₉"[c]));
     const at = single.get(x.id);
     if (at.x != null) return; // on the node
-    const { a, b } = merges[at.merge], held = (l) => l.filter(([kind]) => kind === "state").length, magic = (l) => l.some(([kind, i]) => kind === "state" && states[i].k % 2);
+    const { a, b } = merges[at.merge], magic = (l) => l.some(([kind, i]) => kind === "state" && states[i].k % 2);
     const [p, q] = [side(a, at.merge), side(b, at.merge)];
     // A result that turns a T is shown at the T; any other away from the states.
-    x.on = turns.has(x.id) && magic(p) !== magic(q) ? (magic(p) ? p : q) : held(p) - held(q) || p.length - q.length ? (held(p) - held(q) || p.length - q.length) < 0 ? p : q : p;
+    x.on = turns.has(x.id) && magic(p) !== magic(q) ? (magic(p) ? p : q) : better(p, q);
   });
   return {
     nodes, vars, to: to.filter((x) => shown(x.m)).map((x) => ({ ...x, n: wire(x.e) })), states: states.map((x) => ({ n: nodeOf[x.s], k: x.k, by: x.by })),
@@ -1123,16 +1153,18 @@ function layoutSteps(D) {
   const chain = D.states.map((s) => ({ ...s, on: [] }));
   for (const x of vars) {
     big[x.t] = true; x.pills = [];
-    if (!x.on) x.pills.push({ kind: "node", at: need[x.node].down++ });
-    else for (const [kind, i] of x.on) {
-      if (kind === "state") { const p = { kind, i, at: chain[i].on.length }; chain[i].on.push(x); x.pills.push(p); }
-      else if (kind === "blue") { const e = D.blue[i], far = e.a === x.node ? e.b : e.a, dir = y[far] > y[x.node] ? "s" : "n"; x.pills.push({ kind, i, dir: dir === "s" ? 1 : -1, at: (need[x.node][dir + "b"] = (need[x.node][dir + "b"] ?? -1) + 1) }); }
-      else if (kind === "out" || kind === "output") x.pills.push({ kind: "out", i, plain: kind === "out", at: need[x.node].out++ });
-      else x.pills.push({ kind: "in", i, plain: kind === "in", at: need[x.node].into++ });
+    // Its own spiders, and those of a correction made at once (c.n: at which node).
+    for (const c of [...(x.on ? x.on.map((leg) => ({ n: x.node, leg })) : [{ n: x.node }]), ...x.here]) {
+      const n = c.n, [kind, i] = c.leg || ["node"], fix = x.here.includes(c);
+      if (kind === "node") x.pills.push({ kind, n, fix, at: need[n].down++ });
+      else if (kind === "state") { x.pills.push({ kind, n, fix, i, at: chain[i].on.length }); chain[i].on.push(x); }
+      else if (kind === "blue") { const e = D.blue[i]; x.pills.push({ kind, n, fix, i, dir: y[e.a === n ? e.b : e.a] > y[n] ? 1 : -1 }); }
+      else if (kind === "out" || kind === "output") x.pills.push({ kind: "out", n, fix, i, plain: kind === "out", at: need[n].out++ });
+      else x.pills.push({ kind: "in", n, fix, i, plain: kind === "in", at: need[n].into++ });
     }
   }
   // A node with one wire in, one out and nothing else is only wire: no dot.
-  const plain = nodes.map((_, i) => into[i].length + outOf[i].length), held = new Set([...D.blue.flatMap((e) => (e ? [e.a, e.b] : [])), ...D.states.map((x) => x.n), ...vars.map((x) => x.node)]);
+  const plain = nodes.map((_, i) => into[i].length + outOf[i].length), held = new Set([...D.blue.flatMap((e) => (e ? [e.a, e.b] : [])), ...D.states.map((x) => x.n), ...vars.flatMap((x) => x.pills.map((p) => p.n))]);
   for (const q of [...D.ins, ...D.outs]) plain[q.n]++;
   const active = new Set(nodes.flatMap((n, i) => (plain[i] !== 2 || held.has(i) ? [n.v] : [])));
   const idle = nodes.map((n, i) => plain[i] === 2 && !held.has(i) && active.has(n.v));
@@ -1145,7 +1177,9 @@ function layoutSteps(D) {
   }
   // The corrections after each step: a column per result, or product of results.
   const cols = new Map(), column = (t, m) => { const k = m.join("&"); if (!cols.has(k)) { cols.set(k, { t, m, to: new Map(), fix: [], text: term(m) + "π" }); slots[t].push(cols.get(k)); } return cols.get(k); };
-  for (const x of vars) column(x.t, [x.id]);
+  // One corrected at once has its wire inside the step, not in the column after it.
+  const inside = Array.from({ length: N + 2 }, () => []), later = new Set([...D.to.flatMap((x) => x.m), ...chain.flatMap((s) => (s.by || []).flat())]);
+  for (const x of vars) if (later.has(x.id)) column(x.t, [x.id]); else { const c = { t: x.t, m: [x.id], to: new Map(), fix: [], text: "" }; cols.set(x.id, c); inside[x.t].push(c); }
   for (const x of D.to) { const c = column(x.t, x.m), k = x.n + "|" + of[x.n] + "|" + x.e.join(); if (!c.to.has(k)) c.to.set(k, { n: x.n, e: x.e, x: false, z: false }); c.to.get(k)[x.pauli.toLowerCase()] = true; }
   chain.forEach((s, i) => { for (const m of s.by || []) for (const id of m) cols.get(id).fix.push(i); });
   // A split's wires leave the node at once, so a correction is on the right one.
@@ -1159,9 +1193,10 @@ function layoutSteps(D) {
     const before = joins.length ? 34 + slot * Math.max(0, ...joins.map((i) => need[i].into)) : 0;
     const left = before + (big[t] ? Math.max(48, 30 + slot * most((i) => (joins.includes(i) ? 0 : need[i].into))) : 22);
     const mid = big[t] ? Math.max(24, most((i) => (need[i].up ? 26 + need[i].up : 0)), most((i) => (need[i].down ? 30 + slot * need[i].down : 0)), most((i) => (need[i].out && outOf[i].length < 2 ? 20 + slot * need[i].out : 0))) : 22;
-    const right = mid + (splits ? 36 + slot * most((i) => (outOf[i].length > 1 ? need[i].out : 0)) : 0);
+    inside[t].forEach((c, k) => { c.x = X + left + mid + 4 + 12 * k; });
+    const wires = 12 * inside[t].length, right = mid + wires + (splits ? 36 + slot * most((i) => (outOf[i].length > 1 ? need[i].out : 0)) : 0);
     for (const i of joins) joinAt[i] = X + before - 34;
-    splitAt[t] = X + left + mid;
+    splitAt[t] = X + left + mid + wires;
     x0[t] = X; for (const i of here) nx[i] = X + left; X += left + right; x1[t] = X;
     if (slots[t].length) {
       X += 10;
@@ -1169,7 +1204,7 @@ function layoutSteps(D) {
     }
   }
   x0[N + 1] = X;
-  return { ROW, TOP, y, nx, x0, x1, slots, cols, chain, need, outOf, of, big, wide, rowEnd, byId, nameOf, term, pi, W: X + 72, H: TOP + ROW * R + 8, rows: R, cost: best, phase, idle, into, joinAt, splitAt };
+  return { ROW, TOP, y, nx, x0, x1, slots, inside, cols, chain, need, outOf, of, big, wide, rowEnd, byId, nameOf, term, pi, W: X + 72, H: TOP + ROW * R + 8, rows: R, cost: best, phase, idle, into, joinAt, splitAt };
 }
 
 // The picture itself, once per run; what is picked and the step are classes.
@@ -1211,11 +1246,11 @@ function stepsSvg(D, L) {
   // The first level from a row's centre on which no other wire of the step runs.
   const laneAt = (t, Y, s, from) => { let k = 0; while (k < 4 && !free(t, Y + s * (from + 7 * k))) k++; return hold(t, Y + s * (from + 7 * (k % 4))); };
   const taken = new Map(), clear = (t, X, Y) => !(taken.get(t) || []).some(([a, b]) => Math.abs(a - X) < step && Math.abs(b - Y) < 22) && Math.abs(((Y - L.TOP) % L.ROW) - L.ROW / 2) > 21;
-  for (const x of D.vars) for (const p of x.pills) if (p.kind === "node" && p.at === L.need[x.node].down - 1) hold(x.t, y[x.node] + 30);
+  for (const x of D.vars) for (const p of x.pills) if (p.kind === "node" && p.at === L.need[p.n].down - 1) hold(x.t, y[p.n] + 30);
   for (const last of [false, true]) for (const x of D.vars) for (const p of x.pills) {
     if ((p.kind !== "blue") !== last) continue;
-    const X = nx[x.node], Y = y[x.node];
-    if (p.kind === "node") { p.x = X + 42 + step * p.at; p.y = Y + 30; p.lane = p.at === L.need[x.node].down - 1 ? p.y : laneAt(x.t, Y, 1, 44); }
+    const X = nx[p.n], Y = y[p.n];
+    if (p.kind === "node") { p.x = X + 42 + step * p.at; p.y = Y + 30; p.lane = p.at === L.need[p.n].down - 1 ? p.y : laneAt(x.t, Y, 1, 44); }
     else if (p.kind === "state") { [p.x, p.y] = stateAt(chain[p.i], p.at); p.lane = laneAt(x.t, Y, -1, 44); }
     else if (p.kind === "blue") { 
       const c = curve[p.i], most = (c.yb - c.ya) * 0.75;
@@ -1225,8 +1260,8 @@ function stepsSvg(D, L) {
       if (!taken.has(x.t)) taken.set(x.t, []);
       taken.get(x.t).push([p.x, p.y]);
     }
-    else if (p.kind === "in") { p.x = L.joinAt[x.node] != null ? L.joinAt[x.node] - step * (p.at + 0.5) : X - 24 - step * (p.at + 0.5); p.y = p.plain ? path[p.i].at(p.x) : Y; p.lane = null; }
-    else { p.x = (outOf[x.node].length > 1 ? L.splitAt[x.t] + 32 : X + 16) + step * (p.at + 0.5); p.y = p.plain ? path[p.i].at(p.x) : Y; p.lane = null; }
+    else if (p.kind === "in") { p.x = L.joinAt[p.n] != null ? L.joinAt[p.n] - step * (p.at + 0.5) : X - 24 - step * (p.at + 0.5); p.y = p.plain ? path[p.i].at(p.x) : Y; p.lane = null; }
+    else { p.x = (outOf[p.n].length > 1 ? L.splitAt[x.t] + 32 : X + 16) + step * (p.at + 0.5); p.y = p.plain ? path[p.i].at(p.x) : Y; p.lane = null; }
   }
   const bus = (c, starts, attr) => { // one classical wire: from the starts [x, y, lane], along a column, to each use
     let d = "", dots = ""; const ys = [], lanes = [];
@@ -1241,25 +1276,26 @@ function stepsSvg(D, L) {
     for (const i of c.fix) { const s = chain[i], [X, Y] = stateEnd(s), lane = y[s.n] - 44; d += `M${f1(c.x)} ${lane}H${f1(X)}V${Y - 8}`; ys.push(lane); }
     const lo = Math.min(...ys), hi = Math.max(...ys);
     if (hi > lo) d += `M${f1(c.x)} ${f1(lo)}V${f1(hi)}`;
-    for (const l of lanes) if (hi > lo && ((l > lo && l < hi) || lanes.length > 1)) dots += dot(c.x, l);
+    for (const l of lanes) if (l > lo && l < hi) dots += dot(c.x, l);
+    for (const s of starts) if (s[3]) dots += dot(s[0], s[1]); // it leaves another classical wire there
     if (d) g("w bitwire", attr, twin(d) + dots);
     return [lo, hi];
   };
-  const ranges = new Map(), columns = L.slots.flat();
+  const ranges = new Map(), columns = [...L.slots.flat(), ...L.inside.flat()];
   for (const c of columns) if (c.m.length === 1) {
     const x = L.byId.get(c.m[0]), aims = [...c.to.values()].map((q) => L.rowEnd(q.e)), near = aims.length ? aims[0] : y[x.node];
-    const starts = x.pills.map((p) => [p.x, p.y, p.lane ?? laneAt(x.t, y[x.node] === p.y ? p.y : Math.round(p.y), near < p.y ? -1 : 1, 44)]);
-    if (c.to.size || c.fix.length || columns.some((o) => o.m.length > 1 && o.m.includes(x.id))) ranges.set(x.id, [c, bus(c, starts, `data-v="${x.id}"`)]);
+    const starts = x.pills.map((p) => [p.x, p.y, p.lane ?? laneAt(x.t, Math.round(p.y), near < p.y ? -1 : 1, 44)]);
+    if (c.to.size || c.fix.length || x.pills.some((p) => p.fix) || columns.some((o) => o.m.length > 1 && o.m.includes(x.id))) ranges.set(x.id, [c, bus(c, starts, `data-v="${x.id}"`)]);
   }
   // A correction by a product: from the column of each of its results.
   for (const c of columns) if (c.m.length > 1) {
-    const first = L.rowEnd([...c.to.values()][0].e), starts = c.m.map((id, k) => { const [o, [lo, hi]] = ranges.get(id), lane = first + (k % 2 ? 1 : -1) * (30 + 6 * (k >> 1)); return [o.x, Math.max(lo, Math.min(hi, lane)), lane]; });
+    const first = L.rowEnd([...c.to.values()][0].e), starts = c.m.map((id, k) => { const [o, [lo, hi]] = ranges.get(id), lane = first + (k % 2 ? 1 : -1) * (30 + 6 * (k >> 1)); return [o.x, Math.max(lo, Math.min(hi, lane)), lane, true]; });
     bus(c, starts, `data-v="${c.m.join(" ")}"`);
   }
   // Joined states.
   for (const s of chain) { const [a, b] = stateAt(s, 0), [ex] = stateEnd(s); const ids = [...new Set([...s.on.map((x) => x.id), ...(s.by || []).flat()])], who = ids.length ? `data-v="${ids.join(" ")}"` : `data-s="${nodes[s.n].v}"`; g("w", who, line("plain", `M${f1(nx[s.n])} ${y[s.n]}L${f1(a)} ${b}H${f1(ex)}`)); const label = pill(ex, b, s.text, true); if (!s.by) g("w", who, label); else over.push(`<g class="w v" data-v="${[...new Set(s.by.flat())].join(" ")}">${label}</g>`); }
   nodes.forEach((n, i) => { if (L.idle[i]) return; const b = L.big[n.t]; g("w n", `data-s="${n.v}" data-n="${i}"`, `<circle class="z" cx="${f1(nx[i])}" cy="${y[i]}" r="${b ? 9 : 6}"/>` + (b ? `<text class="id" x="${f1(nx[i] + 1)}" y="${y[i] - 14}">${n.v ?? ""}</text>` : "")); });
-  for (const x of D.vars) g("w v", `data-v="${x.id}"`, x.pills.map((p) => (p.kind === "node" ? line("plain", `M${f1(nx[x.node] + 6)} ${y[x.node] + 7}L${f1(p.x)} ${p.y}`) : "") + pill(p.x, p.y, L.pi(x), p.kind === "node")).join(""));
+  for (const x of D.vars) g("w v", `data-v="${x.id}"`, x.pills.map((p) => (p.kind === "node" ? line("plain", `M${f1(nx[p.n] + 6)} ${y[p.n] + 7}L${f1(p.x)} ${p.y}`) : "") + pill(p.x, p.y, L.pi(x), p.kind === "node")).join(""));
   for (const c of columns) if (c.to.size) g("w v", `data-v="${c.m.join(" ")}"`, [...c.to.values()].map((q) => { const Y = L.rowEnd(q.e), h = c.w / 2 + 3; return q.x && q.z ? pill(c.x - h, Y, c.text, false) + pill(c.x + h, Y, c.text, true) : pill(c.x, Y, c.text, q.z); }).join(""));
   out.push(...over);
   return { body: `<rect class="now" y="0" height="${L.H}"/>${strips.join("")}${out.join("")}`, head: `<rect class="now" y="0" height="26"/>${heads.join("")}` };
@@ -1292,7 +1328,7 @@ function drawSteps(r, view) {
     if (first && (first.y * zoom < box.scrollTop || first.y * zoom > box.scrollTop + box.clientHeight - 40)) box.scrollTop = first.y * zoom - box.clientHeight / 2;
     if (first && (first.x * zoom < box.scrollLeft || first.x * zoom > box.scrollLeft + box.clientWidth)) box.scrollLeft = first.x * zoom - box.clientWidth / 4;
     const spiders = new Set(), results = new Set(picked), wires = new Set();
-    const uses = (x) => [nodeSpider(D, x.node), ...[...L.cols.values()].filter((c) => c.m.includes(x.id)).flatMap((c) => [...[...c.to.values()].map((q) => nodeSpider(D, q.n)), ...c.fix.map((i) => nodeSpider(D, L.chain[i].n))])];
+    const uses = (x) => [...x.pills.map((p) => nodeSpider(D, p.n)), ...[...L.cols.values()].filter((c) => c.m.includes(x.id)).flatMap((c) => [...[...c.to.values()].map((q) => nodeSpider(D, q.n)), ...c.fix.map((i) => nodeSpider(D, L.chain[i].n))])];
     if (!picked.length && S.spider != null) { spiders.add(S.spider); for (const x of D.vars) if (uses(x).includes(S.spider)) results.add(x.id); }
     for (const id of results) { const x = L.byId.get(id); for (const v of uses(x)) spiders.add(v); for (const p of x.pills) if (p.kind === "blue") wires.add(String(p.i)); }
     for (const p of view.stepsParts) p.el.classList.toggle("dim", !!key && !(p.v ? p.v.some((id) => results.has(id)) : p.h != null ? wires.has(p.h) || (!picked.length && p.s.includes(S.spider)) : p.s.some((v) => spiders.has(v))));
@@ -1315,6 +1351,10 @@ function resultText(r, x) {
     const also = c.m.filter((id) => id !== x.id).map((id) => L.nameOf.get(id)).join(" and ");
     for (const q of c.to.values()) { const k = nodeSpider(D, q.n) + "|" + also; if (!on.has(k)) on.set(k, new Set()); if (q.x) on.get(k).add("X"); if (q.z) on.get(k).add("Z"); }
     for (const i of c.fix) parts.push(`it decides the S in step ${D.nodes[L.chain[i].n].t} on spider ${nodeSpider(D, L.chain[i].n)}`);
+  }
+  for (const p of x.pills) if (p.fix) {
+    const v = nodeSpider(D, p.n), e = p.kind === "blue" ? D.blue[p.i] : null;
+    parts.push(e ? `X on the Hadamard wire between spiders ${nodeSpider(D, e.a)} and ${nodeSpider(D, e.b)}, at once` : `${p.kind === "node" ? "Z" : "X"} on spider ${v}, at once`);
   }
   for (const [k, ps] of on) { const [v, also] = k.split("|"); parts.push(`${[...ps].sort().join(" and ")} on spider ${v}${also ? ` if ${also} is 1 too` : ""}`); }
   return `${x.name} is ${x.id}, measured in step ${x.t} on spider ${nodeSpider(D, x.node)}. If it is 1 (a result of −1): ${parts.join("; ")}.`;
@@ -1713,7 +1753,7 @@ function buildViews() {
       <div data-pane="steps" class="card steps-pane"><h2>Step by step <span class="muted">each step, then its corrections</span></h2>
         <div class="bar3"><label>Size <input type="range" data-k="stepszoom" min="25" max="150" step="5" value="100"></label><span class="muted" data-k="stepsinfo"></span></div>
         <div class="steps-box" data-k="steps"></div>
-        <div class="legend"><span><i class="sw line" style="background:var(--text-primary)"></i>same spider, or a state joined to it</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw" style="width:16px;height:5px;border:solid var(--corr);border-width:1.4px 0"></i>classical wire</span><span>${dot("var(--zx-z)", "border:1px solid var(--text-primary)")}Z spider</span><span>${dot("var(--zx-x)", "border:1px solid var(--text-primary)")}X spider</span><span>number: the spider</span><span title="Read after the corrections of its step so far that are not drawn">a, b, …: a measurement result, 0 for +1 and 1 for −1</span><span>not drawn: results corrected on their own spider</span></div></div>
+        <div class="legend"><span><i class="sw line" style="background:var(--text-primary)"></i>same spider, or a state joined to it</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw" style="width:16px;height:5px;border:solid var(--corr);border-width:1.4px 0"></i>classical wire</span><span>${dot("var(--zx-z)", "border:1px solid var(--text-primary)")}Z spider</span><span>${dot("var(--zx-x)", "border:1px solid var(--text-primary)")}X spider</span><span>number: the spider</span><span title="Read after the corrections of its step so far that are not drawn">a, b, …: a measurement result, 0 for +1 and 1 for −1</span><span>not drawn: other results corrected on their own spider</span></div></div>
       <div data-pane="circuit" class="card"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div class="scroll"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
         <div class="legend" data-k="circlegend"></div></div>
       </div>
