@@ -15,12 +15,12 @@
   --series-1: #3b7bcb; --series-2: #dd7a40; --series-3: #1fab8e; --series-4: #dba428;
   --series-5: #d982a8; --series-6: #1f7d33; --series-7: #6d55c8; --series-8: #d0504e;
   /* the board, after "A Game of Surface Codes" */
-  --b-board: #eef0f1; --b-grid: #cfd3d6; --b-patch: #e6cf8f; --b-brief: #eadfcf; --b-merge: #6fa9cf;
+  --b-board: #eef0f1; --b-grid: #cfd3d6; --b-patch: #e6cf8f; --b-brief: #eadfcf; --b-merge: #6fa9cf; --b-plain: #7cc08a;
   --b-magic: #fdf0cc; --b-ink: #16161a; --b-dead: #a9adb3;
   /* roles in 3D */
   --r-patch: #e6cf8f; --r-wire: #6fa9cf; --r-t: #dd7a40; --r-s: #1fab8e; --r-in: #6d55c8; --r-out: #1b1d22;
   --zx-h: #2f80ed; --zx-z: #c5e8c3; --zx-x: #f6bdb8; --use: #8fa9cc;
-  --select: #c62f2f; --fault: #c2410c; --corr: #b0207a; --corr-own: #e07b00; --closed: #a7abb2; --open: #2459a6; --good: #2e9e6b;
+  --select: #c62f2f; --fault: #c2410c; --corr: #b0207a; --closed: #a7abb2; --open: #2459a6; --good: #2e9e6b;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -229,11 +229,6 @@ function buildRun(name, sch, findings) {
     name, sch, instr, ...fixes, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, fromPrev, toNext, use, inj, injOf, stepsOf, cellsOf,
     firstStep, lastStep, realisedStep, factories, tPort, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
   };
-  // gflow: a result of the first spider may be corrected on the second, so
-  // the second must finish later.
-  const gflow = new Set();
-  (d.corr || []).forEach((c, v) => { for (const w of [...c, ...((d.odd_corr || [])[v] || [])]) if (w !== v) gflow.add(v + "," + w); });
-  run.isGflow = (a, b) => gflow.has(a + "," + b);
   run.circuit = d.source && d.source.qasm ? parseQasm(d.source.qasm) : null;
   return run;
 }
@@ -505,23 +500,6 @@ function buildSteps(sch) {
   };
 }
 
-// The corrections to draw in this step: the one picked, or all that leave their spider.
-function shownFixes(r, ri) {
-  const here = ended(r) ? [] : r.hard.get(S.step) || [];
-  const one = S.fix && S.fix.run === ri && here.find((x) => x.id === S.fix.id);
-  return one ? [one] : here;
-}
-function arrow(g, x0, y0, x1, y1, cut, dash) {
-  const a = Math.atan2(y1 - y0, x1 - x0), d = Math.hypot(x1 - x0, y1 - y0);
-  if (d < 2 * cut + 4) return;
-  const bx = x0 + cut * Math.cos(a), by = y0 + cut * Math.sin(a), ex = x1 - cut * Math.cos(a), ey = y1 - cut * Math.sin(a);
-  // Bent a little, so that arrows on one line stay apart.
-  const mx = (bx + ex) / 2 - (ey - by) * 0.12, my = (by + ey) / 2 + (ex - bx) * 0.12, t = Math.atan2(ey - my, ex - mx), h = 7;
-  g.setLineDash(dash ? [5, 4] : []);
-  g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(mx, my, ex, ey); g.stroke();
-  g.setLineDash([]);
-  g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex - h * Math.cos(t - 0.45), ey - h * Math.sin(t - 0.45)); g.lineTo(ex - h * Math.cos(t + 0.45), ey - h * Math.sin(t + 0.45)); g.closePath(); g.fill();
-}
 const xorText = (ids, most = Infinity) => ids.length > most ? `${ids.slice(0, most - 1).join("⊕")}⊕… (${ids.length})` : ids.join("⊕");
 function parseQasm(text) {
   let nq = 0;
@@ -661,28 +639,34 @@ function faultLoc() { if (!S.fault) return null; const r = S.runs[S.fault.run]; 
 const flip = (k) => (k === "Z" ? "X" : "Z");
 const edgeType = (kind, upright, open) => (open ? flip((kind || "ZX")[upright ? 1 : 0]) : (kind || "ZX")[upright ? 0 : 1]);
 function drawBoard(r, view) {
-  // Drawn as in Litinski's "A Game of Surface Codes": patches with solid
-  // (Z) and dashed (X) edges, a blue rectangle where two are merged.
+  // Drawn as in Litinski's "A Game of Surface Codes": patches with solid (Z)
+  // and dashed (X) edges, a rectangle where two are merged: blue with a
+  // Hadamard, green without. A cell that is there the step before or after is a
+  // patch, with all its edges; those of this step only are ancillas, in one
+  // piece where they are joined. T ports are outside, at the board's edge.
   const cv = view.board, W = r.W, H = r.H, below = 18;
   // Tiles and insets fall on whole screen pixels, or joined tiles show a hairline.
-  const dpr = window.devicePixelRatio || 1, snap = (x, f = Math.round) => Math.max(1, f(x * dpr)) / dpr, ox = snap(26), oy = snap(2);
-  const fitW = (cv.parentElement.clientWidth - ox - 4) / W, fitH = Math.max(240, innerHeight * 0.5) / H;
-  const ts = snap(Math.max(6, Math.min(104, fitW, Math.max(fitH, 15))), Math.floor), o = snap(ts * 0.07);
-  const step = S.step, g = setupCanvas(cv, ox + ts * W + 4, oy + ts * H + below);
+  const dpr = window.devicePixelRatio || 1, snap = (x, f = Math.round) => Math.max(1, f(x * dpr)) / dpr;
+  // The side of the board a port is on, and room for the ports outside it.
+  const outer = (t) => (t % W === 0 ? 1 : t % W === W - 1 ? 0 : t < W ? 3 : 2), has = [0, 1, 2, 3].map((s) => r.factories.some((f) => outer(f.pos) === s));
+  const depth = snap(Math.max(15, Math.min(34, (cv.parentElement.clientWidth / W) * 0.45))), pad = has.map((h) => (h ? depth + 3 : 0));
+  const ox = snap(26 + pad[1]), oy = snap(2 + pad[3]);
+  const fitW = (cv.parentElement.clientWidth - ox - pad[0] - 4) / W, fitH = Math.max(240, innerHeight * 0.5) / H;
+  const ts = snap(Math.max(6, Math.min(104, fitW, Math.max(fitH, 15))), Math.floor), o = snap(Math.max(ts * 0.07, Math.min(2, ts * 0.14))); // small tiles too leave room for a merge's colour
+  const step = S.step, g = setupCanvas(cv, ox + ts * W + pad[0] + 4, oy + ts * H + pad[2] + below);
   Object.assign(view, { ts, ox, oy });
-  const ink = css("--b-ink"), patch = css("--b-patch"), merge = css("--b-merge"), muted = css("--text-secondary"), sel = css("--select");
+  const ink = css("--b-ink"), patch = css("--b-patch"), brief = css("--b-brief"), merges = { had: css("--b-merge"), plain: css("--b-plain") }, muted = css("--text-secondary"), sel = css("--select");
   const X = (t) => (t % W) * ts, Y = (t) => Math.floor(t / W) * ts, lw = Math.max(1, Math.min(3, ts * 0.034));
   // Axes: x along the bottom, y down the side.
   g.font = "10px Inter, system-ui, sans-serif"; g.fillStyle = muted; g.textBaseline = "middle";
   const every = ts >= 18 ? 1 : ts >= 9 ? 2 : 5;
-  g.textAlign = "center"; for (let x = 0; x < W; x += every) g.fillText(x, ox + (x + 0.5) * ts, oy + H * ts + 11);
-  g.textAlign = "right"; for (let y = 0; y < H; y += every) g.fillText(y, ox - 7, oy + (y + 0.5) * ts);
+  g.textAlign = "center"; for (let x = 0; x < W; x += every) g.fillText(x, ox + (x + 0.5) * ts, oy + H * ts + pad[2] + 11);
+  g.textAlign = "right"; for (let y = 0; y < H; y += every) g.fillText(y, ox - pad[1] - 7, oy + (y + 0.5) * ts);
   g.translate(ox, oy);
   g.save();
   roundRect(g, 0, 0, W * ts, H * ts, Math.min(6, ts * 0.2)); g.clip();
   g.fillStyle = css("--b-board"); g.fillRect(0, 0, W * ts, H * ts);
   g.fillStyle = css("--b-dead"); r.tiles.forEach((k, t) => { if (k === "#") g.fillRect(X(t), Y(t), ts, ts); });
-  g.fillStyle = css("--b-magic"); for (const f of r.factories) g.fillRect(X(f.pos), Y(f.pos), ts, ts);
   g.strokeStyle = css("--b-grid"); g.lineWidth = 1; g.beginPath();
   for (let x = 1; x < W; x++) { g.moveTo(x * ts, 0); g.lineTo(x * ts, H * ts); }
   for (let y = 1; y < H; y++) { g.moveTo(0, y * ts); g.lineTo(W * ts, y * ts); }
@@ -692,36 +676,42 @@ function drawBoard(r, view) {
   const cells = ends ? new Map([...ends.keys()].map((t) => [t, r.layers[step === 0 ? 1 : r.N].get(t) || { v: null, kind: "ZXZ" }])) : r.layers[step];
   const pipes = ends ? [] : r.pipes[step], inj = ends ? [] : r.inj[step];
   const key = (a, b) => (a < b ? `${a},${b}` : `${b},${a}`), joined = new Set();
-  for (const p of pipes) if (p.wire == null) joined.add(key(p.a, p.b));
+  // There in the step before or after: also an input's or output's only cell.
+  const stays = (t) => ends || r.fromPrev[step].has(t) || r.toNext[step].has(t) || (step === 1 && r.inTile.has(t)) || (step === r.N && r.outTile.has(t));
+  const plain = pipes.filter((p) => p.wire == null && (stays(p.a) || stays(p.b)));
+  for (const p of pipes) if (p.wire == null && !stays(p.a) && !stays(p.b)) joined.add(key(p.a, p.b));
   // Sides: 0 right, 1 left, 2 bottom, 3 top.
   const DX = [1, -1, 0, 0], DY = [0, 0, 1, -1];
   const J = (t, s) => { const x = (t % W) + DX[s], y = Math.floor(t / W) + DY[s]; return x >= 0 && y >= 0 && x < W && y < H && joined.has(key(t, y * W + x)); };
   for (const [t] of cells) {
-    g.fillStyle = ends || r.fromPrev[step].has(t) || r.toNext[step].has(t) ? patch : css("--b-brief");
+    g.fillStyle = stays(t) ? patch : brief;
     const L = J(t, 1) ? 0 : o, R = J(t, 0) ? 0 : o, U = J(t, 3) ? 0 : o, D = J(t, 2) ? 0 : o;
     g.fillRect(X(t) + L, Y(t) + o, ts - L - R, ts - 2 * o); g.fillRect(X(t) + o, Y(t) + U, ts - 2 * o, ts - U - D);
   }
-  const between = (a, b) => {
+  const between = (a, b, had) => {
     const h = Y(a) === Y(b), x = Math.max(X(a), X(b)), y = Math.max(Y(a), Y(b)), k = Math.max(o * 1.6, 1.5);
-    g.fillStyle = merge; h ? g.fillRect(x - k, y + o, 2 * k, ts - 2 * o) : g.fillRect(x + o, y - k, ts - 2 * o, 2 * k);
+    g.fillStyle = had ? merges.had : merges.plain; h ? g.fillRect(x - k, y + o, 2 * k, ts - 2 * o) : g.fillRect(x + o, y - k, ts - 2 * o, 2 * k);
   };
   const open = new Set(); // merged sides, as "tile,side"
   const opens = (a, b) => { const s = b === a + 1 ? 0 : b === a - 1 ? 1 : b > a ? 2 : 3; open.add(`${a},${s}`).add(`${b},${s ^ 1}`); };
-  for (const p of pipes) if (p.wire != null) { between(p.a, p.b); opens(p.a, p.b); }
+  for (const p of pipes) if (p.wire != null) { between(p.a, p.b, p.had); opens(p.a, p.b); }
+  for (const p of plain) { between(p.a, p.b, false); opens(p.a, p.b); }
   for (const x of inj) opens(x.from, x.at);
   const font = (k, it) => { g.font = `${it ? "italic " : ""}${Math.max(7, Math.round(ts * k))}px "Latin Modern Math", "STIX Two Text", "Times New Roman", serif`; };
   const text = (s, x, y, k, it) => { g.fillStyle = ink; g.textAlign = "center"; g.textBaseline = "middle"; font(k, it); g.fillText(s, x, y); };
   const sub = (n) => [...String(n)].map((c) => "₀₁₂₃₄₅₆₇₈₉"[c]).join("");
   const edges = [];
-  // S states, each a patch of its own beside the spider that takes it.
+  // The states taken in this step, each an ancilla beside the spider that takes
+  // it: an S state is made there, a T state comes in from its port.
+  const way = new Map();
   for (const x of inj) {
-    if (x.kind !== "T") {
-      g.fillStyle = patch; g.fillRect(X(x.from) + o, Y(x.from) + o, ts - 2 * o, ts - 2 * o);
-      const up = Y(x.from) === Y(x.at), touch = edgeType(cells.get(x.at).kind, up, true);
-      for (let s = 0; s < 4; s++) edges.push([x.from, s, (s < 2) === up ? touch : flip(touch), -1]);
-      if (ts >= 20) text("|Y⟩", X(x.from) + ts / 2, Y(x.from) + ts / 2, 0.27, true);
-    }
-    between(x.from, x.at);
+    const t = x.from, side = x.kind === "T" ? outer(t) : -1, x0 = X(t) + (side === 1 ? 0 : o), y0 = Y(t) + (side === 3 ? 0 : o);
+    g.fillStyle = brief; g.fillRect(x0, y0, X(t) + ts - (side === 0 ? 0 : o) - x0, Y(t) + ts - (side === 2 ? 0 : o) - y0);
+    const up = Y(t) === Y(x.at), touch = edgeType(cells.get(x.at).kind, up, true);
+    if (side >= 0) way.set(t, side);
+    for (let s = 0; s < 4; s++) if (s !== side) edges.push([t, s, (s < 2) === up ? touch : flip(touch), -1]);
+    if (ts >= 20 && side < 0) text("|Y⟩", X(t) + ts / 2, Y(t) + ts / 2, 0.27, true);
+    between(t, x.at, false);
   }
   // Edges in one line along joined tiles, so dashes run on unbroken.
   for (const [t, c] of cells) for (let s = 0; s < 4; s++) if (!J(t, s)) edges.push([t, s, edgeType(c.kind, s < 2, open.has(`${t},${s}`)), c.v]);
@@ -730,7 +720,8 @@ function drawBoard(r, view) {
     const up = s < 2, base = up ? Y(t) : X(t), at = (up ? X(t) : Y(t)) + (s % 2 ? o : ts - o);
     // Past a joined tile's border: on into its edge, or to the corner there.
     const past = (d) => {
-      if (v < 0 || !J(t, d)) return -o;
+      if (v < 0) return way.get(t) === d ? 0 : -o;
+      if (!J(t, d)) return -o;
       const u = t + DX[d] + W * DY[d];
       return J(u, s) || edgeType(cells.get(u).kind, up, open.has(`${u},${s}`)) === k ? o : 0;
     };
@@ -754,13 +745,6 @@ function drawBoard(r, view) {
   drawEdges(all.filter((e) => !hot(e)), ink, lw);
   drawEdges(all.filter(hot), bad != null ? css("--fault") : sel, lw * 1.7);
   // Labels.
-  if (ts >= 20) for (const f of r.factories) {
-    if (cells.has(f.pos)) continue;
-    const w = f.wait[Math.min(step, r.N + 1)] ?? f.period, mid = X(f.pos) + ts / 2;
-    g.globalAlpha = w ? 0.55 : 1;
-    text("|m⟩", mid, Y(f.pos) + ts * (ts >= 40 ? 0.42 : 0.5), 0.27, true); if (ts >= 40) text(w ? `in ${w}` : "ready", mid, Y(f.pos) + ts * 0.72, 0.16);
-    g.globalAlpha = 1;
-  }
   if (ts >= 13) {
     // One label to a slot; a joined piece without a slot has one too.
     const named = new Set(), name = (t) => { const todo = [t]; while (todo.length) { const u = todo.pop(); if (named.has(u)) continue; named.add(u); for (let s = 0; s < 4; s++) if (J(u, s)) todo.push(u + DX[s] + W * DY[s]); } };
@@ -774,23 +758,25 @@ function drawBoard(r, view) {
       else { const two = ts >= 44 && c.v != null; text(`|q${sub(qubit.get(t))}⟩`, x, y - (two ? ts * 0.05 : 0), 0.27, true); if (two) text(c.v, x, y + ts * 0.23, 0.15); }
     }
   }
-  // Corrections that leave their spider: from the measurement to each Pauli;
-  // dashed: from a result to the S fix it decides.
-  g.strokeStyle = g.fillStyle = css("--corr"); g.lineWidth = Math.max(1.5, lw);
-  const mid = (b) => [(b[0] + 0.5) * ts, (b[1] + 0.5) * ts], one = S.fix && S.fix.run === view.ri;
-  for (const x of shownFixes(r, view.ri)) {
-    const ends = new Map();
-    for (const p of x.paulis || []) if (p.spider !== x.spider) { const k = p.block[0] + "," + p.block[1]; ends.set(k, { b: p.block, own: !r.isGflow(x.spider, p.spider), t: (ends.get(k)?.t || "") + p.pauli }); }
-    for (const e of ends.values()) {
-      g.strokeStyle = g.fillStyle = css(e.own ? "--corr-own" : "--corr");
-      arrow(g, ...mid(x.block), ...mid(e.b), ts * 0.3, false);
-      if (one && ts >= 13) text([...new Set(e.t)].join(""), mid(e.b)[0] + ts * 0.32, mid(e.b)[1] - ts * 0.3, 0.27, true);
-    }
-    if (x.fix) for (const m of x.from) if (m.spider !== x.spider) { g.strokeStyle = g.fillStyle = css(r.isGflow(m.spider, x.spider) ? "--corr" : "--corr-own"); arrow(g, ...mid(m.block), ...mid(x.block), ts * 0.3, true); }
-  }
   if (S.tile && S.tile.run === view.ri) { g.strokeStyle = sel; g.lineWidth = 1; g.strokeRect(X(S.tile.t) + 0.5, Y(S.tile.t) + 0.5, ts - 1, ts - 1); }
   g.restore();
   g.strokeStyle = ink; g.lineWidth = Math.max(1.5, lw * 0.8); roundRect(g, 0, 0, W * ts, H * ts, Math.min(6, ts * 0.2)); g.stroke();
+  // The T ports outside, each with the steps until its state is ready; open to
+  // the board while its state comes in.
+  view.ports = r.factories.map((f, i) => {
+    const s = outer(f.pos), w = f.wait[Math.min(step, r.N + 1)] ?? f.period, taken = way.has(f.pos), in0 = snap(1), up = s < 2;
+    const x = s === 1 ? -depth : s === 0 ? W * ts : X(f.pos) + o, y = s === 3 ? -depth : s === 2 ? H * ts : Y(f.pos) + o, pw = up ? depth : ts - 2 * o, ph = up ? ts - 2 * o : depth;
+    g.fillStyle = taken ? brief : css("--b-magic"); g.fillRect(x, y, pw, ph);
+    g.strokeStyle = ink; g.lineWidth = Math.max(1, lw * 0.6); g.strokeRect(x, y, pw, ph);
+    if (taken) { const e = Math.max(3, lw * 2); g.fillStyle = brief; up ? g.fillRect((s === 1 ? 0 : W * ts) - e / 2, y + in0, e, ph - 2 * in0) : g.fillRect(x + in0, (s === 3 ? 0 : H * ts) - e / 2, pw - 2 * in0, e); }
+    g.fillStyle = ink; g.globalAlpha = w ? 0.6 : 1; g.textAlign = "center"; g.textBaseline = "middle";
+    const cx = x + pw / 2, cy = y + ph / 2, when = taken ? "" : w ? `in ${w}` : "ready", face = (z, it) => { g.font = `${it ? "italic " : ""}${z}px "Latin Modern Math", "STIX Two Text", "Times New Roman", serif`; };
+    if (up && ph >= 40) { face(14, true); g.fillText("|m⟩", cx, cy - 8); face(11); g.fillText(when, cx, cy + 8, pw - 2); }
+    else if (!up && pw >= 58) { face(14); g.fillText(`|m⟩ ${when}`.trim(), cx, cy, pw - 4); }
+    else { face(Math.min(12, pw - 2), !w); g.fillText(w || "|m⟩", cx, cy, pw - 2); }
+    g.globalAlpha = 1;
+    return { i, x: x + ox, y: y + oy, w: pw, h: ph, tip: `T port ${i}: ${taken ? "its state is taken" : w ? `ready in ${w}` : "ready"}` };
+  });
 }
 
 function boardHit(r, view, e) {
@@ -810,13 +796,16 @@ function mergeText(r, p, step) {
   const type = (t) => edgeType(r.layers[step].get(t).kind, Math.abs(p.a - p.b) === 1, true);
   return `${type(p.a)}⊗${type(p.b)} merge, wire ${p.wire}${p.had ? " (Hadamard)" : ""}`;
 }
+function portTip(view, e) {
+  const rect = view.board.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  return (view.ports || []).find((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h)?.tip;
+}
 function boardTip(r, h) {
   if (h.merge) return `${mergeText(r, h.merge, S.step)}\nspiders ${r.layers[S.step].get(h.merge.a).v} and ${r.layers[S.step].get(h.merge.b).v}`;
   const lines = [];
   if (S.step === 0 && r.inTile.has(h.t)) lines.push(`input q${r.inTile.get(h.t)}`);
   if (ended(r) && r.outTile.has(h.t)) lines.push(`output q${r.outTile.get(h.t)}`);
-  if (r.tPort.has(h.t)) { const f = r.factories[r.tPort.get(h.t)], w = f.wait[Math.min(S.step, r.N + 1)] ?? f.period; lines.push(`T port ${r.tPort.get(h.t)}: ${w ? `ready in ${w}` : "ready"}`); }
-  for (const x of (ended(r) ? [] : r.inj[S.step]) || []) if (x.kind !== "T" && x.from === h.t) lines.push(`|Y⟩ state for spider ${x.spider}${x.kind === "fix" ? " (fix)" : ""}`);
+  for (const x of (ended(r) ? [] : r.inj[S.step]) || []) if (x.from === h.t) lines.push(x.kind === "T" ? `T state from port ${x.source} for spider ${x.spider}` : `|Y⟩ state for spider ${x.spider}${x.kind === "fix" ? " (fix)" : ""}`);
   const c = ended(r) ? "" : cellLabel(r, h.t, S.step);
   if (c) lines.push(c);
   return lines.join("\n");
@@ -1717,7 +1706,7 @@ function buildViews() {
       <div class="centre">
       <div data-pane="board">
         <div class="card"><h2>Board <span class="muted"><span data-k="bstep"></span></span></h2><div class="scroll"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch</span><span><i class="sw" style="background:var(--b-brief)"></i>this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge</span><span><i class="sw line" style="background:var(--corr)"></i>correction on another spider, by gflow (dashed: decides its S fix)</span><span><i class="sw line" style="background:var(--corr-own)"></i>the same, not by gflow</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>magic state port</span></div></div>
+          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch, also there the step before or after</span><span><i class="sw" style="background:var(--b-brief)"></i>ancilla, this step only</span><span><i class="sw" style="background:var(--b-plain)"></i>merge</span><span><i class="sw" style="background:var(--b-merge)"></i>Hadamard merge</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>T port, and the steps until its state is ready</span></div></div>
         <div class="card"><h2>Spacetime <span class="muted" data-k="sthead"></span></h2><div><canvas data-k="st" aria-label="Tile use over time"></canvas></div></div>
         <div class="card"><h2>Tiles in use <span class="muted" data-k="usehead"></span></h2><div><canvas data-k="use" aria-label="Number of tiles in use in each step"></canvas></div></div>
       </div>
@@ -1761,7 +1750,7 @@ function buildViews() {
 
 function wireView(r, view) {
   const pick = (t, spider) => { S.tile = t != null ? { run: view.ri, t } : null; S.spider = spider; render(); };
-  view.board.addEventListener("mousemove", (e) => { const h = boardHit(r, view, e); showTip(e, h && boardTip(r, h)); $("foot-tile").textContent = h ? tileName(r, h) : ""; });
+  view.board.addEventListener("mousemove", (e) => { const h = boardHit(r, view, e); showTip(e, h ? boardTip(r, h) : portTip(view, e)); $("foot-tile").textContent = h ? tileName(r, h) : ""; });
   view.board.addEventListener("mouseleave", () => { hideTip(); $("foot-tile").textContent = ""; });
   view.board.addEventListener("click", (e) => { const h = boardHit(r, view, e); if (h) pick(h.t, h.spider); });
   view.zxzoom.addEventListener("input", render);

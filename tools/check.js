@@ -58,29 +58,49 @@ async function checkLayers(page, problems) {
     const shown = await page.evaluate((ri) => document.querySelectorAll('[data-k="instr"]')[ri].textContent.length, ri);
     if (!ops[ri] || shown < 20) problems.push(`run ${ri}: step 1's instructions not shown`);
   }
-  // A step with a correction beyond its spider lists it, picks it on a
-  // click, and draws it on the board.
+  // A step with a correction beyond its spider lists it, and picks it on a click.
   const fixStep = await page.evaluate(() => { const { S, render } = window.__lattice, r = S.runs[0]; const s = [...r.hard.keys()].find((s) => r.hard.get(s).some((x) => !x.fix && x.paulis.some((p) => p.spider !== x.spider))); if (s != null) { S.step = s; render(); } return s ?? null; });
   if (fixStep != null) {
     await drawn(page);
     const want = await page.evaluate(() => { const { S } = window.__lattice; return S.runs[0].hard.get(S.step).length; });
     const rows = page.locator('[data-k="corr"]').first().locator("li");
     if (await rows.count() !== want) problems.push(`step ${fixStep} lists ${await rows.count()} corrections, not ${want}`);
-    for (const tab of ["board"]) {
-      await openTab(page, tab);
-      const ink = () => page.evaluate((k) => {
-        const cv = document.querySelector(`canvas[data-k="${k}"]`), d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
-        let n = 0;
-        for (let i = 0; i < d.length; i += 4) if ((d[i] === 0xb0 && d[i + 1] === 0x20 && d[i + 2] === 0x7a) || (d[i] === 0xe0 && d[i + 1] === 0x7b && d[i + 2] === 0)) n++;
-        return n;
-      }, tab);
-      if (!await ink()) problems.push(`step ${fixStep}'s corrections are not drawn on the ${tab}`);
-    }
     await page.evaluate(() => document.querySelector('[data-k="corr"] li').click());
     await drawn(page);
     if (await page.locator('[data-k="corr"] li.current').count() !== 1) problems.push("clicking a correction does not pick it");
     await page.evaluate(() => { window.__lattice.S.fix = null; });
   }
+  // The board: a merge is blue with a Hadamard and green without, but two cells
+  // of one spider that are both there in this step only are one piece; a T port
+  // is outside the board, and its tile an ancilla only while a state comes in.
+  await openTab(page, "board");
+  problems.push(...await page.evaluate(async () => {
+    const { S, render, views } = window.__lattice, r = S.runs[0], v = views[0], bad = [], was = S.step;
+    const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    const rgb = (name) => { const h = getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(name).trim(); return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)).join(); };
+    const col = Object.fromEntries(["--b-merge", "--b-plain", "--b-brief", "--b-patch", "--b-board"].map((k) => [k, rgb(k)]));
+    const busy = [...new Set([1, r.N, ...r.sch.injections.filter((x) => x.kind === "T").slice(0, 3).map((x) => x.cell[2]), Math.ceil(r.N / 2)])];
+    for (const s of busy) {
+      S.step = s; render(); await frame();
+      const d = window.devicePixelRatio || 1, g = v.board.getContext("2d"), at = (x, y) => [...g.getImageData(Math.round((v.ox + x * v.ts) * d), Math.round((v.oy + y * v.ts) * d), 1, 1).data].slice(0, 3).join();
+      const mid = (a, b) => [((a % r.W) + (b % r.W) + 1) / 2, (Math.floor(a / r.W) + Math.floor(b / r.W) + 1) / 2];
+      const stays = (t) => r.fromPrev[s].has(t) || r.toNext[s].has(t) || (s === 1 && r.inTile.has(t)) || (s === r.N && r.outTile.has(t));
+      for (const p of r.pipes[s]) {
+        const want = p.wire != null ? "--b-merge" : stays(p.a) || stays(p.b) ? "--b-plain" : "--b-brief";
+        if (at(...mid(p.a, p.b)) !== col[want]) bad.push(`board, step ${s}: tiles ${p.a} and ${p.b} are not joined in ${want}`);
+      }
+      const taken = new Set(r.inj[s].filter((x) => x.kind === "T").map((x) => x.from));
+      for (const x of r.inj[s]) if (at(...mid(x.from, x.at)) !== col["--b-plain"]) bad.push(`board, step ${s}: a ${x.kind} state is not merged with its spider`);
+      r.factories.forEach((f, i) => {
+        const p = v.ports[i], W = v.ox + r.W * v.ts, H = v.oy + r.H * v.ts, x = p.x + p.w / 2, y = p.y + p.h / 2;
+        if (x > v.ox && x < W && y > v.oy && y < H) bad.push(`board: T port ${i} is on the board`);
+        const want = taken.has(f.pos) ? "--b-brief" : r.layers[s].has(f.pos) || r.inj[s].some((q) => q.from === f.pos) ? null : "--b-board";
+        if (want && at((f.pos % r.W) + 0.3, Math.floor(f.pos / r.W) + 0.3) !== col[want]) bad.push(`board, step ${s}: the tile of T port ${i} is not drawn as ${want}`);
+      });
+    }
+    S.step = was; render(); await frame();
+    return bad.slice(0, 5);
+  }));
   // The ZX tab: every spider, wire, input and output; inputs down the left and
   // outputs down the right in the order of the qubits; no two in one place, no
   // spider at an end; the same at every step.
