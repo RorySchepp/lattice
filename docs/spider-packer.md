@@ -96,7 +96,8 @@ that cannot come back empty:
 
 - **open** a spider: a wire from a placed neighbour, on to a free slot,
   where its column starts and stands upwards without end;
-- **connect** two open spiders by a wire;
+- **connect** two open spiders by a wire, either of them growing towards the
+  other (so one with many wires can spread out and take several in a step);
 - **take** a T, its S fix or an S state, or **turn** an output;
 - **close** a spider that owes nothing, cutting off what no link needs.
 

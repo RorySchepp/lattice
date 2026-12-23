@@ -79,8 +79,8 @@ impl Pack<'_> {
     pub(super) fn do_task(&mut self, t: Task, r: &Route) -> Result<(), String> {
         let (v, goal, what) = match t {
             Task::Wire(w) => {
-                let (a, b, _) = self.d.wires[w as usize];
-                (a, Goal::Wire(b, w), "wire")
+                let v = self.vol[r.start.0 as usize].own;
+                (v, Goal::Wire(self.d.other(w, v), w), "wire")
             }
             Task::T(v) => (v, Goal::T, "T"),
             Task::S(v) => (v, Goal::S, "S"),

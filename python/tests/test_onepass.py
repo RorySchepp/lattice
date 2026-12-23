@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("lattice_weave._core")
 
-from lattice_weave import core, single
+from lattice_weave import core, frontend, single
 from lattice_weave.board_model import space
 from lattice_weave.outcome_check import check_outcomes
 from lattice_weave.schedule import write_schedule
@@ -51,3 +51,23 @@ def test_too_few_slots_is_said():
     small = core.board_family(c=1, r=len(d["inputs"]), inputs=len(d["inputs"]), t_factories=2)
     with pytest.raises(ValueError, match="too few slots"):
         core.pack(d, small, order)
+
+
+@pytest.mark.parametrize("hub", ["last", "input"])
+def test_a_hub_takes_its_wires_together(hub):
+    """A spider with a wire to every qubit spreads out, whatever its number:
+    it does not take them one a step at its column."""
+    n = 16
+    h = [f"h q[{i}];" for i in range(n - 1)]
+    cx = [f"cx q[{i}],q[{n - 1}];" for i in range(n - 1)]
+    # The X keeps the hub apart from its qubit's input: the last spider.
+    x = [f"x q[{n - 1}];"] if hub == "last" else []
+    text = "\n".join(["OPENQASM 2.0;", 'include "qelib1.inc";', f"qreg q[{n}];", *h, *x, f"h q[{n - 1}];", *cx, *h])
+    d = frontend.circuit_to_diagram(frontend.circuit_from_qasm(text), "partial-clifford")
+    ends = [v for w in d["wires"] for v in (w["a"], w["b"])]
+    v = max(ends, key=ends.count)
+    assert ends.count(v) == len(d["wires"]) and (v == len(d["spiders"]) - 1) == (hub == "last")
+    order = core.greedy_order(d)
+    found = [core.pack(d, b, order, instructions=False) for b in boards(d, core.order_width(d, order) + 1, 0)]
+    assert all(check_volume(s) == [] for s in found)
+    assert min(s["steps"] for s in found) <= 4

@@ -5,14 +5,19 @@ random results is still the circuit, and the outcome checker and
 import json
 import random
 import re
+from itertools import chain
+from pathlib import Path
 
 import pytest
 
+from lattice_weave import models, single
 from lattice_weave.corrections import add_corrections
 from lattice_weave.outcome_check import check_outcomes
 from lattice_weave.schedule import schedule_file, write_schedule
 from lattice_weave.schedule_replay import overlap, qasm_unitary, replay
 from lattice_weave.verify import corrections, main, reduces_to_wires
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def qasm(f):
@@ -66,6 +71,16 @@ def test_random_results_are_still_the_circuit(volumes):
     assert done >= 8
 
 
+def larger():
+    """Larger diagrams, compiled one at a time: S fixes that several results
+    decide are rare in small ones."""
+    picker = single.load_scorer(models.default())
+    for name in ("bench/diagrams/scale-q8-clifford", "bench/diagrams/scale-q12-clifford",
+                 "crates/lattice-weave/tests/fixtures/diagrams/bench20-clifford"):
+        d = json.loads((ROOT / f"{name}.json").read_text())
+        yield single.compile_safe(d, picker, instructions=False)["schedule"]
+
+
 def test_broken_corrections_are_caught(volumes):
     f = volumes["fusion-q3-s1"]
     lines = write_schedule(f)
@@ -77,7 +92,8 @@ def test_broken_corrections_are_caught(volumes):
             assert check_outcomes([*lines[:i], flip, *lines[i + 1:]]), lines[i]
     # An S fix that leaves out a result, or listens to one more.
     several = re.compile(r"If m\d+(\^m\d+)+ SGate")
-    lines = next(ls for ls in map(write_schedule, volumes.values()) if any(map(several.match, ls)))
+    lines = next(ls for ls in map(write_schedule, chain(volumes.values(), larger())) if any(map(several.match, ls)))
+    assert check_outcomes(lines) == []
     i = next(i for i, ln in enumerate(lines) if several.match(ln))
     for cond in (lines[i].replace("^", " ", 1).split()[1], lines[i].split()[1] + "^m1"):
         bad = lines.copy()

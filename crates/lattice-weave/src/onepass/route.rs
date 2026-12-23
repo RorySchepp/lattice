@@ -9,19 +9,23 @@ impl Pack<'_> {
     pub(super) fn task_route(&mut self, t: Task, extra: usize) -> Option<Route> {
         match t {
             Task::Wire(w) => {
+                // Either end may grow towards the other: the one with more
+                // wires to come first, which wins a tie.
                 let (a, b, _) = self.d.wires[w as usize];
-                let ((ra, _), (rb, _)) = (self.flips.find(a), self.flips.find(b));
-                if ra != rb || ra == self.flips.fixed {
-                    return self.search(&[(a, None)], Goal::Wire(b, w), 0, extra);
-                }
-                // One free flip for both: a route for either value.
+                let left = |v: u32| self.sp[v as usize].wires.len();
+                let ends = if left(b) > left(a) { [b, a] } else { [a, b] };
+                let (ra, rb) = (self.flips.find(a).0, self.flips.find(b).0);
+                let free = ra == rb && ra != self.flips.fixed;
                 let mut best: Option<Route> = None;
-                for x in 0..2 {
-                    self.flips.assume = Some((ra, x));
-                    let r = self.search(&[(a, None)], Goal::Wire(b, w), 0, extra);
-                    if let Some(r) = r {
-                        if best.as_ref().is_none_or(|q| less(r.key, q.key)) {
-                            best = Some(r);
+                for (v, u) in [(ends[0], ends[1]), (ends[1], ends[0])] {
+                    // One free flip for both: a route for either value.
+                    for x in 0..if free { 2 } else { 1 } {
+                        self.flips.assume = free.then_some((ra, x));
+                        let r = self.search(&[(v, None)], Goal::Wire(u, w), 0, extra);
+                        if let Some(r) = r {
+                            if best.as_ref().is_none_or(|q| less(r.key, q.key)) {
+                                best = Some(r);
+                            }
                         }
                     }
                 }
