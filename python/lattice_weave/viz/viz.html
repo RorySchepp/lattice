@@ -1291,11 +1291,18 @@ function stepsSvg(D, L) {
       used.add(d); aside.set(i, d);
     }
   });
+  // Those that split off leave the node side by side, between the results below
+  // it and the states above; the one with the farthest to go is outermost.
+  const apart = new Map(), rowOf = (i) => y[black[i].b] + (L.beside.get(i) || 0);
+  outOf.forEach((l, a) => {
+    if (l.length > 1) for (const s of [-1, 1]) l.filter((i) => (rowOf(i) - y[a]) * s > 0).sort((i, j) => Math.abs(rowOf(i) - y[a]) - Math.abs(rowOf(j) - y[a])).forEach((i, k, m) => apart.set(i, (13 * s * (k + 1)) / m.length));
+  });
+  const leave = (i, xa, ya, c) => (apart.has(i) ? `M${f1(xa)} ${ya}L${f1(xa + 22)} ${f1(ya + apart.get(i))}H${f1(c)}` : `M${f1(xa)} ${ya}H${f1(c)}`);
   const path = black.map((e, i) => {
     const xa = nx[e.a], ya = y[e.a], xb = nx[e.b], yb = y[e.b];
     if (L.beside.has(i)) {
-      const c = L.splitAt[nodes[e.a].t], j = L.joinAt[e.b], m = yb + L.beside.get(i), cut = 12 / Math.max(24, Math.abs(m - ya)), p = (u) => `${f1(c + 28 * u)} ${f1(ya + (m - ya) * u)}`;
-      return { d: `M${f1(xa)} ${ya}H${f1(c)}L${f1(c + 28)} ${m}H${f1(j + 28)}L${f1(xb)} ${yb}`, cross: `M${p(cut)}L${p(1 - cut)}`, at: (x) => (x <= c ? ya : m) };
+      const c = L.splitAt[nodes[e.a].t], j = L.joinAt[e.b], m = yb + L.beside.get(i), y0 = ya + (apart.get(i) || 0), cut = 12 / Math.max(24, Math.abs(m - y0)), p = (u) => `${f1(c + 28 * u)} ${f1(y0 + (m - y0) * u)}`;
+      return { d: `${leave(i, xa, ya, c)}L${f1(c + 28)} ${m}H${f1(j + 28)}L${f1(xb)} ${yb}`, cross: `M${p(cut)}L${p(1 - cut)}`, at: (x) => (x <= c ? ya : m) };
     }
     if (aside.has(i)) {
       const j = L.joinAt[e.b], m = yb + aside.get(i), cut = 12 / Math.max(24, Math.abs(m - ya)), p = (u) => `${f1(j + 28 * u)} ${f1(ya + (m - ya) * u)}`;
@@ -1303,10 +1310,10 @@ function stepsSvg(D, L) {
     }
     if (ya === yb) return { d: `M${f1(xa)} ${ya}H${f1(xb)}`, at: () => ya };
     // The gap stops short of the wires it leaves and joins.
-    const [c, z] = outOf[e.a].length > 1 ? [L.splitAt[nodes[e.a].t], L.splitAt[nodes[e.a].t] + 28] : [L.joinAt[e.b], L.joinAt[e.b] + 28], cut = 12 / Math.abs(yb - ya), p = (u) => `${f1(c + (z - c) * u)} ${f1(ya + (yb - ya) * u)}`;
-    return { d: `M${f1(xa)} ${ya}H${f1(c)}L${f1(z)} ${yb}H${f1(xb)}`, cross: `M${p(cut)}L${p(1 - cut)}`, dot: outOf[e.a].length > 1 ? [c, ya] : null, at: (x) => (x <= c ? ya : yb) };
+    const [c, z] = outOf[e.a].length > 1 ? [L.splitAt[nodes[e.a].t], L.splitAt[nodes[e.a].t] + 28] : [L.joinAt[e.b], L.joinAt[e.b] + 28], y0 = ya + (apart.get(i) || 0), cut = 12 / Math.max(24, Math.abs(yb - y0)), p = (u) => `${f1(c + (z - c) * u)} ${f1(y0 + (yb - y0) * u)}`;
+    return { d: `${leave(i, xa, ya, c)}L${f1(z)} ${yb}H${f1(xb)}`, cross: `M${p(cut)}L${p(1 - cut)}`, at: (x) => (x <= c ? ya : yb) };
   });
-  for (const cross of [false, true]) black.forEach((e, i) => { if (!!path[i].cross === cross) g("w", `data-s="${nodes[e.a].v}"`, line("plain", path[i].d, path[i].cross) + (path[i].dot ? `<circle class="end" cx="${f1(path[i].dot[0])}" cy="${path[i].dot[1]}" r="3.4"/>` : "")); });
+  for (const cross of [false, true]) black.forEach((e, i) => { if (!!path[i].cross === cross) g("w", `data-s="${nodes[e.a].v}"`, line("plain", path[i].d, path[i].cross)); });
   const end = (list, isOut) => list.forEach((q) => { const xx = isOut ? L.W - 34 : 30; g("w", `data-s="${nodes[q.n].v}"`, line(q.had ? "had" : "plain", `M${f1(nx[q.n])} ${y[q.n]}H${xx}`) + `<circle class="end" cx="${xx}" cy="${y[q.n]}" r="4"/><text x="${xx + (isOut ? 17 : -15)}" y="${y[q.n] + 4}">q${q.q}</text>`); });
   end(D.ins, false); end(D.outs, true);
   // Hadamard wires lean to the left; states and results have the right side.
