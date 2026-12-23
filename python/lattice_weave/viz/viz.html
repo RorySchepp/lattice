@@ -442,6 +442,14 @@ function buildSteps(sch) {
   // A spider made only where Hadamard wires meet has no patch of its own: its block names it.
   const taken = new Set(named.values());
   for (const { a, v } of merges) { const g = seg[a].gone ? null : root(same, nodeOf[a]); if (g != null && !named.has(g) && !taken.has(v)) { named.set(g, v); taken.add(v); } }
+  // Nor has one that only passes a patch on: it is the spider there at that
+  // step that has a Hadamard wire to the one this one's wire leads to.
+  for (const e of blue) for (const [x, y] of e.gone ? [] : [[e.a, e.b], [e.b, e.a]]) {
+    const g = root(same, nodeOf[x]), u = named.get(root(same, nodeOf[y]));
+    if (named.has(g) || u == null) continue;
+    const w = sch.diagram.wires.find((q) => q.hadamard && (q.a === u || q.b === u) && !taken.has(q.a + q.b - u) && sch.spiders[q.a + q.b - u].cells.some((c) => c[2] === seg[x].t));
+    if (w) { named.set(g, w.a + w.b - u); taken.add(w.a + w.b - u); }
+  }
   nodes.forEach((n, i) => { n.v = named.get(root(same, i)) ?? null; });
   const home = (id) => nodeOf[single.get(id).x ?? merges[single.get(id).merge].a];
   const wire = ([kind, i]) => (kind === "black" ? nodeOf[black[i].a] : nodeOf[outs[i].s]);

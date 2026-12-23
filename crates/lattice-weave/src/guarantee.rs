@@ -8,7 +8,7 @@
 //! each need a column tile, a slot; input tiles are slots after step 1, and
 //! outputs, which stay open to the end, may end on any slot (the board
 //! lists no output tiles). With one slot more than the most open spiders
-//! at any placement, the next spider always finds a free
+//! at any placement (or none more: see [`slots`]), the next spider always finds a free
 //! column tile once the open spiders that wait only on time (a T factory
 //! refilling, an S fix in a later step) have closed; see
 //! [`crate::onepass`].
@@ -79,11 +79,79 @@ pub fn greedy_order(d: &Diagram, seed: Option<u64>) -> Vec<u32> {
     order
 }
 
+/// The slots `order` needs on a board with a lane spot
+/// ([`crate::fresh::lane_spots`]). When a spider is placed, those before it
+/// that wait for it or a later one each hold a slot; it takes one more unless
+/// it can start on a lane: because it can do all it has to at once (all its
+/// neighbours are placed, and what it has to end after has ended), or because
+/// a neighbour only waits for their wire and then leaves it a slot.
+pub fn slots(d: &Diagram, order: &[u32]) -> usize {
+    let (pos, end) = open_until(d, order);
+    let n = d.n();
+    let mut held = vec![0i64; n + 2];
+    for v in 0..n {
+        // Held at the placements after its own, up to the one it waits for.
+        held[pos[v] + 1] += 1;
+        held[end[v].max(pos[v]) + 1] -= 1;
+        let before = |s: &u32| end[*s as usize] < pos[v];
+        let brief = !d.is_output[v]
+            && end[v] == pos[v]
+            && !d.inputs.iter().any(|&(s, _)| s as usize == v)
+            && !d.spider_wires[v].is_empty()
+            && d.r13_preds[v].iter().all(before)
+            && (!d.needs_t(v as u32) || d.r10_preds[v].iter().all(before));
+        let leaves = |u: usize| {
+            end[u] == pos[v]
+                && pos[u] < pos[v]
+                && d.r13_preds[u].iter().all(before)
+                && (!d.needs_t(u as u32) || d.r10_preds[u].iter().all(before))
+        };
+        let input = d.inputs.iter().any(|&(s, _)| s as usize == v);
+        let mut wires = d.spider_wires[v].iter();
+        let handed = !input && wires.any(|&w| leaves(d.other(w, v as u32) as usize));
+        if !brief && !handed {
+            held[pos[v]] += 1;
+            held[pos[v] + 1] -= 1;
+        }
+    }
+    let mut run = 0i64;
+    held[..n]
+        .iter()
+        .map(|x| {
+            run += x;
+            run
+        })
+        .max()
+        .unwrap_or(0) as usize
+}
+
 /// The width of `order`: the most spiders it holds open at one placement,
 /// the placed one, inputs and outputs included. The order holds every
 /// spider once (those it leaves out come after it, by id); input spiders
 /// count as placed first.
 pub fn width(d: &Diagram, order: &[u32]) -> usize {
+    let n = d.n();
+    let (pos, end) = open_until(d, order);
+    // Spider v is open over placements pos[v] ..= end[v] - 1, and at
+    // pos[v] itself while it is being placed.
+    let mut start = vec![0i64; n + 2];
+    for v in 0..n {
+        let a = pos[v];
+        start[a] += 1;
+        start[end[v].max(a + 1).min(n)] -= 1;
+    }
+    let mut run = 0i64;
+    let mut open = 0;
+    for x in &start[..n] {
+        run += x;
+        open = open.max(run);
+    }
+    open as usize
+}
+
+/// Each spider's place in `order`, and the placement after which it can close
+/// (n: never, outputs).
+fn open_until(d: &Diagram, order: &[u32]) -> (Vec<usize>, Vec<usize>) {
     let n = d.n();
     let is_input: Vec<bool> = {
         let mut x = vec![false; n];
@@ -148,19 +216,5 @@ pub fn width(d: &Diagram, order: &[u32]) -> usize {
             break;
         }
     }
-    // Spider v is open over placements pos[v] ..= end[v] - 1, and at
-    // pos[v] itself while it is being placed.
-    let mut start = vec![0i64; n + 2];
-    for v in 0..n {
-        let a = pos[v];
-        start[a] += 1;
-        start[end[v].max(a + 1).min(n)] -= 1;
-    }
-    let mut run = 0i64;
-    let mut open = 0;
-    for x in &start[..n] {
-        run += x;
-        open = open.max(run);
-    }
-    open as usize
+    (pos, end)
 }

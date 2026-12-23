@@ -188,8 +188,7 @@ print(s["steps"], s["volume"])
 ```
 
 `core.pack` packs an order of your own (a list of spider ids) on a board;
-`core.greedy_order` and `core.order_width` give an order and the slots it needs
-(width plus one).
+`core.greedy_order` and `core.order_slots` give an order and the slots it needs.
 
 ### T factories
 

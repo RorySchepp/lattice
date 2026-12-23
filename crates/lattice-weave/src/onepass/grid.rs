@@ -167,8 +167,14 @@ impl Pack<'_> {
         self.grow_column(v, xy, need + 1, frame);
     }
 
+    /// Is `xy` free to stand a column on: a slot, or a lane tile for a brief
+    /// spider?
     pub(super) fn free_slot(&self, xy: u32) -> bool {
-        self.b.tiles[xy as usize] == Tile::Slot && self.held[xy as usize] == NONE
+        let stands = match (&self.spots, self.on_lane) {
+            (Some(s), true) => s[xy as usize],
+            _ => self.b.tiles[xy as usize] == Tile::Slot,
+        };
+        stands && self.held[xy as usize] == NONE
     }
 
     /// The built volume: up to the highest cell anything needs.

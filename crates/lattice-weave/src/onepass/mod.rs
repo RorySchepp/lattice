@@ -23,7 +23,14 @@
 //! free; if none is, some open spider can finish what it owes: at most
 //! [`crate::guarantee::width`] spiders are still waiting for one not yet
 //! placed, and a board has a slot more than that (the new spider stands
-//! beside the neighbours it lets close). Every operation
+//! beside the neighbours it lets close). A spider that finds no slot but can
+//! do all it has to at once, its neighbours all placed, needs none: it
+//! stands on a lane tile, joins them and closes before anything else is
+//! routed. So does one with a neighbour that only waits for their wire, and
+//! then it moves on to the slot that neighbour leaves (`start_on_lane`).
+//! [`crate::fresh::lane_spots`] settles which lane tiles
+//! reach everything, and [`crate::guarantee::slots`] counts the slots an
+//! order then needs. Every operation
 //! uses up a spider, a wire, a state, a turn or a close, so the pack ends.
 //!
 //! **Why every S fix can be decided in time.** Whether a T needs its S
@@ -77,6 +84,8 @@ const SPARE: usize = 10;
 /// Tasks that need one new layer (none needs fewer) compared before the
 /// cheapest is taken.
 const LOOKS: usize = 8;
+/// Lane tiles offered to a spider that starts on one.
+const SPOTS: usize = 4;
 const UP: u8 = 4;
 const DOWN: u8 = 5;
 
@@ -88,6 +97,8 @@ enum Task {
     S(u32),
     Fix(u32),
     Turn(u32),
+    /// From a lane tile to a free slot.
+    Move(u32),
 }
 
 /// A spider while packing.
@@ -134,6 +145,10 @@ struct Pack<'a> {
     flips: Flips,
     /// Which spider's column holds each tile.
     held: Vec<u32>,
+    /// The lane tiles a brief spider can stand on, once one was needed.
+    spots: Option<Vec<bool>>,
+    /// Opening a brief spider: columns go on `spots`, not on slots.
+    on_lane: bool,
     /// The layers each T port hands a state over in.
     uses: Vec<BTreeSet<usize>>,
     hpipes: Vec<(u32, u32, u32)>,
@@ -200,6 +215,8 @@ impl<'a> Pack<'a> {
             sp: vec![Sp::default(); n],
             flips: Flips::new(n),
             held: vec![NONE; a],
+            spots: None,
+            on_lane: false,
             uses: vec![BTreeSet::new(); b.t_ports.len()],
             hpipes: Vec::new(),
             injections: Vec::new(),
@@ -235,11 +252,20 @@ impl<'a> Pack<'a> {
                 continue;
             }
             self.settle()?;
+            let mut lane = false;
             while !(0..self.a as u32).any(|xy| self.free_slot(xy)) {
+                lane = (self.is_brief(v) || self.is_handed(v)) && self.has_spot();
+                if lane {
+                    break;
+                }
                 self.force()?;
                 self.settle()?;
             }
-            self.open(v)?;
+            if lane {
+                self.start_on_lane(v)?;
+            } else {
+                self.open(v)?;
+            }
             self.over()?;
         }
         loop {
@@ -250,6 +276,116 @@ impl<'a> Pack<'a> {
             self.force()?;
             self.over()?;
         }
+    }
+
+    /// Can `v` do all it has to as soon as it is placed?
+    fn is_brief(&self, v: u32) -> bool {
+        let d = self.d;
+        let wires = &d.spider_wires[v as usize];
+        let ended = |s: &u32| self.sp[*s as usize].closed;
+        !d.is_output[v as usize]
+            && !wires.is_empty()
+            && wires
+                .iter()
+                .all(|&w| self.sp[d.other(w, v) as usize].placed)
+            && d.r13_preds[v as usize].iter().all(ended)
+            && (!d.needs_t(v) || d.r10_preds[v as usize].iter().all(ended))
+    }
+
+    /// Will a neighbour of `v` close, and leave its slot, once they are joined?
+    fn is_handed(&self, v: u32) -> bool {
+        let d = self.d;
+        d.spider_wires[v as usize].iter().any(|&w| {
+            let u = d.other(w, v);
+            let s = &self.sp[u as usize];
+            s.placed
+                && !s.closed
+                && !d.is_output[u as usize]
+                && s.wires.iter().all(|&x| d.other(x, u) == v)
+                && (!d.needs_t(u) || s.fix)
+                && (!d.needs_s(u) || s.s)
+                && d.r13_preds[u as usize]
+                    .iter()
+                    .all(|&p| self.sp[p as usize].closed)
+        })
+    }
+
+    /// Has the board a lane tile to start a spider on?
+    fn has_spot(&mut self) -> bool {
+        if self.spots.is_none() {
+            let mut spots = vec![false; self.a];
+            for i in fresh::lane_spots(self.b, SPOTS) {
+                spots[i] = true;
+            }
+            self.spots = Some(spots);
+        }
+        self.spots.as_ref().unwrap().contains(&true)
+    }
+
+    /// Open `v` on a lane tile and join its placed neighbours; then do all else
+    /// it has to and close it or, if it has to wait for something, move it to
+    /// the slot a neighbour leaves.
+    fn start_on_lane(&mut self, v: u32) -> Result<(), String> {
+        let brief = self.is_brief(v);
+        self.on_lane = true;
+        let opened = self.open(v);
+        self.on_lane = false;
+        opened?;
+        loop {
+            let s = &self.sp[v as usize];
+            let placed = |w: &&u32| self.sp[self.d.other(**w, v) as usize].placed;
+            let wires = s.wires.iter().filter(placed);
+            let mut tasks: Vec<Task> = wires.map(|&w| Task::Wire(w)).collect();
+            if brief && self.d.needs_t(v) && s.t_at.is_none() {
+                tasks.push(Task::T(v));
+            } else if brief && self.d.needs_t(v) && !s.fix {
+                tasks.push(Task::Fix(v));
+            }
+            if brief && self.d.needs_s(v) && !s.s {
+                tasks.push(Task::S(v));
+            }
+            if tasks.is_empty() {
+                break;
+            }
+            let mut best: Option<(Route, Task)> = None;
+            for &t in tasks.iter().filter(|_| !self.o.proof_only) {
+                let extra = best.as_ref().map_or(SPARE, |b| b.0.key.0 as usize);
+                if let Some(r) = self.task_route(t, extra) {
+                    if best.as_ref().is_none_or(|b| less(r.key, b.0.key)) {
+                        best = Some((r, t));
+                    }
+                }
+            }
+            let (r, t) = match best {
+                Some(b) => b,
+                None => (self.proven(tasks[0])?, tasks[0]),
+            };
+            self.do_task(t, &r)?;
+        }
+        if brief {
+            self.close(v);
+            return Ok(());
+        }
+        for u in 0..self.sp.len() as u32 {
+            if self.closable(u) {
+                self.close(u);
+            }
+        }
+        if self.sp[v as usize].closed {
+            return Ok(());
+        }
+        // An output that owes nothing else can arrive turned as it needs.
+        if self.d.is_output[v as usize] && self.owes_nothing(v) && !self.o.proof_only {
+            if let Some(r) = self.task_route(Task::Turn(v), SPARE) {
+                return self.do_task(Task::Turn(v), &r);
+            }
+        }
+        let t = Task::Move(v);
+        let r = match self.task_route(t, SPARE) {
+            Some(r) if !self.o.proof_only => r,
+            _ => self.proven(t)?,
+        };
+        self.do_task(t, &r)
     }
 
     /// Everything that fits the built volume, and every close.
@@ -359,7 +495,7 @@ impl<'a> Pack<'a> {
                 let (a, b, _) = self.d.wires[w as usize];
                 owes(a).min(owes(b))
             }
-            Task::T(v) | Task::S(v) | Task::Fix(v) | Task::Turn(v) => owes(v),
+            Task::T(v) | Task::S(v) | Task::Fix(v) | Task::Turn(v) | Task::Move(v) => owes(v),
         }
     }
 

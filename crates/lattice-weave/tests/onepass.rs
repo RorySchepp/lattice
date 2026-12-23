@@ -1,6 +1,6 @@
 //! The one-pass packer finishes every pack: every fixture, its greedy order
 //! and random ones, on boards with exactly the slots the order needs (its
-//! width plus one) and larger ones, routes searched and routes taken from the proof only.
+//! width plus one where no spider can start on a lane) and larger ones, routes searched and routes taken from the proof only.
 //! (That the volumes are right is the checker's to say:
 //! `python/tests/test_onepass.py`.)
 
@@ -8,8 +8,9 @@ use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use lattice_weave::diagram::Diagram;
+use lattice_weave::fresh::lane_spots;
 use lattice_weave::generate::{family, FamilySpec, Pattern, PATTERNS};
-use lattice_weave::guarantee::{greedy_order, width};
+use lattice_weave::guarantee::{greedy_order, slots, width};
 use lattice_weave::onepass::pack;
 use lattice_weave::rng::Rng;
 use lattice_weave::volume::PackOptions;
@@ -85,13 +86,18 @@ fn check(prefix: &str, random: usize, factories: &[usize]) {
                         orders.push(o);
                     }
                     for order in orders {
-                        let need = width(&d, &order) + 1;
+                        let need = slots(&d, &order);
                         for &n_t in factories {
                             for (i, cols) in PATTERNS.into_iter().enumerate() {
                                 for (j, rows) in PATTERNS.into_iter().enumerate() {
                                     for (slots, exact) in [(need, true), (2 * need, false)] {
                                         let n_t = if needs_t { n_t } else { 0 };
-                                        let b = board(&d, cols, rows, slots, exact, n_t);
+                                        let mut b = board(&d, cols, rows, slots, exact, n_t);
+                                        // The fewest slots need a lane spot.
+                                        if lane_spots(&b, 1).is_empty() {
+                                            let more = slots.max(width(&d, &order) + 1);
+                                            b = board(&d, cols, rows, more, exact, n_t);
+                                        }
                                         // The proof's routes on some of them.
                                         let proof = (i + j) % 2 == usize::from(exact);
                                         let o = PackOptions {

@@ -91,6 +91,11 @@ impl Pack<'_> {
                 self.sp[v as usize].settled = true;
                 (v, Goal::Column(Some(self.output_flag(v))), "turn")
             }
+            Task::Move(v) => {
+                let (_, need) = self.column_need(v).unwrap();
+                self.cut_column(v, need);
+                (v, Goal::Column(None), "move")
+            }
         };
         self.build(v, r, goal, None)?;
         let last = r.cells.last().copied().unwrap_or(r.start.0);

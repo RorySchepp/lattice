@@ -122,8 +122,7 @@ fn search(
 ) -> (Vec<Node>, Option<Side>, Option<usize>) {
     // A turning column ends in layer 0, so its tile is free above that.
     let open = |i: usize| match b.tiles[i] {
-        Tile::Lane => true,
-        Tile::Slot => !live[i] || (turn && i == from),
+        Tile::Lane | Tile::Slot => !live[i] || (turn && i == from),
         Tile::Dead => false,
     };
     let state = |tile: usize, layer: usize, axis: u8, frame: u8| {
@@ -309,6 +308,79 @@ impl Needs {
             turn: self.turn.max(o.turn),
         }
     }
+}
+
+/// The way for a column on `at` to a free slot, in whichever frame is nearer.
+pub fn step_off(b: &Board, live: &[bool], at: usize, frame: u8, layers: usize) -> Option<Route> {
+    [0, 1]
+        .into_iter()
+        .filter_map(|f| route(b, live, at, frame, Goal::Turn { frame: f }, layers))
+        .min_by_key(|r| (r.layer, r.cells.len()))
+}
+
+/// May a spider do all it has to from a column on lane tile `at`, with a
+/// column on every slot: is there a route in `most` layers, for either frame,
+/// to each slot by each wire type and either frame, to an S state and, if the
+/// board has T factories, to a T port; and can its column move on to any one
+/// slot that is free?
+fn lane_spot(b: &Board, at: usize, most: usize) -> bool {
+    if b.tiles[at] != Tile::Lane {
+        return false;
+    }
+    let mut live: Vec<bool> = b.tiles.iter().map(|&t| t == Tile::Slot).collect();
+    let slots = live.iter().filter(|&&s| s).count();
+    live[at] = true;
+    let mut moves = |to: usize| {
+        live[to] = false;
+        let ok = [0, 1]
+            .into_iter()
+            .all(|f| step_off(b, &live, at, f, most).is_some());
+        live[to] = true;
+        ok
+    };
+    if !(0..b.tiles.len()).all(|i| b.tiles[i] != Tile::Slot || moves(i)) {
+        return false;
+    }
+    [0, 1].into_iter().all(|frame| {
+        let mut hit = vec![[false; 4]; live.len()];
+        let mut left = 4 * slots;
+        search(
+            b,
+            &live,
+            at,
+            frame,
+            false,
+            most,
+            |s| {
+                let i = usize::from(s.axis) * 2 + usize::from(s.frame);
+                if live[s.to] && s.to != at && !hit[s.to][i] {
+                    hit[s.to][i] = true;
+                    left -= 1;
+                }
+                left == 0
+            },
+            |_, _| false,
+        );
+        left == 0
+            && route(b, &live, at, frame, Goal::S, most).is_some()
+            && (b.t_ports.is_empty() || route(b, &live, at, frame, Goal::T, most).is_some())
+    })
+}
+
+/// Layers a [`lane_spot`] may use.
+const SPOT_LAYERS: usize = 4;
+
+/// The first `count` lane spots, from the middle of the board outwards.
+pub fn lane_spots(b: &Board, count: usize) -> Vec<usize> {
+    let mut lanes: Vec<usize> = (0..b.tiles.len())
+        .filter(|&i| b.tiles[i] == Tile::Lane)
+        .collect();
+    let off = |i: usize| {
+        (2 * (i % b.width) + 1).abs_diff(b.width) + (2 * (i / b.width) + 1).abs_diff(b.height)
+    };
+    lanes.sort_by_key(|&i| (off(i), i));
+    let spots = lanes.into_iter().filter(|&i| lane_spot(b, i, SPOT_LAYERS));
+    spots.take(count).collect()
 }
 
 /// Every connection on a board with a column on every slot: every ordered

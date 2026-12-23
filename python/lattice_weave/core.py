@@ -45,7 +45,8 @@ def pack(diagram: Json | str, board: Json | str, order: list[int], instructions:
          max_steps: int = 0, proof_only: bool = False) -> Json:
     """The schedule of the diagram packed on the board in the order (spider
     ids; any left out come last). A pack always finishes on a board with
-    ``SAFE_SPARE`` slots more than the order's width; otherwise ValueError
+    ``SAFE_SPARE`` slots more than the order's width, or with ``order_slots``
+    slots and a lane spot (``has_lane_spot``); otherwise ValueError
     says why not.
 
     ``max_steps``: give up above that many steps. ``proof_only``: only the
@@ -67,6 +68,19 @@ def order_width(diagram: Json | str, order: list[int]) -> int:
     """The most spiders an order holds open at one placement, each on a
     slot of its own (inputs and outputs included)."""
     return _core.order_width(_text(diagram), [int(x) for x in order])
+
+
+def order_slots(diagram: Json | str, order: list[int]) -> int:
+    """The slots a board with a lane spot needs for an order: at most
+    ``order_width`` + ``SAFE_SPARE``, and fewer if the spiders placed when it
+    is fullest can each do all they have to at once, from a lane."""
+    return _core.order_slots(_text(diagram), [int(x) for x in order])
+
+
+def has_lane_spot(board: Json | str) -> bool:
+    """Has the board a lane tile from which a spider reaches every slot, a T
+    port and an S state, whatever the slots hold?"""
+    return _core.has_lane_spot(_text(board))
 
 
 def fresh_needs(board: Json | str, most: int = 6) -> Json:

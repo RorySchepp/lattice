@@ -4,8 +4,8 @@ nothing that can fail. The GUI, ``weave place`` and ``weave bench`` run it.
 1. **Order.** Greedy, fixed from the graph: inputs first, then the spider
    that adds the fewest open spiders (``ORDERS``).
 2. **Width.** The most spiders that order holds open at once
-   (``core.order_width``) sets the slots a board needs: that width plus
-   ``core.SAFE_SPARE``. Outputs have no tiles of their own: each ends on
+   (``core.order_width``) sets the slots a board needs: about that width
+   (``core.order_slots``). Outputs have no tiles of their own: each ends on
    any slot, and the schedule's board says which.
 3. **Board.** Every family board with between that many and three times
    that many slots, for each T factory count, is a safe board: the
@@ -45,9 +45,8 @@ def order_for(d: Json, kind: str = "greedy", seed: int = 1) -> list[int]:
 
 def need_slots(d: Json, order: list[int]) -> tuple[int, int]:
     """The order's width (``core.order_width``) and the slots a safe board
-    needs for it: width + ``core.SAFE_SPARE``."""
-    w = core.order_width(d, order)
-    return w, w + core.SAFE_SPARE
+    needs for it (``core.order_slots``)."""
+    return core.order_width(d, order), core.order_slots(d, order)
 
 
 def safe_keys(d: Json, need: int, t_counts: list[int | str], period: int = 10) -> list[Json]:
@@ -69,7 +68,9 @@ def safe_keys(d: Json, need: int, t_counts: list[int | str], period: int = 10) -
                         if t == core.EVERY_PORT:
                             key["free_t"] = True
                         b = space.board(d, key, t, period)
-                        if b is not None:
+                        # Up to width + ``SAFE_SPARE`` slots (at most ``need`` + 2)
+                        # a spider may have to start on a lane.
+                        if b is not None and (c * r >= need + 2 or core.has_lane_spot(b)):
                             out.append({**key, "width": b["width"], "height": b["height"],
                                         "t_factories": len(b["t_ports"])})
     return out

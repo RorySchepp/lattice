@@ -89,6 +89,22 @@ fn order_width(diagram: &str, order: Vec<u32>) -> PyResult<usize> {
     Ok(lattice_weave::guarantee::width(&d, &order))
 }
 
+/// The slots an order needs on a board with a lane spot
+/// ([`lattice_weave::guarantee::slots`]).
+#[pyfunction]
+fn order_slots(diagram: &str, order: Vec<u32>) -> PyResult<usize> {
+    let d = Diagram::from_json(diagram).map_err(err)?;
+    Ok(lattice_weave::guarantee::slots(&d, &order))
+}
+
+/// Has the board a lane tile a spider can do all it has to from
+/// (`fresh::lane_spots`)?
+#[pyfunction]
+fn has_lane_spot(board: &str) -> PyResult<bool> {
+    let b = Board::from_json(board).map_err(err)?;
+    Ok(!lattice_weave::fresh::lane_spots(&b, 1).is_empty())
+}
+
 /// The empty layers each kind of connection needs in the worst case on a
 /// board (JSON), as `fresh::needs`. ValueError: a case with no route.
 #[pyfunction]
@@ -191,6 +207,8 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pack, m)?)?;
     m.add_function(wrap_pyfunction!(greedy_order, m)?)?;
     m.add_function(wrap_pyfunction!(order_width, m)?)?;
+    m.add_function(wrap_pyfunction!(order_slots, m)?)?;
+    m.add_function(wrap_pyfunction!(has_lane_spot, m)?)?;
     m.add_function(wrap_pyfunction!(fresh_needs, m)?)?;
     m.add_function(wrap_pyfunction!(fresh_route, m)?)?;
     Ok(())

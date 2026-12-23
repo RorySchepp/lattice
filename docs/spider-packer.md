@@ -71,7 +71,22 @@ A spider is open from its placement until every neighbour is placed, every
 R13 predecessor has closed and, for a T spider, every R10 predecessor has
 closed. Every open spider needs a slot, outputs to the end (input tiles are
 slots after step 1). The most spiders an order holds open at once is its
-**width**; a board needs that many slots plus one.
+**width**.
+
+Usually a board needs just that many slots. When every slot is taken, a new
+spider can **start on a lane**: it stands on a lane tile, joins its placed
+neighbours there, and then either
+
+- closes, if that was all it had to do, or
+- moves to the slot of a neighbour that waited only for their wire and is now
+  done.
+
+Nothing else is routed meanwhile, so the lanes are free again afterwards.
+`fresh::lane_spots` finds the lane tiles from which every slot, a T port and an
+S state can be reached whatever the slots hold; `core.order_slots` counts the
+slots an order needs (at most its width plus one). A board that small is offered
+only if it has such a tile. So the hub of a Bernstein-Vazirani or
+Deutsch-Jozsa circuit on 16 qubits fits a 7 x 7 board, in two steps.
 
 Boards come from one family: slot columns and rows (each `single` or
 `paired`) with lanes between, and the T ports spread around the board's edge.
