@@ -100,6 +100,16 @@ Magenta ones go to a spider in gflow's correction set, orange ones to another
 that is still in use at that step, which may finish earlier than the measured
 one. Select a spider to see only its own.
 
+The Steps tab draws the whole schedule as one ZX diagram in time: step 1, its
+corrections, step 2, and so on. A spider is a row of nodes joined by plain
+wires, a node in each step in which it does something; Hadamard wires are blue, and T and S are spiders joined to a node. A
+measurement result is a variable, 0 for +1 and 1 for -1: a spider `aπ` where it
+is measured, and one with the same phase for each correction, with a classical
+wire between them. For any values of the variables the diagram is the circuit.
+Corrections happen during a step; here they are moved to its end. Results that
+are corrected on their own spider are left out. Click a result or a spider to
+follow it.
+
 The schedule is the only file: view it as a 3D block volume or layer by
 layer (two side by side), download it (JSON, or its instructions as text)
 and open it again later.

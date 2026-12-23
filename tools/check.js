@@ -108,9 +108,41 @@ async function checkLayers(page, problems) {
     return bad;
   });
   problems.push(...zxTab);
+  // The Steps tab: every node that does something, result, state and correction is drawn, no two
+  // nodes or corrections are in one place, a picked result shows only what it
+  // reaches, and a click on a spider selects it.
+  await openTab(page, "steps");
+  const stepsTab = await page.evaluate(async () => {
+    const { S, render, views } = window.__lattice, r = S.runs[0], v = views[0], bad = [];
+    const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    if (r.steps.error) return ["Steps tab: " + r.steps.error];
+    const { D, L } = r.steps, all = (q) => v.steps.querySelectorAll(q);
+    const pills = D.vars.reduce((n, x) => n + x.pills.length, 0) + D.states.length + [...L.cols.values()].reduce((n, c) => n + [...c.to.values()].reduce((m, q) => m + q.x + q.z, 0), 0);
+    if (all("circle.z").length !== L.idle.filter((x) => !x).length || all("rect.z, rect.x").length !== pills) bad.push(`Steps tab: drew ${all("circle.z").length} nodes and ${all("rect.z, rect.x").length} spiders on them, not ${L.idle.filter((x) => !x).length} and ${pills}`);
+    if (D.nodes.some((n) => !D.nodes.some((m, i) => m.v === n.v && !L.idle[i]))) bad.push("Steps tab: a spider has no node");
+    if (/NaN|undefined/.test(v.steps.innerHTML)) bad.push("Steps tab: something has no place");
+    const spots = [...all("circle.z")].map((c) => c.getAttribute("cx") + "," + c.getAttribute("cy"));
+    if (new Set(spots).size !== spots.length) bad.push("Steps tab: nodes overlap");
+    // A wire that splits only later in the picture may carry one correction for two.
+    const sites = new Map();
+    for (const c of L.cols.values()) for (const q of c.to.values()) { const k = c.x + "," + L.rowEnd(q.e); if (sites.has(k) && sites.get(k) !== q.n) bad.push("Steps tab: corrections overlap"); sites.set(k, q.n); }
+    if (D.vars.length) {
+      const x = D.vars[0]; S.fix = { run: 0, id: x.id }; render(); await frame();
+      const lit = [...all(".v:not(.dim)")];
+      if (!lit.length || lit.some((g) => !g.dataset.v.split(" ").includes(x.id))) bad.push("Steps tab: a picked result does not stand out");
+      if (!v.stepsinfo.textContent.includes(x.id)) bad.push("Steps tab: a picked result is not explained");
+      S.fix = null;
+    }
+    const n = all(".n")[0]; n.dispatchEvent(new MouseEvent("click", { bubbles: true })); await frame();
+    if (S.spider !== D.nodes[+n.dataset.n].v) bad.push("Steps tab: a click does not select the spider");
+    S.spider = null; render(); await frame();
+    if (all(".dim").length) bad.push("Steps tab: still dimmed with nothing picked");
+    return bad;
+  });
+  problems.push(...stepsTab);
   // Replay every step in every tab. Only the open one is drawn.
   const t0 = Date.now();
-  await page.evaluate(() => { const { S, render } = window.__lattice; for (const tab of ["v3", "diagram", "circuit", "board"]) { S.tab = tab; for (let s = 0; s <= S.maxStep; s++) { S.step = s; render(); } } });
+  await page.evaluate(() => { const { S, render } = window.__lattice; for (const tab of ["v3", "diagram", "steps", "circuit", "board"]) { S.tab = tab; for (let s = 0; s <= S.maxStep; s++) { S.step = s; render(); } } });
   const msPerStep = (Date.now() - t0) / Math.max(1, info.max);
   // Every merge names its wire: a Hadamard one joins a solid (Z) edge to a dashed (X) one.
   const merges = await page.evaluate(() => window.__lattice.S.runs.flatMap((r) => r.pipes.flatMap((ps, s) => ps.filter((p) => p.wire != null).map((p) => [p.had, mergeText(r, p, s)]))));
