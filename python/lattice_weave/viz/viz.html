@@ -18,8 +18,8 @@
   --b-board: #eef0f1; --b-grid: #cfd3d6; --b-patch: #e6cf8f; --b-brief: #eadfcf; --b-merge: #6fa9cf;
   --b-magic: #fdf0cc; --b-ink: #16161a; --b-dead: #a9adb3;
   /* roles in 3D */
-  --r-patch: #e6cf8f; --r-wire: #6fa9cf; --r-t: #dd7a40; --r-s: #1fab8e; --r-in: #6d55c8; --r-out: #1b1d22;
-  --zx-h: #2f80ed; --h-box: #ffd84d; --zx-z: #c5e8c3; --zx-x: #f6bdb8; --use: #8fa9cc;
+  --r-t: #dd7a40; --r-s: #1fab8e;
+  --zx-h: #2f80ed; --h-box: #ffd84d; --v-z: #8fb8e8; --v-x: #ee9a90; --zx-z: #c5e8c3; --zx-x: #f6bdb8; --use: #8fa9cc;
   --select: #c62f2f; --fault: #c2410c; --corr: #b0207a; --closed: #a7abb2; --open: #2459a6; --good: #2e9e6b;
 }
 * { box-sizing: border-box; }
@@ -1423,9 +1423,10 @@ function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&am
 
 // ---------------------------------------------------------------- layout and wiring
 // ---------------------------------------------------------------- 3D volume
-// The schedule's cells as blocks: x, y on the board, time going up. Built
-// up to the current step; the selected spider in the select colour, its
-// neighbours see-through so it shows through them.
+// The schedule as pipes: x, y on the board, time going up. Each cell is a cube
+// and each pipe two legs, one from either cell, with their sides coloured by
+// edge type and a yellow band where a wire has a Hadamard. Built up to the
+// current step; with a spider selected all but it and its Hadamards fade.
 function build3d(r) {
   if (r.v3) return r.v3;
   const f = r.sch, d = f.diagram, N = r.N;
@@ -1450,6 +1451,29 @@ function build3d(r) {
     const at = sp.cells.filter((c) => (links.get(key(c)) || 0) === most).sort((a, c) => a[2] - c[2]);
     return at[at.length >> 1];
   });
+  // Each cell's legs: a direction (x-, x+, y-, y+, t-, t+), whether a Hadamard
+  // is on its end, and the step and the spider of the cell it goes to.
+  const at = new Map(vox.map((v) => [key([v.x, v.y, v.z]), v]));
+  for (const v of vox) v.legs = [];
+  const leg = (v, d, had, z = v.z, to = v.spider) => v.legs.push({ d, had, z, to });
+  const join = (a, c, had) => { const i = [0, 1, 2].find((q) => a[q] !== c[q]), up = c[i] > a[i] ? 1 : 0; const p = at.get(key(a)), q = at.get(key(c)); leg(p, 2 * i + up, had, c[2], q.spider); leg(q, 2 * i + 1 - up, had, a[2], p.spider); };
+  for (const sp of f.spiders) for (const [a, c] of sp.pipes) join(a, c, false);
+  for (const e of f.wires) join(e.a, e.b, r.wires[e.wire][2]);
+  d.inputs.forEach((e, q) => leg(at.get(`${f.board.inputs[q]},1`), 4, !!e.hadamard, 1));
+  d.outputs.forEach((e, q) => leg(at.get(`${f.board.outputs[q]},${N}`), 5, !!e.hadamard, N));
+  // A state is a cell of its own: beside the spider, or for a T state outside
+  // the board, past the port's tile, whose edge to it is a Z edge.
+  for (const e of f.injections) {
+    const to = at.get(key(e.cell)), [x, y] = e.from, z = to.z, i = x !== to.x ? 0 : 1, up = (i ? y > to.y : x > to.x) ? 1 : 0;
+    const cell = (x, y, kind, state) => { const v = { x, y, z, kind, spider: e.spider, role: to.role, state, legs: [] }; vox.push(v); return v; };
+    leg(to, 2 * i + up, false);
+    const kind = to.kind.slice(0, i) + "X" + to.kind.slice(i + 1), from = cell(x, y, kind, e.kind === "T" ? "" : "|Y⟩");
+    leg(from, 2 * i + 1 - up, false);
+    if (e.kind !== "T") continue;
+    const o = x === 0 ? 0 : x === r.W - 1 ? 1 : y === 0 ? 2 : 3;
+    leg(from, o, false);
+    leg(cell(x + [-1, 1, 0, 0][o], y + [0, 0, -1, 1][o], kind, "|m⟩"), o ^ 1, false);
+  }
   return (r.v3 = { nbrs, vox, hub });
 }
 const phaseText = (k) => ["", "π/4", "π/2", "3π/4", "π", "5π/4", "3π/2", "7π/4"][((k % 8) + 8) % 8];
@@ -1527,10 +1551,13 @@ function shade(hex, f) {
   }
   return v;
 }
+// The sides of a box, x-, x+, y-, y+, t-, t+: its corners in order (bits x, t, y)
+// and how light it is, and for each edge from one corner to the next, the side
+// on the other side of it.
 const FACES = [
-  { n: [1, 0, 0], c: [4, 6, 7, 5], f: 0.8 }, { n: [-1, 0, 0], c: [0, 1, 3, 2], f: 0.8 },
-  { n: [0, 1, 0], c: [2, 6, 7, 3], f: 1 }, { n: [0, -1, 0], c: [0, 4, 5, 1], f: 0.55 },
-  { n: [0, 0, 1], c: [1, 5, 7, 3], f: 0.66 }, { n: [0, 0, -1], c: [0, 2, 6, 4], f: 0.66 },
+  { c: [0, 1, 3, 2], f: 0.8, e: [4, 3, 5, 2] }, { c: [4, 5, 7, 6], f: 0.8, e: [4, 3, 5, 2] },
+  { c: [0, 4, 6, 2], f: 0.92, e: [4, 1, 5, 0] }, { c: [1, 5, 7, 3], f: 0.92, e: [4, 1, 5, 0] },
+  { c: [0, 4, 5, 1], f: 0.55, e: [2, 1, 3, 0] }, { c: [2, 6, 7, 3], f: 1, e: [2, 1, 3, 0] },
 ];
 function convexHull(pts) {
   const p = pts.map((q) => [q[0], q[1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -1544,8 +1571,12 @@ function inHull(hull, x, y) {
   for (let i = 0; i < hull.length; i++) { const a = hull[i], b = hull[(i + 1) % hull.length]; if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) return false; }
   return true;
 }
-// Neighbours of the selected spider are drawn this opaque.
-const NBR_ALPHA = 0.28;
+// With a spider selected the others are drawn this opaque, as one layer.
+const FADED = 0.22;
+// Half the width of a pipe, and where a Hadamard's half band starts, in cells.
+const PIPE = 0.27, BAND = 0.41;
+// The outline of a drawn piece on the canvas, for picking.
+const hullOf = (b) => b.hull || (b.hull = convexHull(b.corners()));
 
 function draw3d(r, view) {
   const V = build3d(r), cv = view.v3, cam = view.cam;
@@ -1553,7 +1584,7 @@ function draw3d(r, view) {
   const out = setupCanvas(cv, w, h);
   const W = r.W, H = r.H, N = Math.max(1, r.N);
   const sel = S.spider != null && S.spider < r.n ? S.spider : null;
-  const ghost = view.ghost.checked, colour = view.colour.value;
+  const ghost = view.ghost.checked;
   const cut = view.follow.checked ? Math.max(1, Math.min(N, S.step)) : N;
   let t0 = 1, t1 = cut;
   if (sel != null && view.focus.checked) { t0 = Math.max(1, (r.firstStep[sel] ?? 1) - 2); t1 = Math.min(cut, (r.lastStep[sel] ?? N) + 2); if (t1 < t0) t1 = t0; }
@@ -1567,10 +1598,10 @@ function draw3d(r, view) {
   const proj = (X, T, Y) => { const p = rot(X - cx0, T - ct0, Y - cy0); return [ox + p[0] * sc, oy - p[1] * sc, p[2]]; };
   view.v3head.textContent = `steps ${t0}–${t1} of ${r.N}`;
   const zx = view.zx.checked;
-  const key = [w, h, window.devicePixelRatio, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, ghost, colour, zx, css("--surface-0")].join("|");
+  const key = [w, h, window.devicePixelRatio, view.coarse, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, ghost, zx, css("--surface-0")].join("|");
   let C = view.v3cache && view.v3cache.key === key ? view.v3cache : null;
   if (!C) {
-    const off = document.createElement("canvas"), dpr = window.devicePixelRatio || 1;
+    const off = document.createElement("canvas"), dpr = view.coarse ? 1 : window.devicePixelRatio || 1;
     off.width = Math.round(w * dpr); off.height = Math.round(h * dpr);
     const g = off.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
     C = { key, img: off };
@@ -1580,73 +1611,96 @@ function draw3d(r, view) {
       const t = y * W + x;
       quad([proj(x + 0.04, 0, y + 0.04), proj(x + 0.96, 0, y + 0.04), proj(x + 0.96, 0, y + 0.96), proj(x + 0.04, 0, y + 0.96)], r.tPort.has(t) ? css("--b-magic") : tileCol[r.tiles[t]] || tileCol["#"]);
     }
-    const roleCol = { T: css("--r-t"), S: css("--r-s"), fix: css("--r-s"), input: css("--r-in"), output: css("--r-out"), wire: css("--r-wire"), "": css("--r-patch") };
-    const list = [];
-    for (const v of V.vox) {
-      if (v.z > t1 || v.z < t0) continue;
-      let rl = "all";
-      if (sel != null) rl = v.spider === sel ? "sel" : V.nbrs[sel].has(v.spider) ? "nbr" : "other";
-      if (rl === "other" && !ghost) continue;
-      let col;
-      if (rl === "sel") col = colour === "role" && v.role ? roleCol[v.role] : css("--select");
-      else if (rl === "nbr") col = css("--series-1");
-      else if (colour === "role") col = roleCol[v.role];
-      else col = css(colourOf(v.spider));
-      list.push({ v, col, rl });
-    }
-    const faintMany = list.length > 60000;
-    const shown = faintMany ? list.filter((b) => b.rl !== "other") : list;
-    shown.sort((a, b) => a.v.spider - b.v.spider || a.v.y - b.v.y || a.v.x - b.v.x || a.v.z - b.v.z);
+    const near = [0, 1, 2, 3, 4, 5].map((q) => { const e = q & 1 ? 1 : -1; return rot(q < 2 ? e : 0, q > 3 ? e : 0, q === 2 || q === 3 ? e : 0)[2] < -1e-9; });
+    // The far corner's column first and each column upwards: as no piece leaves
+    // its cell's column this is the right order from any side.
+    const cells = V.vox.filter((v) => v.z >= t0 && v.z <= t1 && (ghost || sel == null || v.spider === sel || v.legs.some((l) => l.had && l.to === sel)));
+    const sx = near[1] ? 1 : -1, sy = near[3] ? 1 : -1;
+    cells.sort((a, b) => sx * (a.x - b.x) || sy * (a.y - b.y) || a.z - b.z);
     const boxes = [];
-    for (const b of shown) {
-      const last = boxes[boxes.length - 1];
-      if (last && last.v.spider === b.v.spider && last.x === b.v.x && last.y === b.v.y && last.col === b.col && last.v.kind === b.v.kind && last.z1 + 1 === b.v.z) { last.z1 = b.v.z; continue; }
-      boxes.push({ v: b.v, col: b.col, rl: b.rl, x: b.v.x, y: b.v.y, z0: b.v.z, z1: b.v.z });
+    // A piece from lo to hi in its cell; `open` are the sides it goes on past.
+    const piece = (v, lo, hi, open, had, to) => {
+      const rl = sel == null ? "all" : v.spider === sel || (had && to === sel) ? "sel" : "other";
+      if (rl === "other" && !ghost) return;
+      const last = boxes[boxes.length - 1], T0 = v.z - t0 + 0.5 + lo[2], T1 = v.z - t0 + 0.5 + hi[2], tube = lo[0] === -PIPE && hi[0] === PIPE && lo[1] === -PIPE && hi[1] === PIPE;
+      // A straight run up is one box.
+      if (last && tube && last.tube && !had && !last.had && last.v.spider === v.spider && last.x === v.x && last.y === v.y && Math.abs(last.T1 - T0) < 1e-9 && last.open[5] && open[4] && !v.state && !last.v.state && ![0, 1, 2, 3].some((q) => open[q] || last.open[q])) { last.T1 = T1; last.z1 = v.z; last.open[5] = open[5]; return; }
+      boxes.push({ v, rl, had, tube, x: v.x, y: v.y, z0: v.z, z1: v.z, lo, hi, T0, T1, open });
+    };
+    const legPiece = (v, l) => {
+      const i = l.d >> 1, up = l.d & 1, part = (a, b, had) => { const lo = [-PIPE, -PIPE, -PIPE], hi = [PIPE, PIPE, PIPE], open = []; if (up) { lo[i] = a; hi[i] = b; } else { lo[i] = -b; hi[i] = -a; } open[l.d] = !had || !(v.z === l.z && i === 2); open[l.d ^ 1] = true; if (had) open[l.d ^ 1] = false; piece(v, lo, hi, open, had, l.to); };
+      const parts = l.had ? [[PIPE, BAND, false], [BAND, 0.5, true]] : [[PIPE, 0.5, false]];
+      for (const p of near[l.d] ? parts : parts.reverse()) part(...p);
+    };
+    for (const v of cells) {
+      const legs = v.legs.filter((l) => l.z >= t0 && l.z <= t1), open = []; for (const l of legs) open[l.d] = true;
+      for (const l of legs) if (!near[l.d]) legPiece(v, l);
+      piece(v, [-PIPE, -PIPE, -PIPE], [PIPE, PIPE, PIPE], open, false); if (v.state && boxes.length) boxes[boxes.length - 1].label = boxes[boxes.length - 1].v === v ? v.state : "";
+      for (const l of legs) if (near[l.d] && l.d < 4) legPiece(v, l);
+      for (const l of legs) if (l.d === 5) legPiece(v, l);
     }
-    const gap = 0.08, dh = [];
-    for (let i = 0; i < 4; i++) { const p = rot((i & 2 ? 0.5 - gap : -0.5 + gap), 0, (i & 1 ? 0.5 - gap : -0.5 + gap)); dh.push([p[0] * sc, -p[1] * sc]); }
-    const up = hs * cp * sc;
-    for (const b of boxes) {
-      const c = proj(b.x + 0.5, (b.z0 - t0) * hs, b.y + 0.5);
-      b.bx = c[0]; b.by = c[1]; b.h = (b.z1 - b.z0 + 1) * up;
-      b.depth = rot(b.x + 0.5 - cx0, 0, b.y + 0.5 - cy0)[2];
-    }
-    boxes.sort((a, b) => b.depth - a.depth || a.z0 - b.z0);
-    const vis = FACES.filter((f) => rot(...f.n)[2] < 0);
-    const far = [[0, 0], [W, 0], [W, H], [0, H]].sort((p, q) => rot(q[0] - cx0, 0, q[1] - cy0)[2] - rot(p[0] - cx0, 0, p[1] - cy0)[2])[0];
-    const a0 = proj(far[0], 0, far[1]), a1 = proj(far[0], NS * hs, far[1]);
+    // One scale for all, so a corner is a sum of three steps on the canvas.
+    const O = proj(0, 0, 0), ex = proj(1, 0, 0), ey = proj(0, 0, 1), et = proj(0, hs, 0);
+    for (const e of [ex, ey, et]) { e[0] -= O[0]; e[1] -= O[1]; }
+    for (const b of boxes) b.corners = () => {
+      const out = [];
+      for (let i = 0; i < 8; i++) { const X = b.x + 0.5 + (i & 4 ? b.hi : b.lo)[0], Y = b.y + 0.5 + (i & 1 ? b.hi : b.lo)[1], T = i & 2 ? b.T1 : b.T0; out.push([O[0] + X * ex[0] + Y * ey[0] + T * et[0], O[1] + X * ex[1] + Y * ey[1] + T * et[1]]); }
+      return out;
+    };
+    const vis = [0, 1, 2, 3, 4, 5].filter((q) => near[q]);
+    const far = [[0, 0], [W, 0], [W, H], [0, H]].sort((p, q) => proj(p[0], 0, p[1])[0] - proj(q[0], 0, q[1])[0])[0]; // the one most to the left
+    const a0 = proj(far[0], 0, far[1]), a1 = proj(far[0], NS * hs, far[1]); a0[0] -= 14; a1[0] -= 14;
     g.lineWidth = 1; g.strokeStyle = css("--text-secondary");
     g.beginPath(); g.moveTo(a0[0], a0[1]); g.lineTo(a1[0], a1[1]); g.stroke();
-    const corner = (b, i) => [b.bx + dh[((i >> 1) & 2) | (i & 1)][0], b.by + dh[((i >> 1) & 2) | (i & 1)][1] - (i & 2 ? b.h : 0)];
-    const alpha = zx ? { all: 0.1, sel: 0.22, nbr: 0.08, other: 0.02 } : { all: 1, sel: 1, nbr: NBR_ALPHA, other: 0.08 };
-    for (const b of boxes) {
-      g.globalAlpha = alpha[b.rl];
-      for (const f of vis) {
-        g.beginPath(); let q = corner(b, f.c[0]); g.moveTo(q[0], q[1]);
-        for (let k = 1; k < 4; k++) { q = corner(b, f.c[k]); g.lineTo(q[0], q[1]); }
-        g.closePath(); g.fillStyle = shade(b.col, f.f); g.fill();
+    const side = { Z: css("--v-z"), X: css("--v-x") }, yellow = css("--h-box"), tan = css("--b-patch"), line = css("--b-ink"), edge = Math.max(0.4, Math.min(1.1, sc * 0.018));
+    const paint = (g, list) => {
+      g.lineJoin = g.lineCap = "round";
+      for (const b of list) {
+        const p = b.corners(), rim = [];
+        // A side it goes on past is not there, nor an edge to one.
+        for (const q of vis) {
+          if (b.open[q]) continue;
+          const F = FACES[q], c = F.c, col = shade(b.had ? yellow : b.label ? tan : side[b.v.kind[q >> 1]] || tan, F.f);
+          g.beginPath(); g.moveTo(p[c[0]][0], p[c[0]][1]); for (let k = 1; k < 4; k++) g.lineTo(p[c[k]][0], p[c[k]][1]); g.closePath();
+          g.fillStyle = col; g.fill();
+          if (!view.coarse && sc >= 20) { g.strokeStyle = col; g.lineWidth = 0.6; g.stroke(); } // no hairline to the next piece
+          // Each edge once, though two of its sides may be seen.
+          for (let k = 0; k < 4; k++) if (!b.open[F.e[k]] && !(F.e[k] < q && near[F.e[k]])) rim.push(p[c[k]], p[c[(k + 1) % 4]]);
+        }
+        g.beginPath(); for (let k = 0; k < rim.length; k += 2) { g.moveTo(rim[k][0], rim[k][1]); g.lineTo(rim[k + 1][0], rim[k + 1][1]); }
+        g.strokeStyle = line; g.lineWidth = edge; g.stroke();
+        // A state's name lies on the widest upright side to be seen, or the top.
+        if (b.label && sc >= 26) {
+          const q = vis.filter((q) => q < 4 && !b.open[q]).sort((m, n) => Math.abs(m < 2 ? ey[0] : ex[0]) - Math.abs(n < 2 ? ey[0] : ex[0])).pop() ?? 5, F = FACES[q].c, on = q > 3 ? [0, 1, 3, 2] : [0, 1, 2, 3], c = on.map((k) => p[F[k]]);
+          let [A, B, , D] = c; if (B[0] < A[0]) [A, B, D] = [c[1], c[0], c[2]];
+          const m = [0, 1].map((k) => c.reduce((n, x) => n + x[k], 0) / 4), size = 2 * PIPE * sc, u = [0, 1].map((k) => (B[k] - A[k]) / size), up = [0, 1].map((k) => (A[k] - D[k]) / size), flip = up[1] < 0 ? -1 : 1;
+          g.save(); g.transform(u[0], u[1], flip * up[0], flip * up[1], m[0], m[1]);
+          g.fillStyle = line; g.font = `italic ${size * 0.55}px "STIX Two Text", "Times New Roman", serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(b.label, 0, 0); g.restore();
+        }
       }
-    }
-    // The selected spider again on top, outlined, so nothing hides it.
-    if (sel != null) {
-      g.globalAlpha = 1; g.strokeStyle = css("--text-primary"); g.lineWidth = 1;
-      for (const b of boxes) if (b.rl === "sel") { const hull = convexHull(Array.from({ length: 8 }, (_, i) => corner(b, i))); g.beginPath(); g.moveTo(hull[0][0], hull[0][1]); for (const q of hull.slice(1)) g.lineTo(q[0], q[1]); g.closePath(); g.stroke(); }
-    }
-    g.globalAlpha = 1;
+    };
+    // Faded pieces are drawn solid on a layer of their own, and that is faded.
+    // The selected spider cuts out of it what is behind it, so laid over the
+    // spider it leaves what is in front.
+    const layer = (list) => {
+      const c = document.createElement("canvas"); c.width = off.width; c.height = off.height;
+      const q = c.getContext("2d"); q.setTransform(dpr, 0, 0, dpr, 0, 0);
+      for (let i = 0, j; i < list.length; i = j) {
+        const cut = !zx && list[i].rl === "sel";
+        for (j = i; j < list.length && (!zx && list[j].rl === "sel") === cut;) j++;
+        q.globalCompositeOperation = cut ? "destination-out" : "source-over"; paint(q, list.slice(i, j));
+      }
+      g.globalAlpha = FADED; g.drawImage(c, 0, 0, w, h); g.globalAlpha = 1;
+    };
+    if (zx) layer(sel == null ? boxes : boxes.filter((b) => b.rl === "sel"));
+    else if (sel == null) paint(g, boxes);
+    else { paint(g, boxes.filter((b) => b.rl === "sel")); if (ghost) layer(boxes); }
     const at = (c, up = 0.5) => proj(c[0] + 0.5, (c[2] - t0 + up) * hs, c[1] + 0.5);
     const dia = zx ? drawZx(g, r, V, { t0, t1, sel, ghost, at, sc }) : { nodes: [], count: null };
-    // Picking: the selected spider first, then the solid blocks.
-    const solid = boxes.filter((b) => b.rl === "all" || b.rl === "sel" || b.rl === "nbr");
-    for (const b of solid) b.hull = convexHull(Array.from({ length: 8 }, (_, i) => corner(b, i)));
     const sw = (c, t) => `<span><i class="sw" style="background:${c}"></i>${t}</span>`;
-    let leg = sel != null
-      ? sw("var(--select)", `spider ${sel}`) + `<span><i class="sw" style="background:var(--series-1);opacity:${NBR_ALPHA + 0.15}"></i>its neighbours</span>` + ""
-      : colour === "role"
-        ? sw("var(--r-patch)", "patch") + sw("var(--r-wire)", "merge") + sw("var(--r-t)", "T state") + sw("var(--r-s)", "S state") + sw("var(--r-in)", "input") + sw("var(--r-out)", "output")
-        : "";
+    let leg = sw("var(--v-z)", "Z edge") + sw("var(--v-x)", "X edge") + sw("var(--h-box)", "Hadamard") + sw("var(--b-patch)", "state |m⟩ or |Y⟩") + (sel == null ? "<span>click a spider to fade the others</span>" : `<span>spider ${sel}; click beside it to see all</span>`);
     if (zx) leg = `<span><i class="sw" style="border:2px solid var(--series-1);border-radius:50%"></i>spider</span><span><i class="sw line" style="background:var(--series-1)"></i>its cells</span><span><i class="edge x" style="border-color:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span>` + sw("var(--r-t)", "T state") + sw("var(--r-s)", "S state");
-    if (faintMany) leg += "<span>too many blocks to draw the rest faintly</span>";
-    Object.assign(C, { solid, leg, dia, a0, a1, t0, t1 });
+    Object.assign(C, { solid: boxes, leg, dia, a0, a1, t0, t1 });
     view.v3cache = C;
   }
   out.drawImage(C.img, 0, 0, w, h);
@@ -1660,11 +1714,13 @@ function hit3d(view, e) {
   const rect = view.v3.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
   for (const n of [...view.v3dia.nodes].reverse()) if (Math.hypot(n.p[0] - x, n.p[1] - y) <= n.rad + 2) return n;
   const sel = geo.filter((b) => b.rl === "sel");
-  for (const list of [sel, geo]) for (let i = list.length - 1; i >= 0; i--) if (inHull(list[i].hull, x, y)) return list[i];
+  for (const list of [sel, geo]) for (let i = list.length - 1; i >= 0; i--) if (inHull(hullOf(list[i]), x, y)) return list[i];
   return null;
 }
 function tip3d(r, b) {
   if (b.node) return spiderTip(r, b.v.spider);
+  if (b.had) return `Hadamard on a wire of spider ${b.v.spider}\nstep ${b.z0}`;
+  if (b.label) return `${b.v.state} state for spider ${b.v.spider}\nstep ${b.z0}`;
   const steps = b.z0 === b.z1 ? `step ${b.z0}` : `steps ${b.z0}–${b.z1}`;
   const roles = { T: "T injected here", S: "S injected here", fix: "fix (S) injected here", input: "input", output: "output", wire: "end of a wire pipe" };
   const kind = b.v.kind ? `\nblock ${b.v.kind} (x, y, t boundaries; ${b.v.kind.split("Z").length === 3 ? "Z" : "X"} type)` : "";
@@ -1672,21 +1728,23 @@ function tip3d(r, b) {
 }
 function wire3d(r, view) {
   const cv = view.v3;
-  let drag = null;
+  let drag = null, due = 0;
+  // Turned at most once a frame, and coarser while it turns.
+  const soon = () => { due ||= requestAnimationFrame(() => { due = 0; view.coarse = !!(drag && drag.moved); draw3d(r, view); }); };
   cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, yaw: view.cam.yaw, pitch: view.cam.pitch, moved: false }; cv.setPointerCapture(e.pointerId); });
   cv.addEventListener("pointermove", (e) => {
     if (drag) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; cv.classList.add("dragging"); }
-      if (drag.moved) { view.cam.yaw = drag.yaw + dx * 0.01; view.cam.pitch = Math.max(-1.5, Math.min(-0.05, drag.pitch - dy * 0.01)); hideTip(); draw3d(r, view); return; }
+      if (drag.moved) { view.cam.yaw = drag.yaw + dx * 0.01; view.cam.pitch = Math.max(-1.5, Math.min(-0.05, drag.pitch - dy * 0.01)); hideTip(); soon(); return; }
     }
     const b = hit3d(view, e);
     showTip(e, b && tip3d(r, b));
   });
-  cv.addEventListener("pointerup", (e) => { const d = drag; drag = null; cv.classList.remove("dragging"); if (!d || d.moved) return; const b = hit3d(view, e); S.spider = b ? b.v.spider : null; S.tile = null; render(); });
+  cv.addEventListener("pointerup", (e) => { const d = drag; drag = null; cv.classList.remove("dragging"); if (d && d.moved) soon(); if (!d || d.moved) return; const b = hit3d(view, e); S.spider = b ? b.v.spider : null; S.tile = null; render(); });
   cv.addEventListener("mouseleave", hideTip);
-  cv.addEventListener("wheel", (e) => { e.preventDefault(); view.cam.zoom = Math.max(0.3, Math.min(8, view.cam.zoom * Math.exp(-e.deltaY * 0.0015))); draw3d(r, view); }, { passive: false });
-  for (const k of ["colour", "ghost", "follow", "focus", "zx"]) view[k].addEventListener("change", () => draw3d(r, view));
+  cv.addEventListener("wheel", (e) => { e.preventDefault(); view.cam.zoom = Math.max(0.3, Math.min(8, view.cam.zoom * Math.exp(-e.deltaY * 0.0015))); soon(); }, { passive: false });
+  for (const k of ["ghost", "follow", "focus", "zx"]) view[k].addEventListener("change", () => draw3d(r, view));
   view.reset.addEventListener("click", () => { view.cam = { yaw: 0.65, pitch: -0.55, zoom: 1 }; draw3d(r, view); });
 }
 
@@ -1717,11 +1775,10 @@ function buildViews() {
         <div class="card"><h2>Tiles in use <span class="muted" data-k="usehead"></span></h2><div><canvas data-k="use" aria-label="Number of tiles in use in each step"></canvas></div></div>
       </div>
       <div data-pane="v3" class="card"><h2>3D volume <span class="muted" data-k="v3head"></span></h2>
-        <div class="bar3"><label>Colour <select data-k="colour"><option value="spider">by spider</option><option value="role">by role</option></select></label>
-        <label><input type="checkbox" data-k="zx"> ZX diagram</label>
+        <div class="bar3"><label><input type="checkbox" data-k="zx"> ZX diagram</label>
         <label><input type="checkbox" data-k="follow" checked> up to this step</label>
-        <label><input type="checkbox" data-k="focus" checked> selected spider's steps</label>
-        <label><input type="checkbox" data-k="ghost" checked> rest faintly</label>
+        <label><input type="checkbox" data-k="focus"> selected spider's steps</label>
+        <label><input type="checkbox" data-k="ghost" checked> other spiders faintly</label>
         <button data-k="reset">Reset view</button></div>
         <div><canvas class="v3" data-k="v3" aria-label="The volume in 3D"></canvas></div><div class="legend" data-k="v3legend"></div></div>
       <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires</span></h2>
@@ -1747,7 +1804,7 @@ function buildViews() {
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
     const view = { ri, col, stepTable: q("steptable"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
-    for (const k of ["circuit", "circbar", "circzoom", "circhead", "circlegend", "sthead", "board", "diagram", "zxzoom", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "steps", "stepszoom", "stepswires", "stepsinfo", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
+    for (const k of ["circuit", "circbar", "circzoom", "circhead", "circlegend", "sthead", "board", "diagram", "zxzoom", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "steps", "stepszoom", "stepswires", "stepsinfo", "v3", "v3head", "v3legend", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
     views.push(view);
     wireView(r, view);
     wire3d(r, view);

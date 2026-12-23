@@ -279,22 +279,32 @@ async function check3d(page, problems) {
   await at(N); await drawn(page);
   const blocks = await page.evaluate(() => (window.__lattice.views[0].v3geo || []).length);
   if (!blocks) { problems.push("3D: no blocks drawn"); return 0; }
-  for (const colour of ["role", "spider"]) {
-    await page.locator('select[data-k="colour"]').first().selectOption(colour);
-    // Choosing a colour may have scrolled the canvas out of the window.
-    await cv.evaluate((el) => el.scrollIntoView({ block: "center" }));
-    const target = await page.evaluate(() => {
-      const view = window.__lattice.views[0], b = view.v3geo[view.v3geo.length - 1], r = view.v3.getBoundingClientRect();
-      const cx = b.hull.reduce((s, p) => s + p[0], 0) / b.hull.length, cy = b.hull.reduce((s, p) => s + p[1], 0) / b.hull.length;
-      return { x: r.left + cx, y: r.top + cy, v: b.v.spider };
-    });
-    await page.mouse.click(target.x, target.y);
-    const got = await page.evaluate(() => window.__lattice.S.spider);
-    if (got !== target.v) problems.push(`3D: clicking a block of spider ${target.v} selected ${got}`);
-    await drawn(page);
-    const sel = await page.evaluate(() => (window.__lattice.views[0].v3geo || []).filter((b) => b.rl === "sel").length);
-    if (!sel) problems.push("3D: the selected spider is not drawn");
-  }
+  // Each Hadamard is two half bands, or one at an input or output, each state
+  // a cell joined to its spider, and every piece's sides have a colour.
+  problems.push(...await page.evaluate(() => {
+    const { S, views } = window.__lattice, r = S.runs[0], d = r.sch.diagram, g = views[0].v3geo, bad = [];
+    const had = 2 * r.sch.wires.filter((e) => r.wires[e.wire][2]).length + [...d.inputs, ...d.outputs].filter((e) => e.hadamard).length, got = g.filter((b) => b.had).length;
+    if (got !== had) bad.push(`3D: drew ${got} half Hadamards, not ${had}`);
+    if (g.filter((b) => b.label).length !== r.sch.injections.length) bad.push("3D: a state is missing");
+    if (r.v3.vox.some((v) => !/^[XZ]{3}$/.test(v.kind) || v.legs.some((l) => { const o = [0, 0, 0]; o[l.d >> 1] = l.d & 1 ? 1 : -1; return l.d < 4 && !r.v3.vox.some((u) => u.x === v.x + o[0] && u.y === v.y + o[1] && u.z === v.z && u.legs.some((k) => k.d === (l.d ^ 1))); }))) bad.push("3D: a pipe has no colour or ends nowhere");
+    return bad;
+  }));
+  const target = await page.evaluate(() => {
+    const view = window.__lattice.views[0], b = view.v3geo[view.v3geo.length - 1], h = hullOf(b), r = view.v3.getBoundingClientRect();
+    return { x: r.left + h.reduce((s, p) => s + p[0], 0) / h.length, y: r.top + h.reduce((s, p) => s + p[1], 0) / h.length, v: b.v.spider };
+  });
+  await page.mouse.click(target.x, target.y);
+  await drawn(page);
+  const got = await page.evaluate(() => window.__lattice.S.spider);
+  if (got !== target.v) problems.push(`3D: clicking a block of spider ${target.v} selected ${got}`);
+  // All but it and its own Hadamards, both halves of each, fade.
+  problems.push(...await page.evaluate((v) => {
+    const { S, views } = window.__lattice, r = S.runs[0], d = r.sch.diagram, g = views[0].v3geo, bad = [], ends = [...d.inputs, ...d.outputs];
+    if (g.some((b) => !b.had && (b.rl === "sel") !== (b.v.spider === v)) || !g.some((b) => !b.had && b.rl === "sel")) bad.push("3D: not just the other spiders fade");
+    const own = 2 * r.sch.wires.filter((e) => { const w = r.wires[e.wire]; return w[2] && (w[0] === v || w[1] === v); }).length + ends.filter((e) => e.hadamard && e.spider === v).length, hads = g.filter((b) => b.had && b.rl === "sel").length;
+    if (hads !== own) bad.push(`3D: ${hads} half Hadamards stay with spider ${v}, not ${own}`);
+    return bad;
+  }, target.v));
   // The ZX diagram in the volume: every spider a node, every wire and state
   // drawn by the last step; a click on a node selects its spider.
   await at(N);

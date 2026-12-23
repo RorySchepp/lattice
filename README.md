@@ -90,7 +90,10 @@ state, a patch `|m⟩`, or the steps until it is ready; an ancilla merges with t
 state to take it. Point at a
 tile for its spider, or at a merge for its wire and whether it is a Hadamard.
 
-Click a step's name for its other settings. In the 3D tab, **ZX diagram** makes
+Click a step's name for its other settings. The 3D tab draws the schedule as
+pipes, time going up: blue sides are Z edges, red ones X edges, a yellow band is
+a Hadamard, and a T or S state is a tan block. Click a spider to fade all but it
+and its Hadamards. **ZX diagram** makes
 the blocks see-through and draws the diagram inside them: spiders as nodes,
 their cells as lines, and each wire and T or S state where it is made.
 
@@ -116,7 +119,7 @@ corrections at the end of the step that do the same. Click a result to
 see its classical wires and the Hadamard wires its corrections go through, or a
 spider to follow it; a checkbox shows all classical wires.
 
-The schedule is the only file: view it as a 3D block volume or layer by
+The schedule is the only file: view it in 3D or layer by
 layer (two side by side), download it (JSON, or its instructions as text)
 and open it again later.
 
