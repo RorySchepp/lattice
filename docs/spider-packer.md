@@ -35,7 +35,8 @@ spider fuses them; between two spiders it stands for their wire, and there
 is exactly one per wire, within one step.
 
 **Time and flow.** A T spider's T state is injected only after every spider
-in its R10 predecessors has ended; its S fix is taken at a later step. A spider ends no earlier than its R13 predecessors. Clifford
+in its R10 predecessors has ended; its S fix is taken at a later step (with free T states, off the board: see `free_t` in
+[`formats.md`](formats.md)). A spider ends no earlier than its R13 predecessors. Clifford
 corrections go into the Pauli frame.
 
 **Factories.** A T port is a lane tile on the board's edge, fed by a

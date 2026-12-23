@@ -9,10 +9,10 @@ from typing import Any
 FACTORY_TILES = 15
 
 
-def volume(width: int, height: int, t_factories: int, steps: int) -> int:
-    """The cost of a schedule: the board's tiles and its T factories', times
-    the steps."""
-    return (width * height + FACTORY_TILES * t_factories) * steps
+def volume(width: int, height: int, t_factories: int, steps: int, free_t: bool = False) -> int:
+    """The cost of a schedule: the board's tiles and its T factories' (none
+    with free T states), times the steps."""
+    return (width * height + (0 if free_t else FACTORY_TILES * t_factories)) * steps
 
 
 class Board:
@@ -31,6 +31,8 @@ class Board:
         # holds one state: empty at the start, full `period` steps after it
         # was emptied.
         self.t_ports = [(self.idx(t["pos"]), int(t["period"])) for t in b["t_ports"]]
+        # T states are free, and their S fixes are made off the board.
+        self.free_t = bool(b.get("free_t"))
 
     def idx(self, p) -> int:
         x, y = int(p[0]), int(p[1])

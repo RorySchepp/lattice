@@ -29,12 +29,12 @@ let text = ""; process.stdin.on("data", (d) => text += d).on("end", () => {
 
 
 @pytest.fixture(scope="module")
-def drawings(volumes):
+def drawings(volumes, free_volumes):
     if not shutil.which("node"):
         pytest.skip("needs node")
     page = (ROOT / "python/lattice_weave/viz/viz.html").read_text()
     model = "".join(re.search(rf"^function {f}\(.*?^}}\n", page, re.S | re.M).group() for f in ("atEnd", "buildSteps"))
-    files = {k: {**f, "instructions": write_schedule(f)} for k, f in volumes.items()}
+    files = {k: {**f, "instructions": write_schedule(f)} for k, f in {**volumes, **free_volumes}.items()}
     run = subprocess.run(["node", "-e", model + RUN], input=json.dumps(files), capture_output=True, text=True, check=True)
     return {k: (files[k], d) for k, d in json.loads(run.stdout).items()}
 

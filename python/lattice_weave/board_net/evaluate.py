@@ -15,7 +15,7 @@ import random
 from pathlib import Path
 from typing import Any
 
-from .. import core, single
+from .. import core
 from ..volume_check import check_volume
 from . import circuits, data
 
@@ -26,10 +26,11 @@ def one(job: Json, o: Json) -> Json:
     d, period = circuits.diagram(job), o["period"]
     text, out = json.dumps(d), {}
     order = core.greedy_order(d)
-    need = single.need_slots(d, order)[1]
+    keys = data.safe(d, order, period, o["free_t"])
     for way, model in (("picker", o["first"]), ("net", o["model"])):
         if model:
-            key = single.pick_board(d, data.scorer(model), need, period, order)[0]
+            y = data.predict(data.scorer(model), d, keys, order, o)
+            key = keys[min(range(len(keys)), key=lambda i: (y[i], keys[i]["width"] * keys[i]["height"], i))]
             sch = data.pack(d, text, key, order, period)
             out[way] = data.tiles(key, o["free_t"]) * sch["steps"]
     findings = [f"{x['rule']}: {x['message']}" for x in check_volume(sch)]

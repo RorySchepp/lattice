@@ -66,8 +66,7 @@ def cmd_place(a: argparse.Namespace) -> int:
                           "height": board["height"], "operations": sch["operations"], "seconds": secs,
                           "summary": summary, "findings": findings, "replay": replay}))
         return int(bad)
-    free = summary.get("free_t_volume")
-    volume = f"volume {sch['volume']}" if free is None else f"volume {free} (T states free)"
+    volume = f"volume {sch['volume']}" + " (T states free)" * bool(board.get("free_t"))
     print(f"{a.diagram}: {volume}, {sch['steps']} steps "
           f"({summary['order']}; {summary['label']}; {sch['operations']} operations; {secs:.1f} s)")
     if findings is not None:

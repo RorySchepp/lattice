@@ -66,6 +66,8 @@ def safe_keys(d: Json, need: int, t_counts: list[int | str], period: int = 10) -
                         if not need <= c * r <= top:
                             continue
                         key = {"cols": cols, "rows": rows, "c": c, "r": r}
+                        if t == core.EVERY_PORT:
+                            key["free_t"] = True
                         b = space.board(d, key, t, period)
                         if b is not None:
                             out.append({**key, "width": b["width"], "height": b["height"],
@@ -130,6 +132,4 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, instruction
     summary = {"label": label, "volume": sch["volume"], "steps": sch["steps"], "order": name,
                "width": w, "need": need, "boards": n_boards, "board": key,
                "predicted": math.exp(pred), "t_factories": n_t}
-    if free:
-        summary["free_t_volume"] = board["width"] * board["height"] * sch["steps"]
     return {"board": board, "schedule": sch, "summary": summary}

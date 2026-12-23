@@ -50,7 +50,8 @@ weave-board-net run -o runs/free-t --free-t
 ```
 
 With `--free-t` every lane tile on the board's edge is a T port with a T state
-ready every step. There is no factory count to choose: the network learns the
+ready every step, and the S fix a T may need is made on a patch off the board.
+There is no factory count to choose: the network learns the
 layout alone.
 
 A network is for one goal. Give the free one its own name; a compile with it
@@ -94,7 +95,7 @@ cp runs/board-net/board-net.npz models/board/
 | `--circuits` | 3000 | more is the surest way to a better network |
 | `--rounds` | 2 | rounds of step 3 |
 | `--boards` | 24 | boards packed per circuit at first |
-| `--free-t` | off | free T states: a port at every edge lane tile, factories not counted |
+| `--free-t` | off | free T states: a port at every edge lane tile, factories not counted, S fixes off the board |
 | `--seeds` | 3 | networks averaged |
 | `--qubits`, `--gates` | 2-32, 10-1200 | sizes of the circuits |
 | `--epochs`, `--hidden`, `--layers` | 30, 96, 4 | training length and network size |

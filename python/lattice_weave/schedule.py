@@ -15,6 +15,9 @@ checker reads it, and becomes standard operations on patches:
   (``SGate``, ``LogicalPauli Z``); a reserved fix slot is a |+> patch, made a
   Y state by an S when the results so far have turned the T around; a phase
   of π with no injection is a ``LogicalPauli Z`` (a Pauli-frame correction);
+- with free T states the board only joins a |+> patch off the board. At the
+  end of the step where every result it waits for is known, that patch takes
+  the T state and its S fix and is measured out;
 - the spider fuses all its incoming patches into one, two at a time
   (measure P⊗P, then the second patch in the other basis), then fans out to
   its outgoing patches (initialise, measure P⊗P), or, with none, is
@@ -42,7 +45,7 @@ import sys
 from collections import defaultdict, deque
 from typing import Any
 
-from .corrections import add_corrections
+from .corrections import OFF, add_corrections
 
 Cell = tuple[int, int, int]
 
@@ -94,6 +97,8 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
     outputs = dict(boundary(q, b["outputs"], steps) for q in range(len(d["outputs"])))
     phase = {s["id"]: s["k"] % 8 for s in d["spiders"]}
     phase_done: set[int] = set()
+
+    waiting: dict[int, list[tuple[int, Cell]]] = defaultdict(list)  # step -> patches off the board done in it
 
     lines: list[str] = []
     count = [0]
@@ -155,7 +160,11 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
                     lines.append(f"HGate {a2}")
                 ins.append(a)
                 halves[(n, c)] = a2
+            to_port = [e for e in injections[c] if "done" in e]
+            n_out += len(to_port)
             for e in injections[c]:
+                if e in to_port:
+                    continue
                 p = new()
                 if e["kind"] == "fix":
                     lines.append(f"Init {p} +  # fix slot of spider {v}")
@@ -210,6 +219,13 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
                 outs.append(p)
             if not n_out:
                 lines.append(f"MeasureSinglePatch {carrier} {other}")
+            for e in to_port:
+                # The board's part of a free T: joined at the port, no more.
+                edge, p = outs.pop(), new()
+                lines += [f"Init {p} +  # {OFF}, for the T of spider {v}", f"MultiBodyMeasure {edge}:Z,{p}:Z",
+                          f"MeasureSinglePatch {edge} X"]
+                waiting[e["done"]].append((p, c))
+                phase_done.add(v)
             for n, had in temporal[c]:
                 if n[2] > c[2]:
                     carried[(c, n)] = outs.pop()
@@ -219,6 +235,17 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
                 if had:
                     lines.append(f"HGate {p}")
                 lines.append(f"Output {q} {p}")
+        for p, c in waiting.pop(t, []):
+            v = owner[c]
+            state, fix = new(), new()
+            lines += [f"# block {c[0]},{c[1]},{c[2]} of spider {v}", f"RequestMagicState {state} {state}  # {OFF}",
+                      f"# spider {v}: phase {phase[v]}*pi/4"]
+            lines += [f"LogicalPauli {state} Z"] * (phase[v] - 1 >> 2 & 1) + [f"SGate {state}"] * (phase[v] - 1 >> 1 & 1)
+            lines += [f"MultiBodyMeasure {p}:Z,{state}:Z", f"MeasureSinglePatch {state} X",
+                      f"Init {fix} +  # fix slot of spider {v}, {OFF}",
+                      f"MultiBodyMeasure {p}:Z,{fix}:Z", f"MeasureSinglePatch {fix} X", f"MeasureSinglePatch {p} X"]
+    if waiting:
+        raise ValueError("a T state is never done")
     if halves or carried:
         raise ValueError("links left open: the volume is not closed")
     lost = sorted(v for v, k in phase.items() if k == 4 and v not in phase_done)

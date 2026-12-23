@@ -73,6 +73,15 @@ def safe(d: Json, order: list[int], period: int, free_t: bool = False) -> list[J
     return single.safe_keys(d, single.need_slots(d, order)[1], t, period)
 
 
+def predict(s: Any, d: Json, keys: list[Json], order: list[int], o: Json) -> list[float]:
+    """Each board's log volume by the network ``s``, counted as this run
+    counts it, also if ``s`` was trained with the factories in it."""
+    y = s.predict(d, keys, o["period"], order)
+    if o["free_t"] and not s.free_t:
+        y = [v + math.log(tiles(k, True) / tiles(k, False)) for v, k in zip(y, keys)]
+    return y
+
+
 def start(job: Json, o: Json) -> Json:
     """Round 0 of one circuit."""
     d = circuits.diagram(job)
@@ -80,10 +89,7 @@ def start(job: Json, o: Json) -> Json:
     order = core.greedy_order(d)
     keys = safe(d, order, o["period"], o["free_t"])
     if o["first"]:
-        first = scorer(o["first"])
-        y = first.predict(d, keys, o["period"], order)
-        if o["free_t"] and not first.free_t:  # its volumes count the factories
-            y = [v + math.log(tiles(k, True) / tiles(k, False)) for v, k in zip(y, keys)]
+        y = predict(scorer(o["first"]), d, keys, order, o)
     else:
         y = [tiles(k, o["free_t"]) for k in keys]
     rank = sorted(range(len(keys)), key=lambda i: y[i])

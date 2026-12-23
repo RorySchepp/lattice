@@ -777,6 +777,7 @@ function drawBoard(r, view) {
   // The T ports, each a tile in a box outside: its state is a cell like any
   // other, with a Z edge to the board, and is merged with the ancilla that takes
   // it. Until there is one, the steps to wait.
+  const taker = (t) => inj.find((x) => x.kind === "T" && x.from === t).spider;
   view.ports = r.factories.map((f, i) => {
     const s = outer(f.pos), w = f.wait[Math.min(step, r.N + 1)] ?? f.period, taken = way.has(f.pos), x = X(f.pos) + DX[s] * ts, y = Y(f.pos) + DY[s] * ts, a = ts - 2 * o;
     g.fillStyle = css("--b-magic"); g.fillRect(x, y, ts, ts);
@@ -785,9 +786,12 @@ function drawBoard(r, view) {
       g.fillStyle = patch; g.fillRect(x + o, y + o, a, a);
       if (taken) { const k = Math.max(o * 1.6, 1.5), ex = s === 1 ? 0 : W * ts, ey = s === 3 ? 0 : H * ts; g.fillStyle = merge; s < 2 ? g.fillRect(ex - k, y + o, 2 * k, a) : g.fillRect(x + o, ey - k, a, 2 * k); }
       drawEdges([0, 1, 2, 3].map((e) => ({ k: e < 2 === s < 2 ? "Z" : "X", up: e < 2, at: (e < 2 ? x : y) + (e % 2 ? o : ts - o), runs: [e < 2 ? [y + o, y + ts - o] : [x + o, x + ts - o]] })), ink, lw);
-      if (ts >= 13) text("|m⟩", x + ts / 2, y + ts / 2, ts < 28 ? 0.42 : 0.27, true);
+      // Free T states: the S fix is made here too, on the same leg as the T.
+      const both = taken && r.sch.board.free_t && ts >= 30;
+      if (ts >= 13) text("|m⟩", x + ts / 2, y + ts * (both ? 0.4 : 0.5), ts < 28 ? 0.42 : 0.27, true);
+      if (both) text("+ S fix", x + ts / 2, y + ts * 0.68, 0.17);
     } else if (ts >= 11) { g.globalAlpha = 0.6; text(ts >= 44 ? `in ${w}` : w, x + ts / 2, y + ts / 2, ts >= 44 ? 0.2 : ts < 28 ? 0.42 : 0.32); g.globalAlpha = 1; }
-    return { i, x: x + ox, y: y + oy, w: ts, h: ts, tip: `T port ${i}: ${taken ? "its state is taken" : w ? `ready in ${w}` : "ready"}` };
+    return { i, x: x + ox, y: y + oy, w: ts, h: ts, tip: `T port ${i}: ${taken ? (r.sch.board.free_t ? `joined by spider ${taker(f.pos)}; its S fix, if it needs one, is made here, off the board` : "its state is taken") : w ? `ready in ${w}` : "ready"}` };
   });
 }
 
@@ -1264,7 +1268,7 @@ function stepsSvg(D, L) {
   });
   for (const [l, kind, x] of [[D.ins, "input", 47], [D.outs, "output", x1[D.steps] + 1]]) l.forEach((q, i) => { if (q.had) over.push(`<g class="w" data-s="${nodes[q.n].v}">${box(x, L.rowEnd([kind, i]))}</g>`); });
   // Joined states.
-  for (const s of chain) { const [a, b] = stateAt(s, 0), [ex] = stateEnd(s); const ids = [...new Set([...s.on.map((x) => x.id), ...(s.by || []).flat()])], who = ids.length ? `data-v="${ids.join(" ")}"` : `data-s="${nodes[s.n].v}"`; g("w", who, line("plain", `M${f1(nx[s.n])} ${y[s.n]}L${f1(a)} ${b}H${f1(ex)}`)); const label = pill(ex, b, s.text, true); if (!s.by) g("w", who, label); else over.push(`<g class="w v" data-v="${[...new Set(s.by.flat())].join(" ")}">${label}</g>`); }
+  for (const s of chain) { const [a, b] = stateAt(s, 0), [ex] = stateEnd(s); const ids = [...new Set([...s.on.map((x) => x.id), ...(s.by || []).flat()])], who = ids.length ? `data-v="${ids.join(" ")}"` : `data-s="${nodes[s.n].v}"`; g("w", who, line("plain", s.from ? `M${f1(nx[s.n])} ${y[s.n]}l26 -12H${f1(ex - 10)}L${f1(ex)} ${b}` : `M${f1(nx[s.n])} ${y[s.n]}L${f1(a)} ${b}H${f1(ex)}`)); const label = pill(ex, b, s.text, true); if (!s.by) g("w", who, label); else over.push(`<g class="w v" data-v="${[...new Set(s.by.flat())].join(" ")}">${label}</g>`); }
   nodes.forEach((n, i) => { if (!L.idle[i]) ys[i].forEach((Y) => { const b = L.big[n.t]; g("w n", `data-s="${n.v}" data-n="${i}"`, `<circle class="z" cx="${f1(nx[i])}" cy="${Y}" r="${b ? 9 : 6}"/>` + (b ? `<text class="id" x="${f1(nx[i] + 1)}" y="${Y - 14}">${n.v ?? ""}</text>` : "")); }); });
   for (const x of D.vars) g("w v", `data-v="${x.id}"`, x.pills.map((p) => (p.kind === "node" ? line("plain", `M${f1(nx[x.node] + 6)} ${y[x.node] + 7}L${f1(p.x)} ${p.y}`) : "") + pill(p.x, p.y, L.pi(x), p.kind === "node")).join(""));
   for (const c of columns) if (c.to.size) g("w v", `data-v="${c.m.join(" ")}"`, [...c.to.values()].map((q) => { const Y = L.rowEnd(q.e), h = c.w / 2 + 3; return q.x && q.z ? pill(c.x - h, Y, c.text, false) + pill(c.x + h, Y, c.text, true) : pill(c.x, Y, c.text, q.z); }).join(""));
@@ -1929,8 +1933,8 @@ const views = [];
 
 function resultRows(r) {
   const n = (x) => Number(x).toLocaleString(), T = r.factories.length, mean = r.use.reduce((a, b) => a + b, 0) / Math.max(1, r.N * r.W * r.H);
-  return [["Volume with factories", n(r.sch.volume ?? 0)], ["Volume of the board", n(r.W * r.H * r.N)], ["Steps", n(r.N)], ["Spiders, wires", `${n(r.n)}, ${n(r.wires.length)}`],
-    ["T states used", n(r.sch.injections.filter((e) => e.kind === "T").length)], ["T factories", T ? `${T}, every ${r.factories[0].period} steps` : "0"], ["Mean tiles in use", `${Math.round(100 * mean)}%`]];
+  return [[r.sch.board.free_t ? "Volume, T states free" : "Volume with factories", n(r.sch.volume ?? 0)], ["Volume of the board", n(r.W * r.H * r.N)], ["Steps", n(r.N)], ["Spiders, wires", `${n(r.n)}, ${n(r.wires.length)}`],
+    ["T states used", n(r.sch.injections.filter((e) => e.kind === "T").length)], r.sch.board.free_t ? ["T ports", `${T}, free`] : ["T factories", T ? `${T}, every ${r.factories[0].period} steps` : "0"], ["Mean tiles in use", `${Math.round(100 * mean)}%`]];
 }
 function buildViews() {
   const main = $("main");

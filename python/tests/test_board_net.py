@@ -102,7 +102,8 @@ def test_free_t_leaves_the_factories_out():
     keys = data.safe(d, order, 1, True)
     # One board a layout, with every port its edge has room for.
     assert len({(k["cols"], k["rows"], k["c"], k["r"]) for k in keys}) == len(keys)
-    assert all(space.board(d, k, k["t_factories"] + 1, 1) is None for k in keys[::10])
+    b = space.board(d, keys[0], 0, 1)
+    assert b["free_t"] and len(b["t_ports"]) == keys[0]["t_factories"]
     keys = keys[::10]
     paid, free = (data.pack_all(d, order, keys, {"period": 1, "free_t": f}, None) for f in (False, True))
     both = [(a, b) for a, b in zip(paid, free) if not a["cut"] and not b["cut"]]
@@ -124,7 +125,7 @@ def test_a_free_t_run(tmp_path):
     r = single.compile_safe(d, s, instructions=False)
     b, x = r["board"], r["summary"]
     assert {t["period"] for t in b["t_ports"]} == {1} and x["t_factories"] == len(b["t_ports"])
-    assert x["free_t_volume"] == b["width"] * b["height"] * x["steps"] and check_volume(r["schedule"]) == []
+    assert x["volume"] == b["width"] * b["height"] * x["steps"] and check_volume(r["schedule"]) == []
 
 
 @needs_torch

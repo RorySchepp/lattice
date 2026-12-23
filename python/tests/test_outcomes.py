@@ -14,8 +14,9 @@ from lattice_weave import models, single
 from lattice_weave.corrections import add_corrections
 from lattice_weave.outcome_check import check_outcomes
 from lattice_weave.schedule import schedule_file, write_schedule
-from lattice_weave.schedule_replay import overlap, qasm_unitary, replay
+from lattice_weave.schedule_replay import overlap, peak_patches, qasm_unitary, replay
 from lattice_weave.verify import corrections, main, reduces_to_wires
+from lattice_weave.volume_check import check_volume
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -135,3 +136,25 @@ def test_verify_command(volumes, tmp_path, capsys):
     del sch["instructions"][i]
     p.write_text(json.dumps(sch))
     assert main([str(p), "--time-limit", "0"]) == 1
+
+
+def test_free_t_states_are_fixed_off_the_board(free_volumes):
+    ran = 0
+    for name, f in free_volumes.items():
+        lines = write_schedule(f)
+        assert f["volume"] == f["board"]["width"] * f["board"]["height"] * f["steps"]
+        assert {e["kind"] for e in f["injections"]} <= {"T", "S"}, name  # no fix on the board
+        assert check_volume(f) == [] and check_outcomes(lines) == [], name
+        assert reduces_to_wires(lines, qasm(f))[0] == "equal", name
+        if len(f["diagram"]["inputs"]) <= 3 and peak_patches(lines) <= 18:
+            ran += 1
+            for seed in range(3):
+                assert overlap(qasm_unitary(qasm(f)), replay(lines, rng=random.Random(seed))[0]) > 1 - 1e-9, (name, seed)
+        fixes = [i for i, ln in enumerate(lines) if ln.startswith("If") and "SGate" in ln]
+        i = random.Random(name).choice(fixes)
+        assert check_outcomes(lines[:i] + lines[i + 1:]), f"{name}: a missing S fix goes unseen"
+        late = {**f, "injections": [{**e, "done": f["steps"] + 1} if e["kind"] == "T" else e for e in f["injections"]]}
+        assert check_volume(late)
+        # On the board a result decides an S fix in a later step, not in its own.
+        assert check_outcomes([ln.replace("off the board", "") for ln in lines]), name
+    assert ran

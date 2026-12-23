@@ -75,6 +75,9 @@ pub struct Injection {
     /// made in (a free cell beside `cell`, in the same step).
     pub source: u32,
     pub cell: u32,
+    /// A free T's: the step at whose end the patch off the board, its S fix
+    /// made, is measured out.
+    pub done: Option<u32>,
 }
 
 /// One spider's part of the volume.
@@ -175,6 +178,9 @@ impl Packed {
                 });
                 if i.kind == InjKind::T {
                     o["source"] = json!(i.source);
+                }
+                if let Some(t) = i.done {
+                    o["done"] = json!(t);
                 }
                 o
             })

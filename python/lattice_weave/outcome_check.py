@@ -11,6 +11,8 @@ Two flips may remain, each at a leg cut open so that all else is Clifford:
   spider's S fix must be decided by. The fix (``If m3^m8 SGate p``) must
   list exactly those, all of an earlier step, and its S must reach the T's
   own spider, as S and not its inverse;
+  Off the board (``# off the board``: the patches that finish a free T
+  state) a result of the same step will do, if only such patches are in it;
 - an X at a fix slot: with an S there it leaves a Z, which the lines
   ``If m9&m3^m8 ...`` must undo at once.
 
@@ -129,6 +131,7 @@ def check_outcomes(lines: list[str], trace: list[dict] | None = None) -> list[Fi
     k = _Known()
     when: dict[str, int] = {}
     flips: dict[Any, set[str]] = {}  # T leg -> the results that turn it around
+    off: set[str] = set()  # patches off the board, and the results of those alone
     slots: dict[Any, tuple[frozenset[str], int]] = {}  # slot leg -> its decision, step
     if not any(" -> m" in ln for ln in lines):
         bad("the instructions name no results and correct none (an older schedule)")
@@ -142,6 +145,8 @@ def check_outcomes(lines: list[str], trace: list[dict] | None = None) -> list[Fi
             block = lines[at][8:]
             continue
         op, p = w[0], w[1]
+        if op in ("Init", "RequestMagicState") and "off the board" in lines[at]:
+            off.add(p)
         if op == "Step":
             step = int(p)
         elif op == "Input" or op == "RequestMagicState" or op == "Init" and i < len(code) and (
@@ -189,6 +194,8 @@ def check_outcomes(lines: list[str], trace: list[dict] | None = None) -> list[Fi
             if m in when:
                 bad(f"two results are called {m}")
             when[m] = step
+            if all(q in off for q, _ in terms):
+                off.add(m)
             row = k.measure(terms)
             if not row:
                 if not k.holds(terms):
@@ -229,7 +236,7 @@ def check_outcomes(lines: list[str], trace: list[dict] | None = None) -> list[Fi
             for c, rest in after.items():
                 if rest:
                     bad(f"{m} with the S decided by {'^'.join(sorted(c))}: a Z is left", block=block)
-                late = [x for x in c if when.get(x, step) >= step]
+                late = [x for x in c if when.get(x, step) >= step and not (m in off and x in off)]
                 if late:
                     bad(f"{m}'s correction uses {late[0]}, not known by then")
             if trace is not None:
@@ -254,7 +261,9 @@ def check_outcomes(lines: list[str], trace: list[dict] | None = None) -> list[Fi
         elif not k.holds([(t, "Z"), (same[0], "Z")]):
             bad(f"T state {t[1]}: its S fix acts as the inverse of S")
         else:
-            late = [m for m in ms if when[m] >= slots[same[0]][1]]
+            s = same[0]
+            late = [m for m in ms if when[m] > slots[s][1] or when[m] == slots[s][1] and not (
+                m in off and str(s[1]) in off)]
             if late:
                 bad(f"T state {t[1]}: its S fix is decided in step {slots[same[0]][1]}, before {late[0]} is known")
     undone_t = [s for s, (c, _) in slots.items() if not any(

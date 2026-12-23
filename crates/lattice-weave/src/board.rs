@@ -82,6 +82,9 @@ pub struct Board {
     pub inputs: Vec<Pos>,
     pub outputs: Vec<Pos>,
     pub t_ports: Vec<TPort>,
+    /// T states are free: the volume leaves the factories out, and a T's S
+    /// fix is made on a patch off the board, beside its port.
+    pub free_t: bool,
 }
 
 /// Which rule a violation breaks. `Format` covers malformed files.
@@ -116,12 +119,15 @@ impl Board {
             inputs: vec![],
             outputs: vec![],
             t_ports: vec![],
+            free_t: false,
         }
     }
 
-    /// Tiles the volume counts per step: the board's and its T factories'.
+    /// Tiles the volume counts per step: the board's and its T factories'
+    /// (none if T states are free).
     pub fn area(&self) -> usize {
-        self.width * self.height + FACTORY_TILES * self.t_ports.len()
+        let factories = if self.free_t { 0 } else { self.t_ports.len() };
+        self.width * self.height + FACTORY_TILES * factories
     }
 
     /// The volume of a pack of `steps` steps on this board.
@@ -335,6 +341,7 @@ impl Board {
             inputs: self.inputs.clone(),
             outputs: self.outputs.clone(),
             t_ports: self.t_ports.clone(),
+            free_t: self.free_t,
         };
         compact_leaf_arrays(&serde_json::to_string_pretty(&f).expect("board serialises"))
     }
@@ -379,6 +386,7 @@ impl Board {
             inputs: f.inputs,
             outputs: f.outputs,
             t_ports: f.t_ports,
+            free_t: f.free_t,
         })
     }
 }
@@ -441,6 +449,8 @@ struct BoardFile {
     inputs: Vec<Pos>,
     outputs: Vec<Pos>,
     t_ports: Vec<TPort>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    free_t: bool,
 }
 
 #[cfg(test)]

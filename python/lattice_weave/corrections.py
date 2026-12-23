@@ -21,6 +21,8 @@ from __future__ import annotations
 import re
 
 Leg = tuple[str, int]
+OFF = "off the board"
+"""Marks the patches beside a T port that finish a free T state."""
 
 
 class _Tableau:
@@ -168,6 +170,7 @@ def add_corrections(lines: list[str]) -> list[str]:
     signs: dict[int, set[int]] = {}  # T spider -> the results that flip its T
     leg_of: dict[str, Leg] = {}  # the patch a T state or fix slot arrives as
     home: dict[str, int] = {}  # the spider that last worked on each patch
+    off: set[int] = set()  # T spiders finished off the board
     n, step, spider = 0, 0, -1
     for ln in lines:
         w = ln.split("#")[0].split()
@@ -187,6 +190,8 @@ def add_corrections(lines: list[str]) -> list[str]:
                 home[w[2]] = spider
                 t.open(("in", int(p)), w[2])
             elif op == "RequestMagicState":
+                if OFF in ln:
+                    off.add(spider)
                 t.open(("T", spider), p)
                 leg_of[p] = ("T", spider)
                 signs[spider] = set()
@@ -220,7 +225,9 @@ def add_corrections(lines: list[str]) -> list[str]:
             continue
         # Legs an X may be left on: T states whose S fix is still to be
         # decided, and fix slots, whose S (or none) is known by now.
-        free = {q for q in legs if q[0] == "fix" or step < fix_step.get(q[1], 0)}
+        # (Off the board the slot comes in the T's own step, a few lines on.)
+        free = {q for q in legs if q[0] == "fix" or step < fix_step.get(q[1], 0)
+                or q[1] in off and ("fix", q[1]) not in legs}
         merged = {leg_of[p] for p, _ in terms if p in leg_of} if not single else set()
         plain = _bits(hit & ~t.legs)
         # Best undone on the spider itself or a wire just leaving it, else at
@@ -228,7 +235,7 @@ def add_corrections(lines: list[str]) -> list[str]:
         own = [r for r in _bits(hit & t.legs) if merged & free
                and {(q, c) for q, c in t.content(r) if isinstance(q, tuple)} == {(q, "X") for q in merged & free}]
         row, away = _near(t, plain, home, spider) if plain else (0, 1)
-        if away and own:
+        if own and (away or spider in off and merged):
             row = _near(t, own, home, spider)[0]
         elif away:
             row = row or _through_legs(t, hit, free)

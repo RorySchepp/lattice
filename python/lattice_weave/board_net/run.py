@@ -105,8 +105,8 @@ def main(argv: list[str] | None = None) -> int:
     # Carrying on with other settings would mix two runs.
     config = json.loads(json.dumps({k: v for k, v in vars(a).items()
                                     if k not in ("what", "out", "workers", "device", "test_circuits")}))
-    if a.free_t:  # a run from before every edge lane tile was a port does not carry on
-        config["ports"] = "every"
+    if a.free_t:  # a run from before these rules does not carry on
+        config["rules"] = "every edge lane tile a port, S fixes off the board"
     f = out / "config.json"
     if f.exists():
         old = json.loads(f.read_text())

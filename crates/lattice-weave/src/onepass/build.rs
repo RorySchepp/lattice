@@ -201,6 +201,7 @@ impl Pack<'_> {
                         let p = self.port[n as usize % self.a];
                         self.uses[p as usize].insert(l + 1);
                         self.sp[v as usize].t_at = Some(l);
+                        self.sp[v as usize].fix = self.b.free_t;
                         (InjKind::T, p)
                     }
                     Goal::Fix => {
@@ -217,6 +218,7 @@ impl Pack<'_> {
                     kind,
                     source,
                     cell: last,
+                    done: None,
                 });
                 top = top.max(l);
             }

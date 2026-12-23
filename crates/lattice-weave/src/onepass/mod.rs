@@ -33,6 +33,12 @@
 //! step longer than each, for the path of its own T and for every R10
 //! predecessor, with all their wires, to be settled (`fix_from`).
 //!
+//! With free T states ([`Board::free_t`]) the fix takes no room: a patch off
+//! the board joins the spider at the T port and waits there for those
+//! results, then takes the T state and its S and is measured. The board only
+//! sees the join. It comes once every R10 predecessor is settled, so what is
+//! left to wait for is the way to the port, within the spider's own steps.
+//!
 //! **Why the blocks are valid.** Every link has a frame bit (see
 //! [`crate::volume`]). A spider with a junction, an input or an output has all
 //! its frames fixed; one without is a single chain, free up to one common
@@ -57,7 +63,7 @@ use std::collections::{BTreeSet, HashMap};
 use crate::board::Board;
 use crate::diagram::Diagram;
 use crate::fresh;
-use crate::volume::{Injection, Job, PackOptions, Packed, Region};
+use crate::volume::{InjKind, Injection, Job, PackOptions, Packed, Region};
 use frames::Flips;
 use grid::Cell;
 use search::{less, Route, Scratch};
@@ -379,7 +385,8 @@ impl<'a> Pack<'a> {
     fn t_from(&self, v: u32) -> Option<usize> {
         self.d.r10_preds[v as usize].iter().try_fold(0, |m, &s| {
             let s = &self.sp[s as usize];
-            s.closed.then(|| m.max(s.end + 1))
+            let known = if self.b.free_t { s.known } else { 0 };
+            s.closed.then(|| m.max(s.end + 1).max(known))
         })
     }
 
@@ -452,6 +459,12 @@ impl<'a> Pack<'a> {
             .iter()
             .map(|o| self.sp[o.0 as usize].col.unwrap().0)
             .collect();
+        for i in &mut self.injections {
+            let s = &self.sp[i.spider as usize];
+            if self.b.free_t && i.kind == InjKind::T {
+                i.done = Some(s.t_known.max(s.t_at.unwrap()) as u32 + 1);
+            }
+        }
         let a = self.a as u32;
         let spiders: Vec<Region> = self
             .sp

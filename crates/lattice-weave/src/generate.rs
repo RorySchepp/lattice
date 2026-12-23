@@ -47,7 +47,8 @@ impl fmt::Display for Pattern {
     }
 }
 
-/// As many T ports as the board's edge has lane tiles.
+/// A T port at every lane tile of the board's edge, for free T states
+/// ([`Board::free_t`]).
 pub const EVERY_PORT: usize = usize::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,7 +146,8 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
 
     // T ports: lane tiles on the board's edge, spread evenly around it.
     let edge = perimeter(w, h);
-    let n_t = if n_t == EVERY_PORT {
+    b.free_t = n_t == EVERY_PORT;
+    let n_t = if b.free_t {
         edge.iter().filter(|p| b.tile(**p) == Tile::Lane).count()
     } else {
         n_t

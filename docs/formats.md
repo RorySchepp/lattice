@@ -78,6 +78,10 @@ I.O.
   on the board's edge), through which it hands over its states. It holds
   one T state: empty at the start, full `period` steps (default 10) after
   it was last emptied.
+* `free_t` (default false): T states are free. The volume leaves the
+  factories out, and a T's S fix is made on a patch off the board beside the
+  port, so there is no `fix` injection. A T injection's `done` is the step at
+  whose end that patch is finished.
 
 S states need no board feature: each is made in a free lane cell beside the
 spider that takes it, in the step it takes it (see `injections` below).
@@ -213,6 +217,25 @@ If m12&m7^m9 LogicalPauli 31 Z
   fix after every result that can turn the T around.
 * The Paulis are written where they act, to show why the result is right. On
   hardware they would be tracked in software, not applied.
+
+**Free T states.** The board only joins its spider to a patch beyond the
+port. The rest happens on that patch and its two helpers, marked `# off the
+board`, at the end of the step in which the results it waits for are known:
+
+```text
+Init 42 +  # off the board, for the T of spider 6
+MultiBodyMeasure 40:Z,42:Z -> m71      the board's only part
+...
+RequestMagicState 43 43  # off the board
+MultiBodyMeasure 42:Z,43:Z -> m75      -1: the T is turned around
+Init 44 +  # fix slot of spider 6, off the board
+If m75 SGate 44                        and this turns it back
+MultiBodyMeasure 42:Z,44:Z -> m77
+MeasureSinglePatch 42 X -> m79         at most a Z on the spider is left
+```
+
+That this takes the board no time is the assumption TopoLS and SpiderLS make
+too; everything else is checked as before.
 
 Three checks read the instructions alone:
 

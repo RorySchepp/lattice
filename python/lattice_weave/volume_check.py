@@ -91,6 +91,8 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
     d = Diagram(f["diagram"])
     n_steps = int(f["steps"])
     fac = len(b.t_ports) if f["version"] >= 5 else 0
+    if b.free_t:
+        fac = 0
     if int(f["volume"]) != (b.w * b.h + 15 * fac) * n_steps:
         bad("Cost", f"volume {f['volume']} is not ({b.w}*{b.h} + 15*{fac})*{n_steps}")
     spiders = f["spiders"]
@@ -171,6 +173,7 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
     # Injections.
     inj: dict[int, dict[str, list]] = defaultdict(lambda: defaultdict(list))
     port_takes: dict[tuple[int, int], int] = defaultdict(int)
+    done: dict[int, int | None] = {}  # free T states: when the patch off the board is done
     state_takes: dict[tuple[int, int], int] = defaultdict(int)
     for e in f["injections"]:
         v, kind, c = int(e["spider"]), e["kind"], tuple(e["cell"])
@@ -187,6 +190,7 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
                 bad("Phases", f"T injection of spider {v} at {c}: unknown T port {src}, or not its tile", spider=v)
                 continue
             port_takes[(src, c[2])] += 1
+            done[v] = e.get("done")
         else:
             if b.tiles[tile] != ".":
                 bad("Phases", f"{kind} state of spider {v} at {c} is made on a tile that is not a lane", spider=v)
@@ -198,7 +202,7 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
     for v in range(d.n):
         got = inj.get(v, {})
         want = {"T": 1 if d.needs_t(v) else 0, "S": 1 if d.needs_s(v) else 0,
-                "fix": 1 if d.needs_t(v) else 0}
+                "fix": 1 if d.needs_t(v) and not b.free_t else 0}
         for kind, k in want.items():
             if len(got.get(kind, [])) != k:
                 bad("Phases", f"spider {v} (k={d.k[v]}) has {len(got.get(kind, []))} {kind} injections, needs {k}", spider=v)
@@ -207,6 +211,9 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
                 bad("Phases", f"spider {v}: fix at step {got['fix'][0]} is not after its T at step {got['T'][0]}", spider=v)
         if got.get("T"):
             tt = got["T"][0]
+            if b.free_t and not (done.get(v) and tt <= done[v] <= end[v]):
+                bad("Phases", f"spider {v}: its patch off the board joins in step {tt} and is done in step {done.get(v)}, "
+                    f"not within the spider's steps (to {end[v]})", spider=v)
             for s in d.r10[v]:
                 if end[s] >= tt:
                     bad("Flow", f"spider {v}: T at step {tt}, but R10 predecessor {s} ends at step {end[s]}", spider=v)
