@@ -65,11 +65,15 @@ def test_safe_keys_are_valid_and_in_range():
         assert b is not None and b["outputs"] == []
 
 
-def test_gui_lists_network_files(tmp_path):
+def test_gui_lists_the_networks_for_free_t_states(tmp_path):
+    import numpy as np
     from lattice_weave import serve
-    for f in ("board/a.npz", "board/b.npz", "board/old.pt", "board/notes.txt"):
-        (tmp_path / f).parent.mkdir(exist_ok=True)
-        (tmp_path / f).write_text("")
+    (tmp_path / "board").mkdir()
+    def net(name, free):
+        np.savez(tmp_path / "board" / name, __meta__=np.array(json.dumps({"meta": {"free_t": free}})))
+    for name, free in (("a", True), ("b", True), ("board-net", False)):
+        net(f"{name}.npz", free)
+    (tmp_path / "board/bad.npz").write_text("")
     folder = tmp_path.resolve()
     app = serve.App(None, model="b.npz", models=tmp_path)
     s = app.state({})
@@ -77,8 +81,8 @@ def test_gui_lists_network_files(tmp_path):
     assert s["model"] == str(folder / "board/b.npz")
     assert serve.App(None, models=tmp_path).model == str(folder / "board/a.npz")
     assert serve.App(None, models=tmp_path / "none").model is None
-    (tmp_path / "board/board-net.npz").write_text("")
-    assert serve.App(None, models=tmp_path).model == str(folder / "board/board-net.npz")
+    net("free-t.npz", True)
+    assert serve.App(None, models=tmp_path).model == str(folder / "board/free-t.npz")
 
 
 @pytest.mark.parametrize("source", [
@@ -104,10 +108,10 @@ def test_gui_compile_job_reports_every_step(source):
 
 def test_gui_runs_the_safe_single_pass():
     from lattice_weave import serve, single
-    app = serve.App(FIXTURES, model=str(PICKER))
+    app = serve.App(FIXTURES)
     d = app.fixture({"name": "clifford-q5-s1"})
     r = app.run({"diagram": d["id"]})
-    want = single.compile_safe(diagram("clifford-q5-s1"), single.load_scorer(PICKER), instructions=False)
+    want = single.compile_safe(diagram("clifford-q5-s1"), single.load_scorer(app.model), instructions=False)
     assert r["volume"] == want["schedule"]["volume"]
     assert r["board"] == want["summary"]["label"]
     with pytest.raises(serve.ApiError, match="no board network"):
@@ -115,23 +119,17 @@ def test_gui_runs_the_safe_single_pass():
 
 
 def test_gui_free_t_states():
-    """The page starts with free T states: S fixes off the board, the volume
-    the board's alone; the factories are a choice away."""
+    """T states are free: S fixes off the board, the volume the board's alone."""
     from lattice_weave import serve
     app = serve.App(FIXTURES)
-    s = app.state({})
-    free = next(p for p in s["model_files"] if p in s["free_files"])
-    assert s["t_states"] == "free" and s["model"] not in s["free_files"]
-    assert serve.App(FIXTURES, model=str(PICKER)).state({})["t_states"] == "factories"
     source = {"kind": "fixture", "name": "fusion-q4-s1"}
-    v = wait(app, app.start({"source": source, "check": True, "model": free, "t_states": "free"})["job"])
+    v = wait(app, app.start({"source": source, "check": True})["job"])
     r = v["run"]
-    assert v["error"] is None and r["free_t"] and r["volume"] == r["width"] * r["height"] * r["steps"]
+    assert v["error"] is None and r["volume"] == r["width"] * r["height"] * r["steps"]
     assert r["check"]["findings"] == 0 and r["replay"]["status"] == "equal"
-    assert {e["kind"] for e in app.runs[-1]["file"]["injections"]} <= {"T", "S"}
-    v = wait(app, app.start({"source": source, "model": s["model"], "t_states": "factories"})["job"])
-    assert v["error"] is None and not v["run"]["free_t"] and v["run"]["t_factories"]
-    v = wait(app, app.start({"source": source, "model": s["model"], "t_states": "free"})["job"])
+    f = app.runs[-1]["file"]
+    assert f["board"]["free_t"] and {e["kind"] for e in f["injections"]} <= {"T", "S"}
+    v = wait(app, app.start({"source": source, "model": str(PICKER)})["job"])
     assert "not trained for free T states" in v["error"]
 
 

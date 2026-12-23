@@ -6,7 +6,7 @@
     weave serve [--port 8765] [--open]
     weave bench [--set fixtures|scale|all] [-o RESULTS]
 
-``weave place`` compiles as the GUI does (``single.compile_safe``): one
+``weave place`` compiles in one go (``single.compile_safe``): one
 order, one board, one pack. The output is the schedule (``lattice-schedule``
 version 5): the volume and its instructions.
 """
@@ -131,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="folder whose board folder holds the board network files (.npz) the page lists "
                    "(default: the repository's models)")
     p.add_argument("--model", metavar="FILE", help="the board network selected at the start: a path, or a "
-                   "file name in the models folder's board folder (default: board-net.npz)")
+                   "file name in the models folder's board folder, trained for free T states (default: free-t.npz)")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("bench", help="compile the benchmark diagrams, check them and report")

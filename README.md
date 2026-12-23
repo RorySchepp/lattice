@@ -78,11 +78,12 @@ slot, and the schedule says which. The choices:
 * **ZX:** partial Clifford (the default), fusion or Clifford.
 * **Order:** greedy, or greedy with random ties (a new seed gives another
   order).
-* **Board:** **Free T states** (the default) or **T factories**, and which
-  trained board network to use. With free T states there is one at every
-  edge tile each step, each S fix is made off the board beside it, and the
-  volume is the board's alone, as TopoLS and SpiderLS count. With factories,
-  they count in the volume and S fixes take room on the board.
+* **Board:** which trained board network to use, of those for free T states.
+
+T states are free: there is one at every edge tile each step, each S fix is
+made off the board beside it, and the volume is the board's alone, as TopoLS
+and SpiderLS count. (`weave place` counts T factories unless given a network
+for free T states, `--model models/board/free-t.npz`.)
 
 The board is drawn as in Litinski's *A Game of Surface Codes*: patches with
 solid (Z) and dashed (X) edges, and a blue rectangle where two are merged. A
@@ -144,7 +145,7 @@ selected at the start.
 weave-frontend circuit.qasm -o diagram.json --check-matrix
 ```
 
-Compile a diagram, as the GUI does, and write the schedule with a viewer page
+Compile a diagram and write the schedule with a viewer page
 and the checks (`--json` prints a summary, `--lli` writes the instructions as
 text):
 

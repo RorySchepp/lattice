@@ -119,7 +119,7 @@ h q[2];
       </div></section>
     <section class="step" data-step="width"><span class="chip" id="chip-width"></span><span class="name" style="line-height:24px">Width</span>
       <div class="prog" id="prog-width"></div></section>
-    <section class="step" data-step="board"><span class="chip" id="chip-board"></span><button class="name" data-open aria-expanded="false">Board</button><select id="t-states" aria-label="T states"><option value="free" title="A T state at every edge tile each step, its S fix made off the board. Volume: the board alone">Free T states</option><option value="factories" title="T factories beside the board, counted in the volume; S fixes on the board">T factories</option></select>
+    <section class="step" data-step="board"><span class="chip" id="chip-board"></span><button class="name" data-open aria-expanded="false">Board</button>
       <div class="prog" id="prog-board"></div><div class="opts">
         <div class="f"><label for="m-path">Network</label><select id="m-path"></select><input type="text" id="m-path-other" hidden placeholder="/path/to/board-net.npz" aria-label="Path of another board network"></div>
       </div></section>
@@ -200,16 +200,9 @@ const modelPath = (id) => {
   if (!p) throw new Error("Enter the path of the other model file.");
   return p;
 };
-// The networks for the T states chosen: each is trained for one kind.
-function networks() {
-  const free = $("t-states").value === "free", fits = (p) => S.free_files.includes(p) === free, files = S.model_files.filter(fits);
-  fillModels("m-path", files, S.model && fits(S.model) ? S.model : files[0]);
-}
-$("t-states").onchange = networks;
 async function refresh() {
   S = { ...S, ...(await api("state")) };
-  if (!$("t-states").dataset.set) { $("t-states").value = S.t_states; $("t-states").dataset.set = 1; }
-  networks();
+  fillModels("m-path", S.model_files, S.model);
   const f = $("fixture");
   if (!f.options.length) {
     f.innerHTML = S.fixtures.map((n) => `<option>${esc(n)}</option>`).join("");
@@ -271,7 +264,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   resetProgress(); $("took").textContent = "";
   const t0 = performance.now();
-  const args = { source: circuitSource(), model: modelPath("m-path"), t_states: $("t-states").value, ...orderArgs(), check: $("auto-check").checked };
+  const args = { source: circuitSource(), model: modelPath("m-path"), ...orderArgs(), check: $("auto-check").checked };
   const { job } = await api("start", args);
   let p;
   for (;;) {
@@ -314,7 +307,7 @@ function drawRuns() {
     const sel = S.selected.includes(r.id);
     return `<li class="${sel ? "sel" : ""}"><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""} aria-label="Show ${esc(r.name)}" title="Show; two side by side">
       <span class="name" data-view="${r.id}" title="${esc(r.name)}">${esc(r.name)}</span><span class="vol" title="Volume">${Number(r.volume).toLocaleString()}</span>
-      <small>${r.width}×${r.height}, ${r.steps} steps${r.free_t ? " · free T" : ""} · ${checkBadge(r)}</small>
+      <small>${r.width}×${r.height}, ${r.steps} steps · ${checkBadge(r)}</small>
       <div class="acts"><button data-check="${r.id}">Check</button><a href="/download/${r.id}.json" tabindex="-1"><button>Save</button></a><a href="/download/${r.id}.lli" tabindex="-1"><button title="Save the instructions as text">Text</button></a><button data-del="${r.id}">Remove</button></div></li>`;
   }).join("");
 }

@@ -55,7 +55,7 @@ There is no factory count to choose: the network learns the
 layout alone.
 
 A network is for one goal. Give the free one its own name; a compile with it
-takes T states as free by itself, and the GUI uses it for **Free T states**.
+takes T states as free by itself, and the GUI, which always does, starts with it.
 The repository's is a small one, trained on 500 circuits:
 
 ```bash
@@ -67,8 +67,8 @@ After a change to the packer the old packs are out of date: start in a new
 folder.
 
 `runs/board-net/test.md` holds the result, ending in **PASS** or **NOT YET**.
-To use the network, copy it to where the GUI looks. The GUI then starts with
-it:
+To use a network that counts factories in `weave place`, copy it over the
+repository's (the GUI takes free T states only: see above):
 
 ```bash
 cp runs/board-net/board-net.npz models/board/
@@ -123,7 +123,7 @@ The compile runs it with numpy alone; PyTorch is for training.
 ## When it passes
 
 With one pack each on the test circuits, its boards' volume is below today's
-picker's (the one the GUI starts with; `--picker` for another) with the whole
+picker's (`models/board/board-net.npz`; `--picker` for another) with the whole
 95% interval below zero, no circuit size (or the structured ones) is worse on
 average, and the volume checker finds nothing.
 

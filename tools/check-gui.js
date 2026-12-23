@@ -65,7 +65,7 @@ async function compile(page, label, setup) {
   await page.selectOption("#source", "c-random");
   const seedW = (await page.locator("#r-s").boundingBox()).width;
   if (seedW < 80) { console.log(`FAIL the circuit's seed box is ${seedW} px wide`); bad++; }
-  for (const id of ["board-kind", "route-kind", "inputs", "w-path"]) {
+  for (const id of ["t-states", "board-kind", "route-kind", "inputs", "w-path"]) {
     if (await page.locator(`#${id}`).count()) { console.log(`FAIL the page still has #${id}`); bad++; }
   }
   await page.selectOption("#source", "c-example");
@@ -79,12 +79,8 @@ async function compile(page, label, setup) {
     if ((await page.locator("#seed-row").isVisible()) !== shown) { console.log(`FAIL order ${value}: the seed should ${shown ? "" : "not "}show`); bad++; }
   }
   bad += await compile(page, "example, the defaults", async () => {});
-  // Free T states first; the factories, with their own network, are a choice away.
-  const runText = () => page.locator("#runs li").first().textContent();
-  if (!/free T/.test(await runText())) { console.log("FAIL the page does not start with free T states"); bad++; }
-  bad += await compile(page, "example, T factories", (p) => p.selectOption("#t-states", "factories"));
-  if (/free T/.test(await runText())) { console.log("FAIL T factories compiled with free T states"); bad++; }
-  await page.selectOption("#t-states", "free");
+  const label = await page.locator("#prog-board").textContent();
+  if (!/T states free/.test(label)) { console.log(`FAIL the board step reads "${label}": not free T states`); bad++; }
   bad += await compile(page, "random circuit, new seed", async (p) => {
     await p.selectOption("#source", "c-random");
     const s0 = await p.inputValue("#r-s");
