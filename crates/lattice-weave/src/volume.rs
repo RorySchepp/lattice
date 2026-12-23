@@ -1,5 +1,4 @@
-//! What a pack takes and gives: its options, the router's learned cell
-//! costs, the packed volume and its JSON.
+//! What a pack takes and gives: its options, the packed volume and its JSON.
 //!
 //! The volume is a grid of cells `(x, y, t)`, `1 <= t <= steps`. Every cell
 //! is a block of lattice-surgery block diagrams: three basis letters (x, y, t
@@ -40,25 +39,6 @@ pub struct PackOptions {
     /// (for tests).
     pub proof_only: bool,
 }
-
-/// The router's learned weights θ: a cell of the built volume costs
-/// `max(0.05, 1 + Σ θᵢ·fᵢ)` over these features, each in `0..=1`:
-/// - height above the oldest layer the search sees, as a share of the
-///   window's built layers;
-/// - in the top built layer (where columns start);
-/// - the tile is a slot; the tile is a T port (else a lane);
-/// - next to a T port tile;
-/// - share of the 4 neighbours in its layer that are owned;
-/// - share of the cells above and below that are owned.
-pub(crate) const ROUTE_COSTS: [f64; 7] = [
-    1.1114575730439646,
-    13.656963275177223,
-    -5.2265050845259555,
-    2.115016470715648,
-    1.2284022944811688,
-    11.903612706144933,
-    4.06818217321073,
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InjKind {

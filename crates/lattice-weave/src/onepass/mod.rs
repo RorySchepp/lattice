@@ -11,7 +11,7 @@
 //! - **close** a spider that owes nothing: what no link needs is cut off.
 //!
 //! Each is one search (`search.rs`) over the built volume and
-//! [`SPARE`] empty layers above it, the layers ranked before any other cost:
+//! [`SPARE`] empty layers above it, the layers ranked before the route's length:
 //! an empty layer is used only when the built volume has no way through.
 //! Operations that fit the built volume go first; when none does, the one
 //! that needs the fewest new layers goes.
@@ -73,7 +73,7 @@ use crate::fresh;
 use crate::volume::{InjKind, Injection, Job, PackOptions, Packed, Region};
 use frames::Flips;
 use grid::Cell;
-use search::{less, Route, Scratch};
+use search::{Route, Scratch};
 
 const NONE: u32 = u32::MAX;
 /// A cell holding a T or S state in its step.
@@ -136,7 +136,6 @@ struct Pack<'a> {
     /// Per tile and face (0..4), the neighbour tile.
     beside: Vec<[u32; 4]>,
     port: Vec<u32>,
-    near_port: Vec<bool>,
     /// Layers of the volume in use, and allocated.
     built: usize,
     cap: usize,
@@ -203,10 +202,6 @@ impl<'a> Pack<'a> {
             b,
             o,
             a,
-            near_port: beside
-                .iter()
-                .map(|s| s.iter().any(|&t| t != NONE && port[t as usize] != NONE))
-                .collect(),
             beside,
             port,
             built: 1,
@@ -351,7 +346,7 @@ impl<'a> Pack<'a> {
             for &t in tasks.iter().filter(|_| !self.o.proof_only) {
                 let extra = best.as_ref().map_or(SPARE, |b| b.0.key.0 as usize);
                 if let Some(r) = self.task_route(t, extra) {
-                    if best.as_ref().is_none_or(|b| less(r.key, b.0.key)) {
+                    if best.as_ref().is_none_or(|b| r.key < b.0.key) {
                         best = Some((r, t));
                     }
                 }
@@ -437,7 +432,7 @@ impl<'a> Pack<'a> {
             let extra = best.as_ref().map_or(SPARE, |b| b.0.key.0 as usize);
             if let Some(r) = self.task_route(t, extra) {
                 near += usize::from(r.key.0 <= 1);
-                if best.as_ref().is_none_or(|b| less(r.key, b.0.key)) {
+                if best.as_ref().is_none_or(|b| r.key < b.0.key) {
                     best = Some((r, t));
                 }
             }

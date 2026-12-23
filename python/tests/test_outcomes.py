@@ -76,7 +76,7 @@ def larger():
     """Larger diagrams, compiled one at a time: S fixes that several results
     decide are rare in small ones."""
     picker = single.load_scorer(models.default())
-    for name in ("bench/diagrams/scale-q8-clifford", "bench/diagrams/scale-q12-clifford",
+    for name in ("bench/diagrams/scale-q8-clifford", "bench/diagrams/scale-q16-clifford",
                  "crates/lattice-weave/tests/fixtures/diagrams/bench20-clifford"):
         d = json.loads((ROOT / f"{name}.json").read_text())
         yield single.compile_safe(d, picker, instructions=False)["schedule"]

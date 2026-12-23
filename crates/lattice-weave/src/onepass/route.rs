@@ -1,6 +1,6 @@
 //! A route for a task: searched, or the one the proof gives.
 
-use super::search::{less, Goal, Route};
+use super::search::{Goal, Route};
 use super::{Pack, Task, NONE, SPARE, UP};
 use crate::board::Tile;
 use crate::fresh;
@@ -23,7 +23,7 @@ impl Pack<'_> {
                         self.flips.assume = free.then_some((ra, x));
                         let r = self.search(&[(v, None)], Goal::Wire(u, w), 0, extra);
                         if let Some(r) = r {
-                            if best.as_ref().is_none_or(|q| less(r.key, q.key)) {
+                            if best.as_ref().is_none_or(|q| r.key < q.key) {
                                 best = Some(r);
                             }
                         }
@@ -161,7 +161,7 @@ impl Pack<'_> {
         let f0 = face(self, start, *cells.first().unwrap_or(&end));
         let last = *cells.last().unwrap_or(&start);
         Ok(Route {
-            key: (0, 0.0),
+            key: (0, 0),
             start: (start, f0),
             // A column's side links have frame 0; a turn goes straight up.
             first: if turn { from } else { 0 },

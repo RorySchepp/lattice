@@ -23,7 +23,7 @@ crates/lattice-weave/     the Rust core
   src/guarantee.rs        the greedy spider order and an order's width
   src/fresh.rs            the route proof
   src/onepass/            the packer: mod (what next), search, route, build, grid, frames
-  src/volume.rs           the packed volume, pack options, the router's learned weights
+  src/volume.rs           the packed volume, pack options
 crates/weave-py/          Python bindings of the core (lattice_weave._core)
 python/lattice_weave/
   single.py               the compile: order, board, one pack
@@ -66,8 +66,8 @@ uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
    many slots, plus one.
 5. **Board**: the board network's choice among every board with one to three
    times the needed slots and 1, 2, 4, 8 or 16 T factories.
-6. **Pack**, once, with a router whose weights were learned. It always finishes
-   on such a board ([`docs/spider-packer.md`](docs/spider-packer.md)).
+6. **Pack**, once, each route the one that adds the fewest steps, then the
+   shortest. It always finishes on such a board ([`docs/spider-packer.md`](docs/spider-packer.md)).
 
 ### Local GUI
 

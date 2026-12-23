@@ -122,7 +122,7 @@ the T's own route and column, and those of the spiders that come before it in
 the flow, up to the step each of them is last measured in.
 
 A search sees the built volume and 10 empty layers above it, and ranks
-routes by new layers first and cell costs second, so a new layer is used
+routes by new layers first and length second, so a new layer is used
 only when nothing below has room. What fits goes first; when nothing does,
 of the waiting operations the cheapest of those that need the fewest new
 layers goes (the first 8 with one, spiders nearest to closing first).
@@ -145,11 +145,6 @@ Fact 1 is checked case by case; 2 and 3 are arguments, tested by
 random orders, half on boards with the fewest slots that hold the order and
 half on twice that, with searched routes and with the proof's routes only
 (`proof_only`).
-
-**Cell costs.** A cell of the built volume costs `max(0.05, 1 + Σ θᵢ·fᵢ)` over
-seven features (each `0..=1`; the first is the cell's height, so a positive
-weight sinks work into old layers). The weights θ were learned; they and their
-features are `ROUTE_COSTS` in `volume.rs`.
 
 ## 6. The route proof
 

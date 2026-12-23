@@ -1,5 +1,5 @@
 //! The route search: Dijkstra over (cell, axis it came in along, frame of
-//! that link), layers above the built volume ranked before any other cost.
+//! that link), layers above the built volume ranked before the route's length.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -7,7 +7,7 @@ use std::collections::BinaryHeap;
 use super::frames::Leg;
 use super::{Pack, NONE};
 use crate::board::Tile;
-use crate::volume::{tc, ROUTE_COSTS};
+use crate::volume::tc;
 
 /// `parent` of a search state that starts at source `x - SRC`.
 const SRC: u32 = 1 << 31;
@@ -27,8 +27,8 @@ pub(super) enum Goal {
 /// A way from an owned cell to a goal.
 #[derive(Clone, Debug)]
 pub(super) struct Route {
-    /// Layers above the built volume, then the cells' cost.
-    pub(super) key: (u32, f64),
+    /// Layers above the built volume, then the number of cells.
+    pub(super) key: (u32, u32),
     /// The owned cell it leaves, and by which face.
     pub(super) start: (u32, u8),
     /// The frame of that first link, seen from the first new cell.
@@ -40,34 +40,16 @@ pub(super) struct Route {
     pub(super) assume: Option<(u32, u8)>,
 }
 
-#[derive(PartialEq)]
-struct Item((u32, f64), u32, u32);
-impl Eq for Item {}
-impl PartialOrd for Item {
-    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(o))
-    }
-}
-impl Ord for Item {
-    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
-        (self.0 .0.cmp(&o.0 .0))
-            .then(self.0 .1.total_cmp(&o.0 .1))
-            .then(self.1.cmp(&o.1))
-            .then(self.2.cmp(&o.2))
-    }
-}
-
-/// Is key `a` smaller: fewer new layers, then less cost?
-pub(super) fn less(a: (u32, f64), b: (u32, f64)) -> bool {
-    a.0 < b.0 || (a.0 == b.0 && a.1 < b.1)
-}
+/// A way in the heap: its key, the state it reaches and where from.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Item((u32, u32), u32, u32);
 
 /// The best way found to a search state (`cell * 6 + axis * 2 + frame`).
 #[derive(Clone, Copy, Default)]
 struct Seen {
     gen: u32,
     parent: u32,
-    dist: (u32, f64),
+    dist: (u32, u32),
 }
 
 /// What a search writes down, kept between searches: an entry counts only
@@ -76,8 +58,6 @@ struct Seen {
 pub(super) struct Scratch {
     gen: u32,
     seen: Vec<Seen>,
-    /// Cell costs.
-    price: Vec<(u32, (u32, f64))>,
     /// Cells the goal can be reached from, frames aside.
     flood: Vec<u32>,
     heap: BinaryHeap<Reverse<Item>>,
@@ -87,7 +67,6 @@ impl Scratch {
     /// Room for `cells` cells.
     pub(super) fn reserve(&mut self, cells: usize) {
         self.seen.resize(6 * cells, Seen::default());
-        self.price.resize(cells, (0, (0, 0.0)));
         self.flood.resize(cells, 0);
     }
 
@@ -98,10 +77,10 @@ impl Scratch {
     }
 
     /// Offer a way into cell `c` through its face from `par`, moving along `f`.
-    fn relax(&mut self, c: u32, f: u8, frame: u8, key: (u32, f64), par: u32) {
+    fn relax(&mut self, c: u32, f: u8, frame: u8, key: (u32, u32), par: u32) {
         let st = c * 6 + u32::from(f / 2) * 2 + u32::from(frame);
         let old = &self.seen[st as usize];
-        if old.gen == self.gen && !less(key, old.dist) || par < SRC && self.on_path(par, c) {
+        if old.gen == self.gen && key >= old.dist || par < SRC && self.on_path(par, c) {
             return;
         }
         self.seen[st as usize] = Seen {
@@ -127,7 +106,7 @@ impl Scratch {
 }
 
 impl Pack<'_> {
-    /// The cheapest route from any cell of `from` to `goal`, using at most
+    /// The shortest route, among those that add the fewest layers, from any cell of `from` to `goal`, using at most
     /// `extra` layers above the built volume; `lead`: the first link is this
     /// wire (the route opens a spider), else a pipe. States of a route are
     /// (cell, axis it came in along, frame of that link).
@@ -183,18 +162,18 @@ impl Pack<'_> {
                         let other = self.leg(n, f ^ 1, uf);
                         if (0..2).any(|x| leg.allows(x) && other.allows(x ^ h)) {
                             starts.push((c, f));
-                            self.scratch.heap.push(Reverse(Item((over(l), 0.0), i, i)));
+                            self.scratch.heap.push(Reverse(Item((over(l), 0), i, i)));
                         }
                         continue;
                     }
                     starts.push((c, f));
                     if meets {
-                        self.scratch.heap.push(Reverse(Item((over(l), 0.0), i, i)));
+                        self.scratch.heap.push(Reverse(Item((over(l), 0), i, i)));
                     }
                     if self.scratch.flood[n as usize] != gen {
                         continue;
                     }
-                    let key = self.cost(n, tmin);
+                    let key = (self.added(n), 1);
                     let h = u8::from(lead == Some(true));
                     for x in (0..2).filter(|&x| leg.allows(x)) {
                         self.scratch.relax(n, f, x ^ h, key, i);
@@ -261,8 +240,7 @@ impl Pack<'_> {
                 if self.scratch.flood[n as usize] != gen {
                     continue;
                 }
-                let k = self.cost(n, tmin);
-                let key = (key.0.max(k.0), key.1 + k.1);
+                let key = (key.0.max(self.added(n)), key.1 + 1);
                 let frame = s ^ tc(axis, f / 2);
                 self.scratch.relax(n, f, frame, key, st);
             }
@@ -332,40 +310,9 @@ impl Pack<'_> {
         }
     }
 
-    fn cost(&mut self, c: u32, tmin: usize) -> (u32, f64) {
-        let gen = self.scratch.gen;
-        let (at, key) = self.scratch.price[c as usize];
-        if at == gen {
-            return key;
-        }
-        let key = self.cost_of(c, tmin);
-        self.scratch.price[c as usize] = (gen, key);
-        key
-    }
-
-    fn cost_of(&self, c: u32, tmin: usize) -> (u32, f64) {
-        let l = self.layer(c);
-        let top = self.built - 1;
-        let xy = c as usize % self.a;
-        let owned = |f: u8| {
-            self.nb(c, f)
-                .is_some_and(|n| self.vol[n as usize].own != NONE)
-        };
-        let b = |x: bool| if x { 1.0 } else { 0.0 };
-        let f = [
-            l.min(top).saturating_sub(tmin) as f64 / top.saturating_sub(tmin).max(1) as f64,
-            b(l == top),
-            b(self.b.tiles[xy] == Tile::Slot),
-            b(self.port[xy] != NONE),
-            b(self.near_port[xy]),
-            (0..4).filter(|&f| owned(f)).count() as f64 / 4.0,
-            (4..6).filter(|&f| owned(f)).count() as f64 / 2.0,
-        ];
-        let x: f64 = ROUTE_COSTS.iter().zip(f).map(|(a, b)| a * b).sum();
-        (
-            (l + 1).saturating_sub(self.built) as u32,
-            (1.0 + x).max(0.05),
-        )
+    /// The layers a cell adds to the built volume.
+    fn added(&self, c: u32) -> u32 {
+        (self.layer(c) + 1).saturating_sub(self.built) as u32
     }
 
     fn window(&self) -> usize {
