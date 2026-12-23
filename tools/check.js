@@ -289,9 +289,31 @@ async function check3d(page, problems) {
     if (r.v3.vox.some((v) => !/^[XZ]{3}$/.test(v.kind) || v.legs.some((l) => { const o = [0, 0, 0]; o[l.d >> 1] = l.d & 1 ? 1 : -1; return l.d < 4 && !r.v3.vox.some((u) => u.x === v.x + o[0] && u.y === v.y + o[1] && u.z === v.z && u.legs.some((k) => k.d === (l.d ^ 1))); }))) bad.push("3D: a pipe has no colour or ends nowhere");
     return bad;
   }));
+  // The graphics card's picture and the one without it show the same sides,
+  // and what is picked at a point is what is drawn there.
+  problems.push(...await page.evaluate(() => {
+    const { S, views } = window.__lattice, r = S.runs[0], v = views[0], bad = [], was = { ...v.cam };
+    if (!card()) return ["3D: no WebGL here to test"];
+    const hue = ([R, G, B, A]) => (A < 200 ? "none" : B > R + 20 ? "blue" : R - B > 90 && G > R * 0.75 ? "yellow" : R > G + 30 ? "red" : Math.max(R, G, B) < 110 ? "line" : "other");
+    for (const yaw of [0.65, 2.4, 4.1, 5.5]) {
+      v.cam.yaw = yaw;
+      const shot = (flat) => { S.flat = flat; draw3d(r, v); const c = v.v3; return c.getContext("2d").getImageData(0, 0, c.width, c.height); };
+      const a = shot(true), b = shot(false), d = a.width / v.v3.clientWidth;
+      let seen = 0, off = 0, miss = 0;
+      for (let i = 0; i < 3000; i++) {
+        const x = Math.floor(a.width * ((i * 0.754877) % 1)), y = Math.floor(a.height * ((i * 0.569841) % 1)), k = 4 * (y * a.width + x), p = hue(a.data.slice(k, k + 4)), q = hue(b.data.slice(k, k + 4));
+        if (!["blue", "red"].includes(p) || !["blue", "red"].includes(q)) continue;
+        seen++; if (p !== q) off++;
+        if (!pick3d(v, x / d, y / d)) miss++;
+      }
+      if (seen < 50 || off > seen * 0.04 || miss > seen * 0.02) bad.push(`3D: turned to ${yaw}, of ${seen} points ${off} differ without the graphics card and ${miss} cannot be picked`);
+    }
+    S.flat = false; Object.assign(v.cam, was); draw3d(r, v);
+    return bad;
+  }));
   const target = await page.evaluate(() => {
-    const view = window.__lattice.views[0], b = view.v3geo[view.v3geo.length - 1], h = hullOf(b), r = view.v3.getBoundingClientRect();
-    return { x: r.left + h.reduce((s, p) => s + p[0], 0) / h.length, y: r.top + h.reduce((s, p) => s + p[1], 0) / h.length, v: b.v.spider };
+    const view = window.__lattice.views[0], r = view.v3.getBoundingClientRect(), b = view.v3geo.find((b) => !b.had && pick3d(view, ...view.v3spot(b)) === b), [x, y] = view.v3spot(b);
+    return { x: r.left + x, y: r.top + y, v: b.v.spider };
   });
   await page.mouse.click(target.x, target.y);
   await drawn(page);
