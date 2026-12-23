@@ -54,7 +54,7 @@ async function checkLayers(page, problems) {
       const ink = () => page.evaluate((k) => {
         const cv = document.querySelector(`canvas[data-k="${k}"]`), d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
         let n = 0;
-        for (let i = 0; i < d.length; i += 4) if (d[i] === 0xb0 && d[i + 1] === 0x20 && d[i + 2] === 0x7a) n++;
+        for (let i = 0; i < d.length; i += 4) if ((d[i] === 0xb0 && d[i + 1] === 0x20 && d[i + 2] === 0x7a) || (d[i] === 0xe0 && d[i + 1] === 0x7b && d[i + 2] === 0)) n++;
         return n;
       }, tab);
       if (!await ink()) problems.push(`step ${fixStep}'s corrections are not drawn on the ${tab}`);
@@ -85,6 +85,13 @@ async function checkLayers(page, problems) {
     want(await set("zxts", false), { order: 0, s: 0, pauli }, "no T and S");
     want(await set("zxpauli", false), { order: 0, s: 0, pauli: 0 }, "no Paulis");
     await set("zxorder", true); await set("zxts", true); await set("zxpauli", true);
+    // gflow's order holds: none of its pairs is corrected or finished backwards.
+    const outs = new Set(r.sch.diagram.outputs.map((x) => x.spider));
+    r.sch.diagram.corr.forEach((c, a) => { for (const b of [...c, ...r.sch.diagram.odd_corr[a]]) if (a !== b && !outs.has(b) && r.lastStep[a] > r.lastStep[b]) bad.push(`gflow has spider ${a} before ${b}, but it finishes later`); });
+    r.wires.forEach(([a, b], i) => { const d = r.wireDir[i]; if (d && r.isGflow(...(d > 0 ? [b, a] : [a, b]))) bad.push(`wire ${i} points against gflow`); });
+    await set("zxwhen", "all");
+    if (v.diagWires.some((w) => !/ @ step \d+/.test(w.text))) bad.push("ZX tab: a result's wire does not name its step");
+    if (r.flows.some((f) => f.from !== f.to) && !v.diagWires.length) bad.push("ZX tab: no result's wire can be pointed at");
     if (r.flows.length) {
       const u = S.spider = r.flows[0].to; render(); await frame();
       const own = r.flows.filter((f) => f.from === u || f.to === u);

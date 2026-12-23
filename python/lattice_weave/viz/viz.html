@@ -20,7 +20,7 @@
   /* roles in 3D */
   --r-patch: #e6cf8f; --r-wire: #6fa9cf; --r-t: #dd7a40; --r-s: #1fab8e; --r-in: #6d55c8; --r-out: #1b1d22;
   --zx-h: #2f80ed; --use: #8fa9cc;
-  --select: #c62f2f; --fault: #c2410c; --corr: #b0207a; --closed: #a7abb2; --open: #2459a6; --good: #2e9e6b;
+  --select: #c62f2f; --fault: #c2410c; --corr: #b0207a; --corr-own: #e07b00; --closed: #a7abb2; --open: #2459a6; --good: #2e9e6b;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -226,6 +226,12 @@ function buildRun(name, sch, findings) {
     if (outs.has(a) !== outs.has(b)) return outs.has(b) ? 1 : -1;
     return Math.sign(lastStep[b] - lastStep[a]) || Math.sign((rank.get(b) ?? b) - (rank.get(a) ?? a));
   });
+  // gflow: a result of the first spider may be corrected on the second, so
+  // the second must finish later.
+  const gflow = new Set();
+  (d.corr || []).forEach((c, v) => { for (const w of [...c, ...((d.odd_corr || [])[v] || [])]) if (w !== v) gflow.add(v + "," + w); });
+  run.isGflow = (a, b) => gflow.has(a + "," + b);
+  run.wireGflow = wires.map(([a, b], i) => (run.wireDir[i] < 0 ? run.isGflow(b, a) : run.isGflow(a, b)));
   run.layout = layoutDiagram(run, d);
   run.circuit = d.source && d.source.qasm ? parseQasm(d.source.qasm) : null;
   return run;
@@ -296,7 +302,7 @@ function arrow(g, x0, y0, x1, y1, cut, dash) {
   g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(mx, my, ex, ey); g.stroke();
   g.setLineDash([]);
   g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex - h * Math.cos(t - 0.45), ey - h * Math.sin(t - 0.45)); g.lineTo(ex - h * Math.cos(t + 0.45), ey - h * Math.sin(t + 0.45)); g.closePath(); g.fill();
-  return [0.64 * bx + 0.32 * mx + 0.04 * ex, 0.64 * by + 0.32 * my + 0.04 * ey]; // a fifth of the way, for a label
+  return (u) => [bx * (1 - u) ** 2 + 2 * mx * u * (1 - u) + ex * u * u, by * (1 - u) ** 2 + 2 * my * u * (1 - u) + ey * u * u]; // the point a share u along
 }
 // What the ZX tab shows of the results: the chosen steps, the picked
 // correction, the selected spider's own.
@@ -311,6 +317,19 @@ function shownFlows(r, view) {
   });
 }
 const xorText = (ids, most = Infinity) => ids.length > most ? `${ids.slice(0, most - 1).join("⊕")}⊕… (${ids.length})` : ids.join("⊕");
+// "m7, m9 @ step 8": results with the step each is measured in.
+function stepNames(fs, most = Infinity) {
+  const by = new Map();
+  for (const f of fs.slice(0, most)) { if (!by.has(f.step)) by.set(f.step, []); by.get(f.step).push(f.id); }
+  return [...by].map(([s, ids]) => `${ids.join(", ")} @ step ${s}`).join("; ") + (fs.length > most ? ` (+${fs.length - most} more)` : "");
+}
+// The classical wire under the pointer in the ZX tab.
+function flowHit(view, e) {
+  const rect = view.diagram.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  let best = null, bd = 36;
+  for (const w of view.diagWires || []) for (let u = 0; u <= 1; u += 0.02) { const p = w.curve(u), d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < bd) { bd = d; best = w; } }
+  return best;
+}
 const pauliExp = (f) => f.id + (f.given ? `·(${f.given.replaceAll("^", "⊕")})` : "");
 // Text with exponents: [text, level] pairs, each level smaller and higher.
 function powerText(g, x, y, parts, size, col, right) {
@@ -321,9 +340,9 @@ function powerText(g, x, y, parts, size, col, right) {
   if (right) x -= w;
   x = Math.max(2, Math.min(x, g.canvas.clientWidth - w - 2));
   const at = [];
-  for (const [t, l] of parts) { g.font = font(l); at.push([t, l, x]); x += g.measureText(t).width; }
+  for (const [t, l, c] of parts) { g.font = font(l); at.push([t, l, x, c]); x += g.measureText(t).width; }
   for (const [t, l, u] of at) { g.font = font(l); g.strokeText(t, u, y - l * size * 0.36); }
-  for (const [t, l, u] of at) { g.font = font(l); g.fillText(t, u, y - l * size * 0.36); }
+  for (const [t, l, u, c] of at) { g.font = font(l); g.fillStyle = c || col; g.fillText(t, u, y - l * size * 0.36); }
 }
 
 function parseQasm(text) {
@@ -552,13 +571,13 @@ function drawBoard(r, view) {
   const mid = (b) => [(b[0] + 0.5) * ts, (b[1] + 0.5) * ts], one = S.fix && S.fix.run === view.ri;
   for (const x of shownFixes(r, view.ri)) {
     const ends = new Map();
-    for (const p of x.paulis || []) if (p.spider !== x.spider) { const k = p.block[0] + "," + p.block[1]; ends.set(k, { b: p.block, t: (ends.get(k)?.t || "") + p.pauli }); }
+    for (const p of x.paulis || []) if (p.spider !== x.spider) { const k = p.block[0] + "," + p.block[1]; ends.set(k, { b: p.block, own: !r.isGflow(x.spider, p.spider), t: (ends.get(k)?.t || "") + p.pauli }); }
     for (const e of ends.values()) {
+      g.strokeStyle = g.fillStyle = css(e.own ? "--corr-own" : "--corr");
       arrow(g, ...mid(x.block), ...mid(e.b), ts * 0.3, false);
       if (one && ts >= 13) text([...new Set(e.t)].join(""), mid(e.b)[0] + ts * 0.32, mid(e.b)[1] - ts * 0.3, 0.27, true);
-      g.fillStyle = css("--corr");
     }
-    if (x.fix) for (const m of x.from) if (m.spider !== x.spider) arrow(g, ...mid(m.block), ...mid(x.block), ts * 0.3, true);
+    if (x.fix) for (const m of x.from) if (m.spider !== x.spider) { g.strokeStyle = g.fillStyle = css(r.isGflow(m.spider, x.spider) ? "--corr" : "--corr-own"); arrow(g, ...mid(m.block), ...mid(x.block), ts * 0.3, true); }
   }
   if (S.tile && S.tile.run === view.ri) { g.strokeStyle = sel; g.lineWidth = 1; g.strokeRect(X(S.tile.t) + 0.5, Y(S.tile.t) + 0.5, ts - 1, ts - 1); }
   g.restore();
@@ -597,7 +616,7 @@ const tileName = (r, h) => `Tile ${h.x}, ${h.y} · ${{ S: "slot", ".": "lane", "
 
 function drawDiagram(r, view) {
   const cv = view.diagram, w = cv.parentElement.clientWidth;
-  const h = Math.max(320, innerHeight - 160);
+  const h = Math.max(320, innerHeight - 190);
   const g = setupCanvas(cv, w, h);
   // Boundary nodes sit at the left and right edges, spiders between them.
   const m = 32, bw = 34, L = r.layout;
@@ -613,10 +632,12 @@ function drawDiagram(r, view) {
   // Wires: a Hadamard one blue, dashed until it is made; with the order
   // shown, a head points to the end that finishes later.
   const order = view.zxorder.checked, count = { order: 0, s: 0, pauli: 0 };
-  const head = (x0, y0, x1, y1, h) => {
+  const head = (x0, y0, x1, y1, h, filled = true) => {
     const t = Math.atan2(y1 - y0, x1 - x0), px = x0 + (x1 - x0) * 0.58, py = y0 + (y1 - y0) * 0.58;
     g.setLineDash([]); g.fillStyle = g.strokeStyle;
-    g.beginPath(); g.moveTo(px, py); g.lineTo(px - h * Math.cos(t - 0.45), py - h * Math.sin(t - 0.45)); g.lineTo(px - h * Math.cos(t + 0.45), py - h * Math.sin(t + 0.45)); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(px, py); g.lineTo(px - h * Math.cos(t - 0.45), py - h * Math.sin(t - 0.45)); g.lineTo(px - h * Math.cos(t + 0.45), py - h * Math.sin(t + 0.45)); g.closePath();
+    if (filled) g.fill();
+    else { g.fillStyle = css("--surface-1"); g.globalAlpha = Math.max(0.5, g.globalAlpha); g.fill(); g.lineWidth = 1; g.stroke(); }
     count.order++;
   };
   for (let i = 0; i < r.wires.length; i++) {
@@ -630,7 +651,7 @@ function drawDiagram(r, view) {
     g.setLineDash(done ? [] : [3, 3]);
     g.beginPath(); g.moveTo(X(a), Y(a)); g.lineTo(X(b), Y(b)); g.stroke();
     const dir = r.wireDir[i], [u, v] = dir < 0 ? [b, a] : [a, b];
-    if (order && dir) head(X(u), Y(u), X(v), Y(v), sel || now ? 9 : 6);
+    if (order && dir) head(X(u), Y(u), X(v), Y(v), sel || now ? 10 : 7, r.wireGflow[i]);
   }
   g.setLineDash([]); g.globalAlpha = 1;
   // Boundary wires and nodes: inputs on the left, outputs on the right, in black.
@@ -675,19 +696,26 @@ function drawDiagram(r, view) {
   for (const f of flows) {
     count[f.kind]++;
     const k = `${f.kind},${f.from},${f.to}`;
-    if (!pairs.has(k)) pairs.set(k, { ...f, ids: new Set() });
-    pairs.get(k).ids.add(f.id);
+    if (!pairs.has(k)) pairs.set(k, { ...f, ids: new Map() });
+    pairs.get(k).ids.set(f.id, f);
     if (f.kind === "s") fixes.add(f.to);
     else { if (!at.has(f.to)) at.set(f.to, []); at.get(f.to).push(f); }
   }
-  const names = [];
+  // Each wire is named by its results and the step they are measured in.
+  // Magenta: gflow has the target correct the source; orange: it has not.
+  const names = [], named = pairs.size <= 60;
+  view.diagWires = [];
   for (const p of pairs.values()) {
-    g.strokeStyle = g.fillStyle = corr;
+    const col = p.from === p.to || r.isGflow(p.from, p.to) ? corr : css("--corr-own"), fs = [...p.ids.values()];
+    g.strokeStyle = g.fillStyle = col;
     if (p.from === p.to) { g.setLineDash([3, 2]); g.beginPath(); g.moveTo(X(p.to) + rad * 0.8, Y(p.to) - rad * 0.8); g.lineTo(sx(p.to) - sr * 0.7, sy(p.to) + sr * 0.7); g.stroke(); g.setLineDash([]); continue; }
-    const m = arrow(g, X(p.from), Y(p.from), p.kind === "s" ? sx(p.to) : X(p.to), p.kind === "s" ? sy(p.to) : Y(p.to), p.kind === "s" ? sr + 2 : rad + 4, p.kind === "s");
-    if (m && few) names.push([m, [...p.ids]]);
+    const curve = arrow(g, X(p.from), Y(p.from), p.kind === "s" ? sx(p.to) : X(p.to), p.kind === "s" ? sy(p.to) : Y(p.to), p.kind === "s" ? sr + 2 : rad + 4, p.kind === "s");
+    if (!curve) continue;
+    const text = stepNames(fs);
+    view.diagWires.push({ curve, text: `spider ${p.from} to ${p.to}: ${text}\n` + (p.kind === "s" ? `decides its S fix${p.fixStep ? ` in step ${p.fixStep}` : ""}` : [...new Set(fs.map((f) => f.pauli))].join(", ") + " correction") + (r.isGflow(p.from, p.to) ? "\nin gflow's correction set" : "\nnot in gflow's correction set") });
+    if (named) names.push([curve(0.3), stepNames(fs, few ? 3 : 1), col]);
   }
-  for (const [m, ids] of names) powerText(g, m[0], m[1], [[ids.length > 3 ? `${ids.slice(0, 2).join(", ")}, … (${ids.length})` : ids.join(", "), 0]], 10, corr);
+  for (const [m, t, col] of names) powerText(g, m[0], m[1], [[t, 0]], few ? 10 : 9, col);
   // T to the (-1)^m, and its fix, S to the m, beside the spider.
   for (const v of fixes) {
     const e = xorText(r.turned.get(v).map((x) => x.id), S.spider === v ? Infinity : 3);
@@ -699,7 +727,7 @@ function drawDiagram(r, view) {
     }
   }
   if (few || S.spider != null) for (const [v, fs] of at) {
-    const most = S.spider === v ? 12 : 3, parts = fs.slice(0, most).flatMap((f) => [[(f === fs[0] ? "" : " ") + f.pauli, 0], [pauliExp(f), 1]]);
+    const most = S.spider === v ? 12 : 3, parts = fs.slice(0, most).flatMap((f) => { const c = r.isGflow(f.from, v) ? corr : css("--corr-own"); return [[(f === fs[0] ? "" : " ") + f.pauli, 0, c], [pauliExp(f), 1, c]]; });
     if (fs.length > most) parts.push([` +${fs.length - most}`, 0]);
     powerText(g, X(v) + rad + 4, Y(v) + rad + 9, parts, 11, corr);
   }
@@ -1219,7 +1247,7 @@ function buildViews() {
       <div class="centre">
       <div data-pane="board">
         <div class="card"><h2>Board <span class="muted"><span data-k="bstep"></span></span></h2><div class="scroll"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch</span><span><i class="sw" style="background:var(--b-brief)"></i>this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge</span><span><i class="sw line" style="background:var(--corr)"></i>correction on another spider (dashed: decides its S fix)</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>magic state port</span></div></div>
+          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch</span><span><i class="sw" style="background:var(--b-brief)"></i>this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge</span><span><i class="sw line" style="background:var(--corr)"></i>correction on another spider, by gflow (dashed: decides its S fix)</span><span><i class="sw line" style="background:var(--corr-own)"></i>the same, not by gflow</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>magic state port</span></div></div>
         <div class="card"><h2>Spacetime <span class="muted" data-k="sthead"></span></h2><div><canvas data-k="st" aria-label="Tile use over time"></canvas></div></div>
         <div class="card"><h2>Tiles in use <span class="muted" data-k="usehead"></span></h2><div><canvas data-k="use" aria-label="Number of tiles in use in each step"></canvas></div></div>
       </div>
@@ -1232,12 +1260,12 @@ function buildViews() {
         <button data-k="reset">Reset view</button></div>
         <div><canvas class="v3" data-k="v3" aria-label="The volume in 3D"></canvas></div><div class="legend" data-k="v3legend"></div></div>
       <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires</span></h2>
-        <div class="bar3"><label title="An arrowhead on each wire, to the spider that finishes later"><input type="checkbox" data-k="zxorder" checked> Order</label>
+        <div class="bar3"><label title="An arrowhead on each wire, from the spider that finishes first to the one that finishes later. Filled: gflow needs this order."><input type="checkbox" data-k="zxorder" checked> Order</label>
         <span data-k="zxres" class="bar3" style="margin:0"><label title="Which measurement results turn a T around, and the S they decide"><input type="checkbox" data-k="zxts" checked> T and S by measurement results</label>
         <label title="Paulis a measurement result decides on another spider"><input type="checkbox" data-k="zxpauli" checked> Pauli corrections</label>
         <label>Results of <select data-k="zxwhen"><option value="step">this step</option><option value="past">steps up to this one</option><option value="all">all steps</option></select></label></span></div>
         <div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
-        <div class="legend"><span>${dot("var(--text-primary)")}input, output</span><span>${dot("var(--surface-1)", "border:1px solid var(--text-secondary)")}not started</span><span>${dot("var(--open)")}started</span><span>${dot("var(--closed)")}ended</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span>dashed: not made yet</span><span>ring: in this step</span><span><i class="sw line" style="background:var(--corr)"></i>measurement result, to a Pauli on another spider (dashed: to an S fix)</span></div></div>
+        <div class="legend"><span>${dot("var(--text-primary)")}input, output</span><span>${dot("var(--surface-1)", "border:1px solid var(--text-secondary)")}not started</span><span>${dot("var(--open)")}started</span><span>${dot("var(--closed)")}ended</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span>dashed: not made yet</span><span>ring: in this step</span><span><svg width="10" height="9" viewBox="0 0 10 9"><path d="M1 1v7l8-3.5z" fill="var(--zx-h)" stroke="var(--zx-h)"/></svg>arrow on a wire: from the spider that finishes first, as gflow needs</span><span><svg width="10" height="9" viewBox="0 0 10 9"><path d="M1 1v7l8-3.5z" fill="none" stroke="var(--zx-h)"/></svg>finishes first in this schedule, not needed by gflow</span><span><i class="sw line" style="background:var(--corr)"></i>measurement result to a spider in its gflow correction set</span><span><i class="sw line" style="background:var(--corr-own)"></i>to another spider, still in use at that step</span><span>to an S fix: dashed</span></div></div>
       <div data-pane="circuit" class="card"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div class="scroll"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
         <div class="legend" data-k="circlegend"></div></div>
       </div>
@@ -1266,7 +1294,7 @@ function wireView(r, view) {
   view.board.addEventListener("mousemove", (e) => { const h = boardHit(r, view, e); showTip(e, h && boardTip(r, h)); $("foot-tile").textContent = h ? tileName(r, h) : ""; });
   view.board.addEventListener("mouseleave", () => { hideTip(); $("foot-tile").textContent = ""; });
   view.board.addEventListener("click", (e) => { const h = boardHit(r, view, e); if (h) pick(h.t, h.spider); });
-  view.diagram.addEventListener("mousemove", (e) => { const v = diagramHit(r, view, e); showTip(e, v != null && spiderTip(r, v)); });
+  view.diagram.addEventListener("mousemove", (e) => { const v = diagramHit(r, view, e); showTip(e, v != null ? spiderTip(r, v) : flowHit(view, e)?.text); });
   view.diagram.addEventListener("mouseleave", hideTip);
   view.diagram.addEventListener("click", (e) => { S.tile = null; S.spider = diagramHit(r, view, e); render(); });
   view.circuit.addEventListener("mousemove", (e) => { const gt = circuitHit(r, view, e); showTip(e, gt && `${gt.name}${gt.param ? "(" + gt.param + ")" : ""} on ${gt.qubits.map((q) => "q" + q).join(", ")}`); });
