@@ -195,3 +195,11 @@ def test_the_matrix_check_ignores_scale_and_sees_a_wrong_phase():
     for s in d["spiders"][::7]:
         wrong = {**d, "spiders": [{**x, "k": (x["k"] + (x is s)) % 8} for x in d["spiders"]]}
         assert not f.matches_circuit(wrong, c)
+
+
+def test_spiders_have_a_place_to_be_drawn():
+    """Each spider keeps the place PyZX has it in: on a qubit's line, none on another."""
+    for level in f.LEVELS:
+        d = f.circuit_to_diagram(f.random_clifford_t(4, 60, 3), level)
+        at = [(s["row"], s["qubit"]) for s in d["spiders"]]
+        assert len(set(at)) == len(at) and all(0 <= q <= 3 for _, q in at)

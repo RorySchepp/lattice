@@ -14,7 +14,7 @@ green spiders, Hadamard wires between spiders, and an XY-plane gflow.
   "level": "partial-clifford",
   "source": {"name": "qft4", "qubits": 4, "gates": 31, "t_count": 12, "qasm": "OPENQASM 2.0;\n..."},
   "stats": {"spiders": 20, "wires": 27, "t_spiders": 12, "s_spiders": 2, "inputs": 4, "outputs": 4},
-  "spiders": [{"id": 0, "k": 1}, ...],
+  "spiders": [{"id": 0, "k": 1, "row": 3.0, "qubit": 0.0}, ...],
   "wires": [{"id": 0, "a": 0, "b": 3, "hadamard": true}, ...],
   "inputs":  [{"qubit": 0, "spider": 0, "hadamard": false}, ...],
   "outputs": [{"qubit": 0, "spider": 17, "hadamard": true}, ...],
@@ -27,6 +27,7 @@ green spiders, Hadamard wires between spiders, and an XY-plane gflow.
 | Field | Meaning |
 |---|---|
 | `spiders[i].k` | Phase `k·π/4`, `k` in 0..7. Odd: one T piece. 2 or 6: one S piece. 0 or 4: nothing. |
+| `spiders[i].row`, `.qubit` | Where PyZX places the spider: how far along the circuit, and on which qubit's line. Only for drawing; may be missing. |
 | `wires` | Wires between spiders, `a < b`, no parallel wires. Always Hadamard in graph-like form. |
 | `inputs`, `outputs` | One per qubit, in qubit order. `hadamard` is whether the boundary wire carries a Hadamard (touched on the rough edge). A spider can carry several boundary wires. |
 | `order` | The flow's total order. Spider ids are assigned in this order, so it is always `0..n-1`. |

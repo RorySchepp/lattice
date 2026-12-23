@@ -89,9 +89,11 @@ Click a step's name for its other settings. In the 3D tab, **ZX diagram** makes
 the blocks see-through and draws the diagram inside them: spiders as nodes,
 their cells as lines, and each wire and T or S state where it is made.
 
-The ZX tab shows the ZX diagram itself: green spiders with their phases, blue
-Hadamard wires, inputs down the left and outputs down the right. The spiders are
-placed to have few crossings and room around each. Click one to see its wires.
+The ZX tab shows the ZX diagram itself, drawn as PyZX draws one: green spiders
+with their phases, each on the line of the qubit it comes from and in the
+order of the circuit, inputs on the left and outputs on the right, and Hadamard
+wires in blue. A wire that would run behind a spider bends round it. Point at a
+spider to see its wires, or click it to keep them.
 
 The Steps tab draws the whole schedule as one ZX diagram in time: step 1, its
 corrections, step 2, and so on. A spider is a row of nodes joined by plain

@@ -68,6 +68,7 @@ async function checkLayers(page, problems) {
   // outputs down the right in the order of the qubits; no two in one place, no
   // spider at an end; the same at every step.
   await openTab(page, "diagram");
+  await page.evaluate(() => document.fonts.ready); await drawn(page);
   problems.push(...await page.evaluate(async () => {
     const { S, render, views } = window.__lattice, r = S.runs[0], v = views[0], d = r.sch.diagram, L = r.zx, P = v.diagPos, bad = [];
     const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
@@ -77,12 +78,13 @@ async function checkLayers(page, problems) {
     const end = L.ends.map((e, i) => ({ ...e, x: L.x[r.n + i], y: L.y[r.n + i] }));
     for (const out of [false, true]) {
       const col = end.filter((e) => e.out === out).sort((a, b) => a.q - b.q);
-      if (col.some((e, i) => e.x !== (out ? L.W : 0) || (i && e.y <= col[i - 1].y))) bad.push(`ZX tab: the ${out ? "outputs" : "inputs"} are not in a column in order`);
+      if (col.some((e, i) => e.x !== (out ? L.cols : -1) || (i && e.y <= col[i - 1].y))) bad.push(`ZX tab: the ${out ? "outputs" : "inputs"} are not in a column in order`);
     }
     for (let a = 0; a < r.n; a++) {
-      if (!(L.x[a] > 0 && L.x[a] < L.W && L.y[a] >= 0 && L.y[a] <= 1)) bad.push(`ZX tab: spider ${a} is not between the ends`);
-      for (let b = 0; b < a; b++) if (Math.hypot(P.X(a) - P.X(b), P.Y(a) - P.Y(b)) < 1.5 * P.rad) bad.push(`ZX tab: spiders ${a} and ${b} overlap`);
+      if (!(L.x[a] >= 0 && L.x[a] < L.cols && L.y[a] >= 0 && L.y[a] <= L.rows - 1)) bad.push(`ZX tab: spider ${a} is not between the ends`);
+      for (let b = 0; b < a; b++) if (Math.hypot(P.X(a) - P.X(b), P.Y(a) - P.Y(b)) < 2 * P.rad) bad.push(`ZX tab: spiders ${a} and ${b} overlap`);
     }
+    render(); await frame();
     const cv = v.diagram, was = cv.toDataURL(), step = S.step; S.step = S.maxStep; render(); await frame();
     if (cv.toDataURL() !== was) bad.push("ZX tab: changes with the step");
     S.step = step; render(); await frame();
@@ -179,9 +181,9 @@ async function checkLayers(page, problems) {
   if (sel && !(sel.txt.includes(`Spider ${sel.spider}`) && sel.txt.includes(`Tile (${sel.x}, ${sel.y})`))) problems.push("selection panel does not follow the selection");
   // Click the spider in the diagram with most room around it.
   await page.locator('canvas[data-k="diagram"]').first().evaluate((el) => el.scrollIntoView({ block: "center" }));
-  const target = await page.evaluate(() => {
-    const { S, views } = window.__lattice, r = S.runs[0], P = views[0].diagPos;
-    const rect = document.querySelector('canvas[data-k="diagram"]').getBoundingClientRect();
+  const target = await page.evaluate(async () => {
+    const { S, views } = window.__lattice, r = S.runs[0], P = { X: (v) => views[0].diagPos.X(v), Y: (v) => views[0].diagPos.Y(v) };
+    const cv = document.querySelector('canvas[data-k="diagram"]'); let rect = cv.getBoundingClientRect();
     const X = (v) => rect.left + P.X(v), Y = (v) => rect.top + P.Y(v);
     let best = 0, room = -1;
     for (let v = 0; v < r.n; v++) {
@@ -189,6 +191,9 @@ async function checkLayers(page, problems) {
       for (let u = 0; u < r.n; u++) if (u !== v) near = Math.min(near, Math.hypot(X(u) - X(v), Y(u) - Y(v)));
       if (near > room) { room = near; best = v; }
     }
+    // Scrolled to, as a large diagram does not fit.
+    const box = cv.closest(".zx-box"); box.scrollLeft += P.X(best) - box.clientWidth / 2; box.scrollTop += P.Y(best) - box.clientHeight / 2;
+    await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))); rect = cv.getBoundingClientRect();
     return { v: best, x: X(best), y: Y(best) };
   });
   await page.mouse.click(target.x, target.y);

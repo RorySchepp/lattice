@@ -233,7 +233,9 @@ def extract(g: zx.Graph, flow: tuple[dict, dict]) -> dict[str, Any]:
     diagram = {
         "format": FORMAT,
         "version": VERSION,
-        "spiders": [{"id": i, "k": _phase_k(g.phase(v))} for i, v in enumerate(order)],
+        # row and qubit: where PyZX has the spider in the circuit, for drawing only.
+        "spiders": [{"id": i, "k": _phase_k(g.phase(v)), "row": float(g.row(v)), "qubit": float(g.qubit(v))}
+                    for i, v in enumerate(order)],
         "wires": [{"id": j, "a": a, "b": b, "hadamard": True} for j, (a, b) in enumerate(wires)],
         "inputs": [{"qubit": q, "spider": idx[v], "hadamard": h} for q, v, h in ins],
         "outputs": [{"qubit": q, "spider": idx[v], "hadamard": h} for q, v, h in outs],
