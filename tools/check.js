@@ -94,6 +94,8 @@ async function checkLayers(page, problems) {
       r.factories.forEach((f, i) => {
         const p = v.ports[i], W = v.ox + r.W * v.ts, H = v.oy + r.H * v.ts, x = p.x + p.w / 2, y = p.y + p.h / 2;
         if (x > v.ox && x < W && y > v.oy && y < H) bad.push(`board: T port ${i} is on the board`);
+        const [px, py] = [f.pos % r.W + 0.5, Math.floor(f.pos / r.W) + 0.5], [qx, qy] = [(p.x + p.w / 2 - v.ox) / v.ts, (p.y + p.h / 2 - v.oy) / v.ts];
+        if (taken.has(f.pos) && at((px + qx) / 2, (py + qy) / 2) !== col["--b-merge"]) bad.push(`board, step ${s}: the state of T port ${i} is not merged with its ancilla`);
         const want = taken.has(f.pos) ? "--b-brief" : r.layers[s].has(f.pos) || r.inj[s].some((q) => q.from === f.pos) ? null : "--b-board";
         if (want && at((f.pos % r.W) + 0.3, Math.floor(f.pos / r.W) + 0.3) !== col[want]) bad.push(`board, step ${s}: the tile of T port ${i} is not drawn as ${want}`);
       });

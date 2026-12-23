@@ -651,12 +651,11 @@ function drawBoard(r, view) {
   const cv = view.board, W = r.W, H = r.H, below = 18;
   // Tiles and insets fall on whole screen pixels, or joined tiles show a hairline.
   const dpr = window.devicePixelRatio || 1, snap = (x, f = Math.round) => Math.max(1, f(x * dpr)) / dpr;
-  // The side of the board a port is on, and room for the ports outside it.
-  const outer = (t) => (t % W === 0 ? 1 : t % W === W - 1 ? 0 : t < W ? 3 : 2), has = [0, 1, 2, 3].map((s) => r.factories.some((f) => outer(f.pos) === s));
-  const depth = snap(Math.max(15, Math.min(34, (cv.parentElement.clientWidth / W) * 0.45))), pad = has.map((h) => (h ? depth + 3 : 0));
-  const ox = snap(26 + pad[1]), oy = snap(2 + pad[3]);
-  const fitW = (cv.parentElement.clientWidth - ox - pad[0] - 4) / W, fitH = Math.max(240, innerHeight * 0.5) / H;
+  // The side of the board a port is on, and room for a tile there outside it.
+  const outer = (t) => (t % W === 0 ? 1 : t % W === W - 1 ? 0 : t < W ? 3 : 2), has = [0, 1, 2, 3].map((s) => +r.factories.some((f) => outer(f.pos) === s));
+  const fitW = (cv.parentElement.clientWidth - 36) / (W + has[0] + has[1]), fitH = Math.max(240, innerHeight * 0.5) / (H + has[2] + has[3]);
   const ts = snap(Math.max(6, Math.min(104, fitW, Math.max(fitH, 15))), Math.floor), o = snap(Math.max(ts * 0.07, Math.min(2, ts * 0.14))); // small tiles too leave room for a merge's colour
+  const pad = has.map((h) => h * ts), ox = snap(26) + pad[1], oy = snap(2) + pad[3];
   const step = S.step, g = setupCanvas(cv, ox + ts * W + pad[0] + 4, oy + ts * H + pad[2] + below);
   Object.assign(view, { ts, ox, oy });
   const ink = css("--b-ink"), patch = css("--b-patch"), brief = css("--b-brief"), merge = css("--b-merge"), muted = css("--text-secondary"), sel = css("--select");
@@ -767,21 +766,20 @@ function drawBoard(r, view) {
   if (S.tile && S.tile.run === view.ri) { g.strokeStyle = sel; g.lineWidth = 1; g.strokeRect(X(S.tile.t) + 0.5, Y(S.tile.t) + 0.5, ts - 1, ts - 1); }
   g.restore();
   g.strokeStyle = ink; g.lineWidth = Math.max(1.5, lw * 0.8); roundRect(g, 0, 0, W * ts, H * ts, Math.min(6, ts * 0.2)); g.stroke();
-  // The T ports outside, each with the steps until its state is ready, and
-  // merged with the ancilla that takes it.
+  // The T ports, each a tile in a box outside: its state is a cell like any
+  // other, with a Z edge to the board, and is merged with the ancilla that takes
+  // it. Until there is one, the steps to wait.
   view.ports = r.factories.map((f, i) => {
-    const s = outer(f.pos), w = f.wait[Math.min(step, r.N + 1)] ?? f.period, taken = way.has(f.pos), up = s < 2;
-    const x = s === 1 ? -depth : s === 0 ? W * ts : X(f.pos) + o, y = s === 3 ? -depth : s === 2 ? H * ts : Y(f.pos) + o, pw = up ? depth : ts - 2 * o, ph = up ? ts - 2 * o : depth;
-    g.fillStyle = css("--b-magic"); g.fillRect(x, y, pw, ph);
-    g.strokeStyle = ink; g.lineWidth = Math.max(1, lw * 0.6); g.strokeRect(x, y, pw, ph);
-    if (taken) { const e = Math.max(o * 1.6, 2); g.fillStyle = merge; up ? g.fillRect((s === 1 ? 0 : W * ts) - e, y, 2 * e, ph) : g.fillRect(x, (s === 3 ? 0 : H * ts) - e, pw, 2 * e); }
-    g.fillStyle = ink; g.globalAlpha = w ? 0.6 : 1; g.textAlign = "center"; g.textBaseline = "middle";
-    const off = taken ? Math.max(o * 1.6, 2) / 2 : 0, cx = x + pw / 2 + (s === 0 ? off : s === 1 ? -off : 0), cy = y + ph / 2 + (s === 2 ? off : s === 3 ? -off : 0), when = taken ? "" : w ? `in ${w}` : "ready", face = (z, it) => { g.font = `${it ? "italic " : ""}${z}px "Latin Modern Math", "STIX Two Text", "Times New Roman", serif`; };
-    if (up && ph >= 40) { face(14, true); g.fillText("|m⟩", cx, cy - 8); face(11); g.fillText(when, cx, cy + 8, pw - 2); }
-    else if (!up && pw >= 58) { face(14); g.fillText(`|m⟩ ${when}`.trim(), cx, cy, pw - 4); }
-    else { face(Math.min(12, pw - 2), !w); g.fillText(w || "|m⟩", cx, cy, pw - 2); }
-    g.globalAlpha = 1;
-    return { i, x: x + ox, y: y + oy, w: pw, h: ph, tip: `T port ${i}: ${taken ? "its state is taken" : w ? `ready in ${w}` : "ready"}` };
+    const s = outer(f.pos), w = f.wait[Math.min(step, r.N + 1)] ?? f.period, taken = way.has(f.pos), x = X(f.pos) + DX[s] * ts, y = Y(f.pos) + DY[s] * ts, a = ts - 2 * o;
+    g.fillStyle = css("--b-magic"); g.fillRect(x, y, ts, ts);
+    g.strokeStyle = ink; g.lineWidth = Math.max(1, lw * 0.6); g.strokeRect(x, y, ts, ts);
+    if (!w || taken) {
+      g.fillStyle = patch; g.fillRect(x + o, y + o, a, a);
+      if (taken) { const k = Math.max(o * 1.6, 1.5), ex = s === 1 ? 0 : W * ts, ey = s === 3 ? 0 : H * ts; g.fillStyle = merge; s < 2 ? g.fillRect(ex - k, y + o, 2 * k, a) : g.fillRect(x + o, ey - k, a, 2 * k); }
+      drawEdges([0, 1, 2, 3].map((e) => ({ k: e < 2 === s < 2 ? "Z" : "X", up: e < 2, at: (e < 2 ? x : y) + (e % 2 ? o : ts - o), runs: [e < 2 ? [y + o, y + ts - o] : [x + o, x + ts - o]] })), ink, lw);
+      if (ts >= 13) text("|m⟩", x + ts / 2, y + ts / 2, ts < 28 ? 0.42 : 0.27, true);
+    } else if (ts >= 11) { g.globalAlpha = 0.6; text(ts >= 44 ? `in ${w}` : w, x + ts / 2, y + ts / 2, ts >= 44 ? 0.2 : ts < 28 ? 0.42 : 0.32); g.globalAlpha = 1; }
+    return { i, x: x + ox, y: y + oy, w: ts, h: ts, tip: `T port ${i}: ${taken ? "its state is taken" : w ? `ready in ${w}` : "ready"}` };
   });
 }
 
@@ -1714,7 +1712,7 @@ function buildViews() {
       <div class="centre">
       <div data-pane="board">
         <div class="card"><h2>Board <span class="muted"><span data-k="bstep"></span></span></h2><div class="scroll"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch, labelled with its spider</span><span><i class="sw" style="background:var(--b-brief);border:1px solid var(--b-ink)"></i>ancilla, this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge: each ancilla measures one product of the edges it is merged with</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>T port, and the steps until its state is ready</span></div></div>
+          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch, labelled with its spider</span><span><i class="sw" style="background:var(--b-brief);border:1px solid var(--b-ink)"></i>ancilla, this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge: each ancilla measures one product of the edges it is merged with</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>T port: its state |m⟩, or the steps until it is ready</span></div></div>
         <div class="card"><h2>Spacetime <span class="muted" data-k="sthead"></span></h2><div><canvas data-k="st" aria-label="Tile use over time"></canvas></div></div>
         <div class="card"><h2>Tiles in use <span class="muted" data-k="usehead"></span></h2><div><canvas data-k="use" aria-label="Number of tiles in use in each step"></canvas></div></div>
       </div>

@@ -85,8 +85,9 @@ solid (Z) and dashed (X) edges, and a blue rectangle where two are merged. A
 cell that is also there the step before or after is a patch, labelled with its
 spider. Those there for one step only are drawn as the paper's ancillas: a plain
 box where they are joined, of whichever spiders, which measures the product of
-the edges it is merged with. T ports are outside the board, with the steps until
-their state is ready, and an ancilla runs to one to take its state. Point at a
+the edges it is merged with. T ports are tiles outside the board, each with its
+state, a patch `|m⟩`, or the steps until it is ready; an ancilla merges with the
+state to take it. Point at a
 tile for its spider, or at a merge for its wire and whether it is a Hadamard.
 
 Click a step's name for its other settings. In the 3D tab, **ZX diagram** makes
