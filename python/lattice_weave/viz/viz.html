@@ -74,12 +74,12 @@ canvas.v3 { cursor: grab; } canvas.v3.dragging { cursor: grabbing; }
 .steps-box { overflow: auto; flex: 1; min-height: 200px; border: solid var(--border); border-width: 1px 0; }
 .steps-box svg { display: block; } .steps-head { position: sticky; top: 0; z-index: 1; background: var(--surface-0); box-shadow: 0 1px var(--border); }
 .steps-box text { font: 600 12px Inter, "Segoe UI", system-ui, sans-serif; fill: var(--text-primary); text-anchor: middle; }
-.steps-box text.id { paint-order: stroke; stroke: var(--surface-0); stroke-width: 3px; font-weight: 400; font-size: 10px; fill: var(--text-secondary); } .steps-box text.fixhead { font-weight: 400; fill: var(--corr); }
+.steps-box text.id { paint-order: stroke; stroke: var(--surface-0); stroke-width: 3px; font-weight: 400; font-size: 10px; fill: var(--text-secondary); } .steps-box text.fixhead { font-weight: 400; fill: var(--text-secondary); }
 .steps-box path { fill: none; stroke-width: 2; } .steps-box .plain { stroke: var(--text-primary); } .steps-box .had { stroke: var(--zx-h); }
 .steps-box .gap { stroke: var(--surface-0); stroke-width: 9; } .steps-box .bit { stroke: var(--corr); stroke-width: 4.4; } .steps-box .hollow { stroke: var(--surface-0); stroke-width: 1.7; }
 .steps-box .dot { fill: var(--corr); } .steps-box .z { fill: var(--zx-z); } .steps-box .x { fill: var(--zx-x); } .steps-box :is(.z, .x) { stroke: var(--text-primary); stroke-width: 1.3; }
 .steps-box:not(.all) .bitwire:not(.lit) { display: none; }
-.steps-box .fixes { fill: #fbf1f7; } .steps-box .now { fill: #e6effb; } .steps-box .dim { opacity: .12; } .steps-box :is(.v, .bitwire, .w[data-s]:not([data-h])) { cursor: pointer; }
+.steps-box .next { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 5 5; opacity: .55; } .steps-box .now { fill: #e6effb; } .steps-box .dim { opacity: .12; } .steps-box :is(.v, .bitwire, .w[data-s]:not([data-h])) { cursor: pointer; }
 .legend { display: flex; flex-wrap: wrap; gap: 3px 14px; color: var(--text-secondary); font-size: 11px; margin-top: 6px; }
 .legend.board { padding-left: 26px; }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
@@ -1276,7 +1276,9 @@ function stepsSvg(D, L) {
   const strips = [], heads = [];
   for (let t = 1; t <= D.steps; t++) {
     const a = x1[t], b = x0[t + 1], at = nx[nodes.findIndex((n) => n.t === t)] ?? (x0[t] + x1[t]) / 2;
-    if (L.slots[t].length) { strips.push(`<rect class="fixes" x="${f1(a)}" y="0" width="${f1(b - a)}" height="${L.H}"/>`); heads.push(`<rect class="fixes" x="${f1(a)}" y="0" width="${f1(b - a)}" height="26"/>` + (b - a > 74 ? `<text x="${f1((a + b) / 2)}" y="17" class="fixhead">corrections</text>` : "")); }
+    if (L.slots[t].length && b - a > 74) heads.push(`<text x="${f1((a + b) / 2)}" y="17" class="fixhead">corrections</text>`);
+    // Between a step, with its corrections, and the next.
+    if (t < D.steps) { strips.push(`<path class="next" d="M${f1(b)} 0V${L.H}"/>`); heads.push(`<path class="next" d="M${f1(b)} 0V26"/>`); }
     heads.push(`<text x="${f1(at)}" y="17" data-head="${t}">${L.big[t] ? "Step " + t : t}</text>`);
   }
   // Plain wires: straight ones first; one that joins or splits off runs from node to node, over a gap in what it crosses.
