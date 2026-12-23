@@ -34,6 +34,23 @@ async function checkLayers(page, problems) {
     return { has: !!r.circuit, gates: r.circuit ? r.circuit.gates.length : 0, shown: cv && cv.style.display !== "none" && cv.width > 0 };
   }));
   for (const c of circ) if (c.has && (!c.shown || !c.gates)) problems.push("circuit not drawn");
+  // Its size slider scales it, and at the largest the last gate can be scrolled to and pointed at.
+  if (circ[0].has) {
+    const big = await page.evaluate(async () => {
+      const { S, render, views } = window.__lattice, v = views[0], C = S.runs[0].circuit, frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+      const was = v.circuit.clientHeight, set = async (x) => { v.circzoom.value = x; v.circzoom.dispatchEvent(new Event("input")); await frame(); };
+      await set(150);
+      const tall = v.circuit.clientHeight, box = v.circuit.closest(".scroll"); box.scrollLeft = 1e9; await frame();
+      const gt = C.gates.find((x) => x.col === C.cols - 1), G = v.circGeo, rect = v.circuit.getBoundingClientRect();
+      const x = rect.left + (G.left + (gt.col + 0.5) * G.colW - G.sx) * G.zoom, y = rect.top + (G.top + gt.qubits[0] * G.rowH) * G.zoom;
+      v.circuit.dispatchEvent(new MouseEvent("mousemove", { clientX: x, clientY: y }));
+      const tip = document.getElementById("tooltip").textContent, seen = x < box.getBoundingClientRect().right;
+      v.circuit.dispatchEvent(new MouseEvent("mouseleave")); box.scrollLeft = 0; await set(100);
+      return { ok: Math.abs(tall - 1.5 * was) < 3 && v.circuit.clientHeight === was, seen, tip, name: gt.name };
+    });
+    if (!big.ok) problems.push("the circuit's size slider does not scale it");
+    if (!big.seen || !big.tip.startsWith(big.name)) problems.push(`the circuit's last gate, ${big.name}, cannot be pointed at when enlarged`);
+  }
   // Each run's step-1 instructions are listed.
   const ops = await page.evaluate(() => { const { S, render } = window.__lattice; S.step = 1; render(); return S.runs.map((r) => r.instr.get(1)?.length || 0); });
   await page.waitForTimeout(50);

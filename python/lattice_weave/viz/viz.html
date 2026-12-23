@@ -886,17 +886,20 @@ function drawCircuit(r, view) {
   const C = r.circuit;
   if (!C) {
     view.circhead.textContent = "";
-    view.circuit.style.display = "none";
+    view.circuit.style.display = "none"; view.circbar.hidden = true;
     view.circlegend.innerHTML = `<span>This diagram file does not include its circuit</span>`;
     return;
   }
   view.circhead.textContent = `${C.nq} qubits, ${C.gates.length} gates, T count ${C.tCount}, depth ${C.cols}`;
-  const avail = view.circuit.parentElement.clientWidth;
+  const room = view.circuit.parentElement, scroll = room.parentElement, avail = scroll.clientWidth, zoom = view.circzoom.value / 100;
   const left = 34, right = 14, top = 14, rowH = 30;
   const colW = Math.max(22, Math.min(40, (avail - left - right) / Math.max(1, C.cols)));
-  const w = Math.max(avail, left + right + C.cols * colW), h = top * 2 + (C.nq - 1) * rowH + 4;
-  const g = setupCanvas(view.circuit, w, h);
-  view.circGeo = { left, top, rowH, colW };
+  const w = Math.max(avail / zoom, left + right + C.cols * colW), h = top * 2 + (C.nq - 1) * rowH + 4;
+  // Only what is in view is drawn: a long circuit is wider than a canvas can be.
+  room.style.width = Math.floor(w * zoom) + "px";
+  const g = setupCanvas(view.circuit, avail, h * zoom), sx = scroll.scrollLeft / zoom;
+  g.scale(zoom, zoom); g.translate(-sx, 0);
+  view.circGeo = { left, top, rowH, colW, sx, zoom };
   const X = (c) => left + (c + 0.5) * colW, Y = (q) => top + q * rowH;
   const ink = css("--text-primary"), surf = css("--surface-1"), muted = css("--text-secondary");
   g.strokeStyle = muted; g.lineWidth = 1;
@@ -907,6 +910,7 @@ function drawCircuit(r, view) {
   g.textAlign = "center";
   for (const gt of C.gates) {
     const x = X(gt.col), qs = gt.qubits;
+    if (x < sx - colW || x > sx + avail / zoom + colW) continue;
     const lo = Math.min(...qs), hi = Math.max(...qs);
     if (qs.length > 1) { g.strokeStyle = ink; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, Y(lo)); g.lineTo(x, Y(hi)); g.stroke(); }
     const dot = (q) => { g.fillStyle = ink; g.beginPath(); g.arc(x, Y(q), 4, 0, 2 * Math.PI); g.fill(); };
@@ -930,7 +934,7 @@ function drawCircuit(r, view) {
 }
 function circuitHit(r, view, e) {
   const C = r.circuit, G = view.circGeo; if (!C || !G) return null;
-  const rect = view.circuit.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const rect = view.circuit.getBoundingClientRect(), x = (e.clientX - rect.left) / G.zoom + G.sx, y = (e.clientY - rect.top) / G.zoom;
   const c = Math.floor((x - G.left) / G.colW), q = Math.round((y - G.top) / G.rowH);
   return C.gates.find((gt) => gt.col === c && Math.min(...gt.qubits) <= q && q <= Math.max(...gt.qubits)) || null;
 }
@@ -1733,7 +1737,8 @@ function buildViews() {
         <div class="bar3"><label>Size <input type="range" data-k="stepszoom" min="25" max="150" step="5" value="100"></label><label title="Off: only those of the result you click"><input type="checkbox" data-k="stepswires"> All classical wires</label><span class="muted" data-k="stepsinfo"></span></div>
         <div class="steps-box" data-k="steps"></div>
         <div class="legend"><span><i class="sw line" style="background:var(--text-primary)"></i>same spider, or a state joined to it</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw" style="width:16px;height:5px;border:solid var(--corr);border-width:1.4px 0"></i>classical wire</span><span>${dot("var(--zx-z)", "border:1px solid var(--text-primary)")}Z spider</span><span>${dot("var(--zx-x)", "border:1px solid var(--text-primary)")}X spider</span><span>number: the spider</span><span title="Read after the corrections of its step so far that are not drawn">a, b, …: a measurement result, 0 for +1 and 1 for −1</span><span>not drawn: other results corrected on their own spider</span></div></div>
-      <div data-pane="circuit" class="card"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div class="scroll"><canvas data-k="circuit" aria-label="Input circuit"></canvas></div>
+      <div data-pane="circuit" class="card"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div class="bar3" data-k="circbar"><label>Size <input type="range" data-k="circzoom" min="25" max="150" step="5" value="100"></label></div>
+        <div class="scroll"><div><canvas data-k="circuit" style="display:block;position:sticky;left:0" aria-label="Input circuit"></canvas></div></div>
         <div class="legend" data-k="circlegend"></div></div>
       </div>
       <div class="side">
@@ -1747,7 +1752,7 @@ function buildViews() {
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
     const view = { ri, col, stepTable: q("steptable"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
-    for (const k of ["circuit", "circhead", "circlegend", "sthead", "board", "diagram", "zxzoom", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "steps", "stepszoom", "stepswires", "stepsinfo", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
+    for (const k of ["circuit", "circbar", "circzoom", "circhead", "circlegend", "sthead", "board", "diagram", "zxzoom", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "steps", "stepszoom", "stepswires", "stepsinfo", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
     views.push(view);
     wireView(r, view);
     wire3d(r, view);
@@ -1772,6 +1777,8 @@ function wireView(r, view) {
   view.steps.addEventListener("click", (e) => { const h = stepsHit(e); S.tile = null; S.spider = h && h.s != null ? h.s : null; S.fix = h && h.v ? { run: view.ri, id: h.v[0] } : null; render(); });
   view.circuit.addEventListener("mousemove", (e) => { const gt = circuitHit(r, view, e); showTip(e, gt && `${gt.name}${gt.param ? "(" + gt.param + ")" : ""} on ${gt.qubits.map((q) => "q" + q).join(", ")}`); });
   view.circuit.addEventListener("mouseleave", hideTip);
+  view.circzoom.addEventListener("input", render);
+  view.circuit.closest(".scroll").addEventListener("scroll", () => { if (S.tab === "circuit") drawCircuit(r, view); });
   view.st.addEventListener("mousemove", (e) => { const h = spacetimeHit(r, view, e); showTip(e, h && (h.t != null && h.spider != null ? `step ${h.step}\n` + cellLabel(r, h.t, h.step) : `step ${h.step}`)); });
   view.st.addEventListener("mouseleave", hideTip);
   view.st.addEventListener("click", (e) => { const h = spacetimeHit(r, view, e); if (!h) return; S.step = h.step; if (h.t != null) pick(h.t, h.spider); else render(); });
