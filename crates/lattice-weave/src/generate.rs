@@ -47,6 +47,9 @@ impl fmt::Display for Pattern {
     }
 }
 
+/// As many T ports as the board's edge has lane tiles.
+pub const EVERY_PORT: usize = usize::MAX;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FamilySpec {
     pub cols: Pattern,
@@ -56,7 +59,8 @@ pub struct FamilySpec {
     /// Slot rows.
     pub r: usize,
     pub n_in: usize,
-    /// T factories, their ports spread around the board's edge.
+    /// T factories, their ports spread around the board's edge;
+    /// `EVERY_PORT`: one at every lane tile there.
     pub n_t: usize,
     /// Steps a factory takes per T state.
     pub period: u32,
@@ -141,6 +145,11 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
 
     // T ports: lane tiles on the board's edge, spread evenly around it.
     let edge = perimeter(w, h);
+    let n_t = if n_t == EVERY_PORT {
+        edge.iter().filter(|p| b.tile(**p) == Tile::Lane).count()
+    } else {
+        n_t
+    };
     let mut taken = std::collections::HashSet::new();
     b.t_ports = spaced(&b, &edge, n_t, &mut taken)?
         .into_iter()
@@ -240,6 +249,20 @@ mod tests {
         let b = family(&spec(Pattern::Single, Pattern::Single, 3, 3, 2)).unwrap();
         assert_eq!(b.validate(), vec![], "{}", b.render());
         assert_eq!(b.render(), "I.STS.\n......\nI.S.S.\n......\nITS.S.\n");
+    }
+
+    #[test]
+    fn every_port_of_the_edge() {
+        for cols in PATTERNS {
+            for rows in PATTERNS {
+                let b = family(&spec(cols, rows, 4, 4, EVERY_PORT)).unwrap();
+                assert_eq!(b.validate(), vec![], "{}", b.render());
+                let ports: Vec<Pos> = b.t_ports.iter().map(|t| t.pos).collect();
+                for p in perimeter(b.width, b.height) {
+                    assert_eq!(b.tile(p) == Tile::Lane, ports.contains(&p), "{p}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -61,7 +61,11 @@ fn board_family(spec: &str) -> PyResult<String> {
         c: uo(&v, "c", 4) as usize,
         r: uo(&v, "r", 4) as usize,
         n_in: uo(&v, "inputs", 1) as usize,
-        n_t: uo(&v, "t_factories", 2) as usize,
+        n_t: if v["t_factories"] == "every" {
+            generate::EVERY_PORT
+        } else {
+            uo(&v, "t_factories", 2) as usize
+        },
         period: period(&v),
     })
     .map_err(err)?;

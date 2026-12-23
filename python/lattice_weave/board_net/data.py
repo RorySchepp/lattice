@@ -68,8 +68,8 @@ def pack_all(d: Json, order: list[int], keys: list[Json], o: Json, first: int | 
     return out
 
 
-def safe(d: Json, order: list[int], period: int) -> list[Json]:
-    t = list(core.T_CHOICES) if core.needs_t(d) else [0]
+def safe(d: Json, order: list[int], period: int, free_t: bool = False) -> list[Json]:
+    t = [0] if not core.needs_t(d) else [core.EVERY_PORT] if free_t else list(core.T_CHOICES)
     return single.safe_keys(d, single.need_slots(d, order)[1], t, period)
 
 
@@ -78,9 +78,12 @@ def start(job: Json, o: Json) -> Json:
     d = circuits.diagram(job)
     rng = random.Random(job["name"])
     order = core.greedy_order(d)
-    keys = safe(d, order, o["period"])
+    keys = safe(d, order, o["period"], o["free_t"])
     if o["first"]:
-        y = scorer(o["first"]).predict(d, keys, o["period"], order)
+        first = scorer(o["first"])
+        y = first.predict(d, keys, o["period"], order)
+        if o["free_t"] and not first.free_t:  # its volumes count the factories
+            y = [v + math.log(tiles(k, True) / tiles(k, False)) for v, k in zip(y, keys)]
     else:
         y = [tiles(k, o["free_t"]) for k in keys]
     rank = sorted(range(len(keys)), key=lambda i: y[i])
@@ -96,7 +99,7 @@ def start(job: Json, o: Json) -> Json:
 def more(job: Json, o: Json) -> Json:
     """A later round of one circuit: the boards the network likes best."""
     d, order, period = job["diagram"], job["order"], o["period"]
-    keys = safe(d, order, period)
+    keys = safe(d, order, period, o["free_t"])
     y = scorer(o["model"]).predict(d, keys, period, order)
     done = {tuple(b[k] for k in KEY) for b in job["boards"]}
     top = [keys[i] for i in sorted(range(len(keys)), key=lambda i: y[i])[:o["top"]]]

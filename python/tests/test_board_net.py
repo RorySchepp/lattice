@@ -12,7 +12,9 @@ pytestmark = pytest.mark.skipif(importlib.util.find_spec("lattice_weave._core") 
                                 reason="the Rust core is not built")
 
 from lattice_weave import core, single  # noqa: E402
+from lattice_weave.board_model import space  # noqa: E402
 from lattice_weave.board_net import circuits, data, features  # noqa: E402
+from lattice_weave.volume_check import check_volume  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 DIAGRAMS = sorted((ROOT / "crates/lattice-weave/tests/fixtures/diagrams").glob("[cf]*.json"))
@@ -97,7 +99,11 @@ def test_numpy_gives_the_pytorch_numbers_and_the_compile_takes_it(tmp_path):
 def test_free_t_leaves_the_factories_out():
     d = json.loads(next(p for p in DIAGRAMS if core.needs_t(json.loads(p.read_text()))).read_text())
     order = core.greedy_order(d)
-    keys = data.safe(d, order, 1)[::40]
+    keys = data.safe(d, order, 1, True)
+    # One board a layout, with every port its edge has room for.
+    assert len({(k["cols"], k["rows"], k["c"], k["r"]) for k in keys}) == len(keys)
+    assert all(space.board(d, k, k["t_factories"] + 1, 1) is None for k in keys[::10])
+    keys = keys[::10]
     paid, free = (data.pack_all(d, order, keys, {"period": 1, "free_t": f}, None) for f in (False, True))
     both = [(a, b) for a, b in zip(paid, free) if not a["cut"] and not b["cut"]]
     assert both and all(b["volume"] < a["volume"] and b["volume"] % (b["width"] * b["height"]) == 0 for a, b in both)
@@ -114,6 +120,11 @@ def test_a_free_t_run(tmp_path):
     assert "problems in 0 circuits. Circuits that failed: 0." in (tmp_path / "test.md").read_text()
     s = single.load_scorer(tmp_path / "board-net.npz")
     assert s.free_t and s.meta["args"]["period"] == 1
+    d = json.loads(next(p for p in DIAGRAMS if core.needs_t(json.loads(p.read_text()))).read_text())
+    r = single.compile_safe(d, s, instructions=False)
+    b, x = r["board"], r["summary"]
+    assert {t["period"] for t in b["t_ports"]} == {1} and x["t_factories"] == len(b["t_ports"])
+    assert x["free_t_volume"] == b["width"] * b["height"] * x["steps"] and check_volume(r["schedule"]) == []
 
 
 @needs_torch

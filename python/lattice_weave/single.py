@@ -50,7 +50,7 @@ def need_slots(d: Json, order: list[int]) -> tuple[int, int]:
     return w, w + core.SAFE_SPARE
 
 
-def safe_keys(d: Json, need: int, t_counts: list[int], period: int = 10) -> list[Json]:
+def safe_keys(d: Json, need: int, t_counts: list[int | str], period: int = 10) -> list[Json]:
     """Every valid family board with ``need`` to ``MAX_SIZE * need`` slots,
     for each T factory count: ``{cols, rows, c, r, width, height,
     t_factories}`` each. Slot lines a side are capped (``space.side_limit``),
@@ -68,7 +68,8 @@ def safe_keys(d: Json, need: int, t_counts: list[int], period: int = 10) -> list
                         key = {"cols": cols, "rows": rows, "c": c, "r": r}
                         b = space.board(d, key, t, period)
                         if b is not None:
-                            out.append({**key, "width": b["width"], "height": b["height"], "t_factories": t})
+                            out.append({**key, "width": b["width"], "height": b["height"],
+                                        "t_factories": len(b["t_ports"])})
     return out
 
 
@@ -83,8 +84,11 @@ def pick_board(d: Json, scorer: Any, need: int, period: int, order: list[int]) -
     """The safe board the network predicts the smallest volume for: its key,
     its predicted log volume and how many it chose among."""
     if core.needs_t(d):
+        free = getattr(scorer, "free_t", False)
         seen = scorer.t_counts() or list(core.T_CHOICES)
         t_counts = [t for t in core.T_CHOICES if t in seen] or list(core.T_CHOICES)
+        if free:  # nothing to choose: only the layout matters
+            t_counts = [core.EVERY_PORT]
     else:
         t_counts = [0]
     keys = safe_keys(d, need, t_counts, period)
@@ -100,8 +104,12 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, instruction
     """Order, board, pack. ``scorer`` is the board network
     (``load_scorer``); ``order`` is one of ``ORDERS`` (``seed`` for random
     ties). ``report(step, detail)`` hears each step finish (order, width,
-    board). Returns ``{"board", "schedule", "summary"}``."""
+    board). A network trained for free T states (``--free-t``) gets a T state
+    per port every step, whatever the ``period``. Returns ``{"board", "schedule", "summary"}``."""
     d = json.loads(diagram) if isinstance(diagram, str) else diagram
+    free = getattr(scorer, "free_t", False)
+    if free:
+        period = 1
     say = report or (lambda step, detail: None)
 
     seq = order_for(d, order, seed)
@@ -122,4 +130,6 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, instruction
     summary = {"label": label, "volume": sch["volume"], "steps": sch["steps"], "order": name,
                "width": w, "need": need, "boards": n_boards, "board": key,
                "predicted": math.exp(pred), "t_factories": n_t}
+    if free:
+        summary["free_t_volume"] = board["width"] * board["height"] * sch["steps"]
     return {"board": board, "schedule": sch, "summary": summary}

@@ -43,22 +43,23 @@ and give the same command to carry on. It uses every core for packing
 | | Volume it learns to keep small | Folder |
 |---|---|---|
 | default | (W x H + 15 x factories) x steps, a T state per factory every 10 steps | `runs/board-net` |
-| `--free-t` | W x H x steps, a T state per port every step: as TopoLS and SpiderLS count | `runs/free-t` |
+| `--free-t` | W x H x steps, T states free: as TopoLS and SpiderLS count | `runs/free-t` |
 
 ```bash
 weave-board-net run -o runs/free-t --free-t
 ```
 
-A network is for one goal. Give the free one its own name, and compile with it
-at period 1:
+With `--free-t` every lane tile on the board's edge is a T port with a T state
+ready every step. There is no factory count to choose: the network learns the
+layout alone.
+
+A network is for one goal. Give the free one its own name; a compile with it
+takes T states as free by itself:
 
 ```bash
 cp runs/free-t/board-net.npz models/board/free-t.npz
-weave place diagram.json --model models/board/free-t.npz --period 1
+weave place diagram.json --model models/board/free-t.npz
 ```
-
-(The volume `weave place` prints still has the factories in it; the free one is
-the board's width x height x steps.)
 
 After a change to the packer the old packs are out of date: start in a new
 folder.
@@ -93,7 +94,7 @@ cp runs/board-net/board-net.npz models/board/
 | `--circuits` | 3000 | more is the surest way to a better network |
 | `--rounds` | 2 | rounds of step 3 |
 | `--boards` | 24 | boards packed per circuit at first |
-| `--free-t` | off | leave the factories out of the volume (period 1) |
+| `--free-t` | off | free T states: a port at every edge lane tile, factories not counted |
 | `--seeds` | 3 | networks averaged |
 | `--qubits`, `--gates` | 2-32, 10-1200 | sizes of the circuits |
 | `--epochs`, `--hidden`, `--layers` | 30, 96, 4 | training length and network size |
