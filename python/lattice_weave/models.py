@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parents[2] / "models"
@@ -24,3 +25,13 @@ def default(given: str | None = None, folder: Path = FOLDER) -> str | None:
     found = files(folder)
     best = str(folder / "board" / PREFERRED)
     return best if best in found else next(iter(found), None)
+
+
+def free_t(path: str) -> bool:
+    """Is the network for free T states (``weave-board-net run --free-t``)?"""
+    import numpy as np
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            return bool(json.loads(str(z["__meta__"]))["meta"].get("free_t"))
+    except Exception:  # noqa: BLE001 - not a network: said when it is used
+        return False

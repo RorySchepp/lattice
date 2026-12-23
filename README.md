@@ -78,7 +78,11 @@ slot, and the schedule says which. The choices:
 * **ZX:** partial Clifford (the default), fusion or Clifford.
 * **Order:** greedy, or greedy with random ties (a new seed gives another
   order).
-* **Board:** which trained board network to use.
+* **Board:** **Free T states** (the default) or **T factories**, and which
+  trained board network to use. With free T states there is one at every
+  edge tile each step, each S fix is made off the board beside it, and the
+  volume is the board's alone, as TopoLS and SpiderLS count. With factories,
+  they count in the volume and S fixes take room on the board.
 
 The board is drawn as in Litinski's *A Game of Surface Codes*: patches with
 solid (Z) and dashed (X) edges, and a blue rectangle where two are merged. A

@@ -79,6 +79,12 @@ async function compile(page, label, setup) {
     if ((await page.locator("#seed-row").isVisible()) !== shown) { console.log(`FAIL order ${value}: the seed should ${shown ? "" : "not "}show`); bad++; }
   }
   bad += await compile(page, "example, the defaults", async () => {});
+  // Free T states first; the factories, with their own network, are a choice away.
+  const runText = () => page.locator("#runs li").first().textContent();
+  if (!/free T/.test(await runText())) { console.log("FAIL the page does not start with free T states"); bad++; }
+  bad += await compile(page, "example, T factories", (p) => p.selectOption("#t-states", "factories"));
+  if (/free T/.test(await runText())) { console.log("FAIL T factories compiled with free T states"); bad++; }
+  await page.selectOption("#t-states", "free");
   bad += await compile(page, "random circuit, new seed", async (p) => {
     await p.selectOption("#source", "c-random");
     const s0 = await p.inputValue("#r-s");

@@ -125,7 +125,8 @@ def compile_safe(diagram: Json | str, scorer: Any, period: int = 10, instruction
     key, pred, n_boards = pick_board(d, scorer, need, period, seq)
     n_t = key["t_factories"]
     board = inputs.place(d, space.board(d, key, n_t, period))
-    label = (f"{key['cols']}/{key['rows']} {key['c']}x{key['r']} slots, {n_t} T factor{'y' if n_t == 1 else 'ies'} "
+    ports = f"T states free at {n_t} ports" if key.get("free_t") else f"{n_t} T factor{'y' if n_t == 1 else 'ies'}"
+    label = (f"{key['cols']}/{key['rows']} {key['c']}x{key['r']} slots, {ports} "
              f"({board['width']}x{board['height']} tiles)")
     say("board", f"{label}, best of {n_boards} safe boards")
 

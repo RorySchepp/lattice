@@ -216,6 +216,7 @@ function buildRun(name, sch, findings) {
       if (!full && --timer === 0) full = true;
     }
     wait[0] = tp.period;
+    if (b.free_t) wait.fill(0); // always one ready
     return { pos: idx(tp.pos), period: tp.period, wait, uses: [...used.keys()].sort((x, y) => x - y) };
   });
   const use = layers.map((L) => L.size);
@@ -1941,7 +1942,7 @@ const views = [];
 
 function resultRows(r) {
   const n = (x) => Number(x).toLocaleString(), T = r.factories.length, mean = r.use.reduce((a, b) => a + b, 0) / Math.max(1, r.N * r.W * r.H);
-  return [[r.sch.board.free_t ? "Volume, T states free" : "Volume with factories", n(r.sch.volume ?? 0)], ["Volume of the board", n(r.W * r.H * r.N)], ["Steps", n(r.N)], ["Spiders, wires", `${n(r.n)}, ${n(r.wires.length)}`],
+  return [[r.sch.board.free_t ? "Volume, T states free" : "Volume with factories", n(r.sch.volume ?? 0)], ...(r.sch.board.free_t ? [] : [["Volume of the board", n(r.W * r.H * r.N)]]), ["Steps", n(r.N)], ["Spiders, wires", `${n(r.n)}, ${n(r.wires.length)}`],
     ["T states used", n(r.sch.injections.filter((e) => e.kind === "T").length)], r.sch.board.free_t ? ["T ports", `${T}, free`] : ["T factories", T ? `${T}, every ${r.factories[0].period} steps` : "0"], ["Mean tiles in use", `${Math.round(100 * mean)}%`]];
 }
 function buildViews() {

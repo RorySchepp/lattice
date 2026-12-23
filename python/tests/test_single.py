@@ -114,6 +114,27 @@ def test_gui_runs_the_safe_single_pass():
         app.run({"diagram": d["id"], "model": "/no/such/picker.npz"})
 
 
+def test_gui_free_t_states():
+    """The page starts with free T states: S fixes off the board, the volume
+    the board's alone; the factories are a choice away."""
+    from lattice_weave import serve
+    app = serve.App(FIXTURES)
+    s = app.state({})
+    free = next(p for p in s["model_files"] if p in s["free_files"])
+    assert s["t_states"] == "free" and s["model"] not in s["free_files"]
+    assert serve.App(FIXTURES, model=str(PICKER)).state({})["t_states"] == "factories"
+    source = {"kind": "fixture", "name": "fusion-q4-s1"}
+    v = wait(app, app.start({"source": source, "check": True, "model": free, "t_states": "free"})["job"])
+    r = v["run"]
+    assert v["error"] is None and r["free_t"] and r["volume"] == r["width"] * r["height"] * r["steps"]
+    assert r["check"]["findings"] == 0 and r["replay"]["status"] == "equal"
+    assert {e["kind"] for e in app.runs[-1]["file"]["injections"]} <= {"T", "S"}
+    v = wait(app, app.start({"source": source, "model": s["model"], "t_states": "factories"})["job"])
+    assert v["error"] is None and not v["run"]["free_t"] and v["run"]["t_factories"]
+    v = wait(app, app.start({"source": source, "model": s["model"], "t_states": "free"})["job"])
+    assert "not trained for free T states" in v["error"]
+
+
 def test_gui_compile_job_error_marks_the_step():
     from lattice_weave import serve
     app = serve.App(FIXTURES)

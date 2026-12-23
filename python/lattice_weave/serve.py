@@ -78,6 +78,7 @@ class App:
         self.fixtures = fixtures
         self.models = Path(models).expanduser().resolve() if models else model_files.FOLDER
         self.model = model_files.default(model, self.models)
+        self.given = model is not None
         self.scorers: dict[tuple, Any] = {}
         self.lock = threading.Lock()
         self.diagrams: list[dict] = []   # {id, name, text, json}
@@ -102,6 +103,7 @@ class App:
             v[k] = f.get(k)
         v["width"], v["height"] = f["board"]["width"], f["board"]["height"]
         v["t_factories"] = len(f["board"]["t_ports"]) if f.get("version", 5) >= 5 else 0
+        v["free_t"] = bool(f["board"].get("free_t"))
         v["check"] = None if r["check"] is None else {"findings": len(r["check"]),
                                                       "first": r["check"][0] if r["check"] else None}
         v["replay"] = r["replay"]
@@ -109,8 +111,13 @@ class App:
 
     def state(self, a: dict) -> dict:
         names = sorted(p.stem for p in self.fixtures.glob("*.json")) if self.fixtures else []
+        files = model_files.files(self.models)
+        free = [p for p in dict.fromkeys([*files, *([self.model] if self.model else [])]) if model_files.free_t(p)]
         with self.lock:
-            return {"model_files": model_files.files(self.models), "model": self.model, "fixtures": names,
+            return {"model_files": files, "model": self.model, "fixtures": names,
+                    # The networks for free T states, and what the page starts with:
+                    # free T states if there is one, unless told which network to use.
+                    "free_files": free, "t_states": "free" if (self.model in free if self.given else free) else "factories",
                     "diagrams": [self.diagram_info(e) for e in self.diagrams],
                     "runs": [self.run_info(r) for r in self.runs]}
 
@@ -213,6 +220,10 @@ class App:
         if kind not in single.ORDERS:
             raise ApiError(f"the spider order is one of {', '.join(single.ORDERS)}")
         scorer = self.scorer(str(a.get("model") or self.model or ""))
+        want = a.get("t_states")
+        if want and (want == "free") != bool(getattr(scorer, "free_t", False)):
+            raise ApiError(f"{Path(scorer.path).name} was not trained for "
+                           + ("free T states" if want == "free" else "T factories") + ": choose another network")
         t0 = time.time()
         J.set("order", "running")
         try:

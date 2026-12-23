@@ -55,7 +55,8 @@ There is no factory count to choose: the network learns the
 layout alone.
 
 A network is for one goal. Give the free one its own name; a compile with it
-takes T states as free by itself:
+takes T states as free by itself, and the GUI uses it for **Free T states**.
+The repository's is a small one, trained on 500 circuits:
 
 ```bash
 cp runs/free-t/board-net.npz models/board/free-t.npz
