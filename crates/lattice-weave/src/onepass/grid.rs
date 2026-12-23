@@ -174,7 +174,7 @@ impl Pack<'_> {
             (Some(s), true) => s[xy as usize],
             _ => self.b.tiles[xy as usize] == Tile::Slot,
         };
-        stands && self.held[xy as usize] == NONE
+        stands && xy != self.leaving && self.held[xy as usize] == NONE
     }
 
     /// The built volume: up to the highest cell anything needs.

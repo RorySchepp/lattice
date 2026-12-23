@@ -105,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     # Carrying on with other settings would mix two runs.
     config = json.loads(json.dumps({k: v for k, v in vars(a).items()
                                     if k not in ("what", "out", "workers", "device", "test_circuits")}))
-    config["packer"] = "lane starts, shortest routes"  # a run from before these rules does not carry on
+    config["packer"] = "lane starts, shortest routes, columns step aside"  # a run from before these rules does not carry on
     if a.free_t:
         config["rules"] = "every edge lane tile a port, S fixes off the board"
     f = out / "config.json"

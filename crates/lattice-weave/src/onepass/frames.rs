@@ -7,6 +7,7 @@ use crate::volume::{enc, tc};
 
 /// The spiders' flips: a union-find with parity over the spiders, the fixed
 /// node, and one node per route.
+#[derive(Clone)]
 pub(super) struct Flips {
     up: Vec<(u32, u8)>,
     /// The node whose flip is 0; spiders joined to it are fixed.

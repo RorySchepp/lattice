@@ -41,7 +41,7 @@ pub(super) struct Route {
 }
 
 /// A way in the heap: its key, the state it reaches and where from.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Item((u32, u32), u32, u32);
 
 /// The best way found to a search state (`cell * 6 + axis * 2 + frame`).
@@ -54,7 +54,7 @@ struct Seen {
 
 /// What a search writes down, kept between searches: an entry counts only
 /// if it bears this search's number `gen`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Scratch {
     gen: u32,
     seen: Vec<Seen>,

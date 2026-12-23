@@ -1,4 +1,4 @@
-//! The one-pass packer: it always finishes, and nothing it does is undone.
+//! The one-pass packer: it always finishes, and nothing it has built is undone.
 //!
 //! Every open spider holds a **column**, a slot of its own from some step
 //! on, upwards without end. Four operations build the volume:
@@ -14,7 +14,8 @@
 //! [`SPARE`] empty layers above it, the layers ranked before the route's length:
 //! an empty layer is used only when the built volume has no way through.
 //! Operations that fit the built volume go first; when none does, the one
-//! that needs the fewest new layers goes.
+//! that needs the fewest new layers goes, unless a column can **step aside**:
+//! move to another free slot, within the built volume, so that one fits.
 //!
 //! **Why it finishes.** Columns stand on slots and lanes are never held, so
 //! the layers above the built volume are the ones [`crate::fresh`] settles:
@@ -31,7 +32,8 @@
 //! [`crate::fresh::lane_spots`] settles which lane tiles
 //! reach everything, and [`crate::guarantee::slots`] counts the slots an
 //! order then needs. Every operation
-//! uses up a spider, a wire, a state, a turn or a close, so the pack ends.
+//! uses up a spider, a wire, a state, a turn or a close (a step aside is followed by
+//! one that fits), so the pack ends.
 //!
 //! **Why every S fix can be decided in time.** Whether a T needs its S
 //! depends on measurement results. A route may dip into older layers, and
@@ -97,7 +99,7 @@ enum Task {
     S(u32),
     Fix(u32),
     Turn(u32),
-    /// From a lane tile to a free slot.
+    /// From a lane tile, or another slot, to a free slot.
     Move(u32),
 }
 
@@ -127,6 +129,7 @@ struct Sp {
     top: usize,
 }
 
+#[derive(Clone)]
 struct Pack<'a> {
     d: &'a Diagram,
     b: &'a Board,
@@ -148,6 +151,8 @@ struct Pack<'a> {
     spots: Option<Vec<bool>>,
     /// Opening a brief spider: columns go on `spots`, not on slots.
     on_lane: bool,
+    /// The slot a column that steps aside leaves: not for it to stand on.
+    leaving: u32,
     /// The layers each T port hands a state over in.
     uses: Vec<BTreeSet<usize>>,
     hpipes: Vec<(u32, u32, u32)>,
@@ -212,6 +217,7 @@ impl<'a> Pack<'a> {
             held: vec![NONE; a],
             spots: None,
             on_lane: false,
+            leaving: NONE,
             uses: vec![BTreeSet::new(); b.t_ports.len()],
             hpipes: Vec::new(),
             injections: Vec::new(),
@@ -437,6 +443,9 @@ impl<'a> Pack<'a> {
                 }
             }
         }
+        if best.is_some() && self.step_aside(&tasks)? {
+            return Ok(());
+        }
         if let Some((r, t)) = best {
             return self.do_task(t, &r);
         }
@@ -445,6 +454,32 @@ impl<'a> Pack<'a> {
         )?;
         let r = self.proven(t)?;
         self.do_task(t, &r)
+    }
+
+    /// Move one column to another free slot, through the built volume, if one
+    /// of `tasks` then fits without a new layer. Tried on a copy, so a move
+    /// that helps nothing is never made.
+    fn step_aside(&mut self, tasks: &[Task]) -> Result<bool, String> {
+        for v in 0..self.sp.len() as u32 {
+            let s = &self.sp[v as usize];
+            let Some((xy, _)) = s.col.filter(|_| !s.settled) else {
+                continue;
+            };
+            let t = Task::Move(v);
+            self.leaving = xy;
+            let r = self.task_route(t, 0);
+            self.leaving = NONE;
+            let Some(r) = r else { continue };
+            let mut moved = self.clone();
+            moved.do_task(t, &r)?;
+            moved.tried.clear();
+            if moved.built <= self.built && tasks.iter().any(|&t| moved.task_route(t, 0).is_some())
+            {
+                *self = moved;
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// What `v` owes that can be done now.

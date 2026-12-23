@@ -127,6 +127,12 @@ only when nothing below has room. What fits goes first; when nothing does,
 of the waiting operations the cheapest of those that need the fewest new
 layers goes (the first 8 with one, spiders nearest to closing first).
 
+Before a layer is added, a column may **step aside**: it goes on to another free
+slot, through cells already built, if a waiting operation then fits without a
+new layer. The spider keeps what it has joined; only the loose top of its
+column, which nothing is joined to yet, stands somewhere else. The first column
+for which this works is moved, and none is moved otherwise.
+
 **Always finishes**, from three facts:
 
 1. *A route exists.* Columns stand on slots and never on lanes, so the empty
