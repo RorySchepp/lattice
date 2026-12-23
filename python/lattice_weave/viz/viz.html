@@ -1590,7 +1590,7 @@ function pieces3d(V, t0, t1, near) {
     const part = (a, b, had) => {
       const lo = [-PIPE, -PIPE, -PIPE], hi = [PIPE, PIPE, PIPE], open = [false, false, false, false, false, false], c = a === PIPE ? met : 0;
       if (up) { lo[i] = a; hi[i] = b; } else { lo[i] = -b; hi[i] = -a; }
-      open[l.d] = !had || !(v.z === l.z && i === 2); open[l.d ^ 1] = !had;
+      open[l.d] = !(b === 0.5 && i === 2 && v.z === l.z); open[l.d ^ 1] = !had; // an input or output ends here
       piece(v, lo, hi, open, had, l.to, up ? c : 0, up ? 0 : c);
     };
     const parts = l.had ? [[PIPE, BAND, false], [BAND, 0.5, true]] : [[PIPE, 0.5, false]];
@@ -1639,7 +1639,7 @@ void main() {
   vec2 du = vec2(dFdx(uv.x), dFdy(uv.x)), dv = vec2(dFdx(uv.y), dFdy(uv.y));
   int name = what.x >> 13 & 3;
   if (name > 0) {
-    vec2 m = uv - 0.5, t = vec2(dot(m, right), dot(m, vec2(-right.y, right.x))) + 0.5; // the top is x across, y up
+    vec2 m = uv - 0.5, t = vec2(dot(m, right), dot(m, vec2(right.y, -right.x))) + 0.5; // the top is x across, y down
     float on = texture(names, vec2((clamp(t.x, 0.0, 1.0) + float(name - 1)) * 0.5, 1.0 - clamp(t.y, 0.0, 1.0))).a;
     c = mix(c, ink, on);
   }
@@ -1714,7 +1714,8 @@ function draw3d(r, view) {
   if (sel != null && view.focus.checked) { t0 = Math.max(t0, Math.min(cut, (r.firstStep[sel] ?? 1) - 2)); t1 = Math.min(cut, (r.lastStep[sel] ?? N) + 2); if (t1 < t0) t1 = t0; }
   const NS = t1 - t0 + 1, hs = Math.max(0.12, Math.min(1, (1.3 * Math.max(W, H)) / NS));
   const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), spn = Math.sin(cam.pitch);
-  const rot = (X, T, Y) => { const x1 = X * cy - Y * sy, z1 = X * sy + Y * cy; return [x1, T * cp - z1 * spn, T * spn + z1 * cp]; };
+  // Seen from above it is the Board tab's picture: x to the right, y towards the viewer.
+  const rot = (X, T, Y) => { const x1 = X * cy + Y * sy, z1 = X * sy - Y * cy; return [x1, T * cp - z1 * spn, T * spn + z1 * cp]; };
   const cx0 = W / 2, ct0 = (NS * hs) / 2, cy0 = H / 2, box = [];
   for (let i = 0; i < 8; i++) box.push(rot((i & 4 ? W : 0) - cx0, (i & 2 ? NS * hs : 0) - ct0, (i & 1 ? H : 0) - cy0));
   const ext = Math.max(...box.map((p) => Math.abs(p[0]))) * 2, exty = Math.max(...box.map((p) => Math.abs(p[1]))) * 2;
@@ -1753,7 +1754,7 @@ function draw3d(r, view) {
     const vis = [0, 1, 2, 3, 4, 5].filter((q) => near[q]);
     // The way all states' names read, along a side of the board: the one that
     // runs most to the right as it is turned.
-    const right = [[1, 0], [0, 1], [-1, 0], [0, -1]].sort((p, q) => q[0] * cy - q[1] * sy - (p[0] * cy - p[1] * sy))[0];
+    const right = [[1, 0], [0, 1], [-1, 0], [0, -1]].sort((p, q) => q[0] * cy + q[1] * sy - (p[0] * cy + p[1] * sy))[0];
     const far = [[0, 0], [W, 0], [W, H], [0, H]].sort((p, q) => proj(p[0], 0, p[1])[0] - proj(q[0], 0, q[1])[0])[0]; // the one most to the left
     // An axis with a mark at the middle of each step, and numbers where they fit.
     const mark = (t) => { const p = proj(far[0], (t - t0 + 0.5) * hs, far[1]); return [p[0] - 14, p[1]]; }, a0 = proj(far[0], 0, far[1]), a1 = proj(far[0], NS * hs, far[1]); a0[0] -= 14; a1[0] -= 14;
@@ -1787,7 +1788,7 @@ function draw3d(r, view) {
         // A state's name lies on its top.
         if (b.label && sc >= 26) {
           const m = [0, 1].map((k) => [2, 6, 7, 3].reduce((n, c) => n + p[c][k], 0) / 4), [a, c] = right, z = 2 * PIPE;
-          g.save(); g.transform(a * ex[0] + c * ey[0], a * ex[1] + c * ey[1], c * ex[0] - a * ey[0], c * ex[1] - a * ey[1], m[0], m[1]); g.scale(z / 100, z / 100);
+          g.save(); g.transform(a * ex[0] + c * ey[0], a * ex[1] + c * ey[1], a * ey[0] - c * ex[0], a * ey[1] - c * ex[1], m[0], m[1]); g.scale(z / 100, z / 100);
           g.fillStyle = line; g.font = 'italic 55px "STIX Two Text", "Times New Roman", serif'; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(b.label, 0, 0); g.restore();
         }
       }
@@ -1811,7 +1812,7 @@ function draw3d(r, view) {
       if (c.width !== off.width || c.height !== off.height) { c.width = off.width; c.height = off.height; }
       if (!view.v3sides || view.v3sides.G !== G || view.v3sides.boxes !== boxes) view.v3sides = sides3d(G, boxes, view.v3sides);
       q.viewport(0, 0, c.width, c.height); q.bindVertexArray(view.v3sides.vao);
-      q.uniformMatrix3fv(u.turn, false, [cy, -sy * spn, sy * cp, 0, cp, spn, -sy, -cy * spn, cy * cp]);
+      q.uniformMatrix3fv(u.turn, false, [cy, -sy * spn, sy * cp, 0, cp, spn, sy, cy * spn, -cy * cp]);
       q.uniform3f(u.mid, cx0, ct0, cy0); q.uniform3f(u.scale, 1, hs, 1); q.uniform2f(u.zoom, (2 * sc) / w, (2 * sc) / h); q.uniform1f(u.deep, Math.hypot(W + 2, NS * hs, H + 2) / 2);
       q.uniform1i(u.near, near.reduce((n, on, k) => n | (on ? 1 << k : 0), 0)); q.uniform1i(u.sel, sel ?? -1); q.uniform2f(u.right, ...right);
       q.uniform3fv(u.paint, [side3.Z, side3.X, yellow, tan].flatMap(rgb3)); q.uniform3fv(u.ink, rgb3(line)); q.uniform3fv(u.paper, rgb3(css("--surface-1"))); q.uniform1f(u.line, dpr * Math.max(0.7, Math.min(1.3, sc * 0.024)));
@@ -1829,7 +1830,7 @@ function draw3d(r, view) {
     let leg = sw("var(--v-z)", "Z edge") + sw("var(--v-x)", "X edge") + sw("var(--h-box)", "Hadamard") + sw("var(--b-patch)", "state |m⟩ or |Y⟩") + (sel == null ? "<span>click a spider to fade the others</span>" : `<span>spider ${sel}${boxes.some((b) => b.rl === "sel") ? "" : " is not in these steps"}; click beside it to see all</span>`);
     if (zx) leg = `<span><i class="sw" style="border:2px solid var(--series-1);border-radius:50%"></i>spider</span><span><i class="sw line" style="background:var(--series-1)"></i>its cells</span><span><i class="edge x" style="border-color:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span>` + sw("var(--r-t)", "T state") + sw("var(--r-s)", "S state");
     // Where a point of the canvas is on the pieces: a line through the volume.
-    const ray = (x, y) => { const a = (x - ox) / sc, b = (oy - y) / sc; return { from: [a * cy - b * sy * spn + cx0, -a * sy - b * cy * spn + cy0, (b * cp + ct0) / hs], dir: [sy * cp, cy * cp, spn / hs] }; };
+    const ray = (x, y) => { const a = (x - ox) / sc, b = (oy - y) / sc; return { from: [a * cy - b * sy * spn + cx0, a * sy + b * cy * spn + cy0, (b * cp + ct0) / hs], dir: [sy * cp, -cy * cp, spn / hs] }; };
     const spot = (b) => { const c = corners(b); return [0, 1].map((k) => c.reduce((n, p) => n + p[k], 0) / 8); };
     Object.assign(C, { solid: ghost ? boxes : boxes.filter((b) => b.rl !== "other"), ray, spot, leg, dia });
     view.v3cache = C;

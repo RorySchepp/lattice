@@ -289,6 +289,19 @@ async function check3d(page, problems) {
     if (r.v3.vox.some((v) => !/^[XZ]{3}$/.test(v.kind) || v.legs.some((l) => { const o = [0, 0, 0]; o[l.d >> 1] = l.d & 1 ? 1 : -1; return l.d < 4 && !r.v3.vox.some((u) => u.x === v.x + o[0] && u.y === v.y + o[1] && u.z === v.z && u.legs.some((k) => k.d === (l.d ^ 1))); }))) bad.push("3D: a pipe has no colour or ends nowhere");
     return bad;
   }));
+  // Every pipe is closed or meets another piece, and from above the view
+  // is the board, not its mirror image.
+  problems.push(...await page.evaluate(() => {
+    const { S, views } = window.__lattice, r = S.runs[0], v = views[0], bad = [], was = { ...v.cam };
+    const side = (b, q, facing) => { const i = q >> 1, p = [b.x + 0.5, b.y + 0.5, b.z0]; if (i < 2) p[i] += (q & 1 ? b.hi : b.lo)[i]; else p[2] = q & 1 ? b.T1 : b.T0; return [i, (q & 1) ^ facing, ...p.map((x) => x.toFixed(2))].join(); };
+    const all = new Set(v.v3geo.flatMap((b) => [0, 1, 2, 3, 4, 5].map((q) => side(b, q, 0))));
+    if (v.v3geo.some((b) => b.open.some((on, q) => on && !all.has(side(b, q, 1))))) bad.push("3D: a pipe is open at an end");
+    Object.assign(v.cam, { yaw: 0, pitch: -1.5 }); draw3d(r, v);
+    const at = (x, y) => v.v3spot({ x, y, T0: 0, T1: 0, lo: [0, 0, 0], hi: [0, 0, 0] });
+    if (!(at(1, 0)[0] > at(0, 0)[0] && at(0, 1)[1] > at(0, 0)[1])) bad.push("3D: a mirror image of the board");
+    Object.assign(v.cam, was); draw3d(r, v);
+    return bad;
+  }));
   // The window of steps: only its steps are drawn, by a handle or a typed number.
   problems.push(...await page.evaluate(() => {
     const { S, views } = window.__lattice, N = S.runs[0].N, v = views[0], bad = [];
