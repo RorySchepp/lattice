@@ -89,7 +89,8 @@ Click a step's name for its other settings. In the 3D tab, **ZX diagram** makes
 the blocks see-through and draws the diagram inside them: spiders as nodes,
 their cells as lines, and each wire and T or S state where it is made.
 
-The ZX tab draws Hadamard wires blue. **Order** puts an arrowhead on each wire,
+The ZX tab shows the spiders left to right in the order they finish, the step
+below, and Hadamard wires in blue. **Order** puts an arrowhead on each wire,
 from the spider that finishes first to the one that finishes later: filled if
 gflow needs that order, hollow if only this schedule has it. The other options follow the measurement
 results `m` along classical wires: a T they turn around, `T^((-1)^m)`, to its

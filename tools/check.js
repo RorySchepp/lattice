@@ -89,6 +89,12 @@ async function checkLayers(page, problems) {
     const outs = new Set(r.sch.diagram.outputs.map((x) => x.spider));
     r.sch.diagram.corr.forEach((c, a) => { for (const b of [...c, ...r.sch.diagram.odd_corr[a]]) if (a !== b && !outs.has(b) && r.lastStep[a] > r.lastStep[b]) bad.push(`gflow has spider ${a} before ${b}, but it finishes later`); });
     r.wires.forEach(([a, b], i) => { const d = r.wireDir[i]; if (d && r.isGflow(...(d > 0 ? [b, a] : [a, b]))) bad.push(`wire ${i} points against gflow`); });
+    // Left to right is time: later finishing is never further left, every
+    // wire's arrow points right, and no two spiders are in one place.
+    const { x, y } = r.layout, order = [...x.keys()].filter((u) => !outs.has(u)).sort((a, b) => x[a] - x[b]);
+    if (order.some((u, i) => i && r.lastStep[order[i - 1]] > r.lastStep[u])) bad.push("ZX tab: spiders are not in the order they finish");
+    r.wires.forEach(([a, b], i) => { const d = r.wireDir[i]; if (d && !(d * (x[b] - x[a]) > 0)) bad.push(`ZX tab: the arrow of wire ${i} does not point right`); });
+    if (new Set(x.map((p, u) => p + "," + y[u])).size !== r.n || y.some((p) => !(p > 0 && p < 1))) bad.push("ZX tab: spiders overlap");
     await set("zxwhen", "all");
     if (v.diagWires.some((w) => !/ @ step \d+/.test(w.text))) bad.push("ZX tab: a result's wire does not name its step");
     if (r.flows.some((f) => f.from !== f.to) && !v.diagWires.length) bad.push("ZX tab: no result's wire can be pointed at");

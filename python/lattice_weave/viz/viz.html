@@ -381,39 +381,56 @@ function spiderStatus(r, v, step) {
   return "new";
 }
 
-// Layered layout: columns by graph distance from the inputs, order by barycentre sweeps.
+// The ZX diagram in the order of time: a column per step in which spiders
+// finish, more if some of one step are wired in order; outputs last. So every
+// wire's arrow points right. Up and down, inputs and outputs are on their
+// qubit's line and each other spider on the lane nearest its neighbours that
+// keeps its wires clear of the spiders placed before.
 function layoutDiagram(r, d) {
-  const n = r.n, adj = Array.from({ length: n }, () => []);
-  for (const [a, b] of r.wires) { adj[a].push(b); adj[b].push(a); }
-  const col = new Array(n).fill(-1);
-  let queue = [...new Set(d.inputs.map((x) => x.spider))];
-  for (const v of queue) col[v] = 0;
-  const bfs = (q) => { for (let i = 0; i < q.length; i++) for (const w of adj[q[i]]) if (col[w] < 0) { col[w] = col[q[i]] + 1; q.push(w); } };
-  bfs(queue);
-  for (let v = 0; v < n; v++) if (col[v] < 0) { col[v] = 0; bfs([v]); }
-  let maxCol = Math.max(0, ...col);
-  const outs = new Set(d.outputs.map((x) => x.spider));
-  if (outs.size) { maxCol += 1; for (const v of outs) col[v] = maxCol; }
-  const cols = Array.from({ length: maxCol + 1 }, () => []);
-  for (let v = 0; v < n; v++) cols[col[v]].push(v);
+  const n = r.n, adj = Array.from({ length: n }, () => []), before = Array.from({ length: n }, () => []);
+  r.wires.forEach(([a, b], i) => { adj[a].push(b); adj[b].push(a); if (r.wireDir[i]) before[r.wireDir[i] > 0 ? b : a].push(r.wireDir[i] > 0 ? a : b); });
   const qIn = new Map(d.inputs.map((x) => [x.spider, x.qubit])), qOut = new Map(d.outputs.map((x) => [x.spider, x.qubit]));
-  const y = new Float64Array(n);
-  for (const c of cols) {
-    c.sort((a, b) => (qIn.get(a) ?? qOut.get(a) ?? a) - (qIn.get(b) ?? qOut.get(b) ?? b) || a - b);
-    c.forEach((v, i) => (y[v] = (i + 0.5) / c.length));
-  }
-  for (let it = 0; it < 8; it++) {
-    const order = it % 2 ? [...cols].reverse() : cols;
-    for (const c of order) {
-      if (c.length < 2) continue;
-      const key = new Map(c.map((v) => [v, adj[v].length ? adj[v].reduce((s, w) => s + y[w], 0) / adj[v].length : y[v]]));
-      if (c.every((v) => qIn.has(v) || qOut.has(v))) continue; // keep qubit order at the boundaries
-      c.sort((a, b) => key.get(a) - key.get(b));
-      c.forEach((v, i) => (y[v] = (i + 0.5) / c.length));
+  const rank = new Map((d.order || []).map((v, i) => [v, i])), end = r.lastStep.map((s) => s ?? 0);
+  const byTime = [...Array(n).keys()].sort((a, b) => qOut.has(a) - qOut.has(b) || end[a] - end[b] || (rank.get(a) ?? a) - (rank.get(b) ?? b));
+  const col = new Array(n).fill(0), steps = [];
+  for (let i = 0; i < n;) {
+    const first = steps.length, group = [];
+    while (i < n && (!group.length || (end[byTime[i]] === end[group[0]] && qOut.has(byTime[i]) === qOut.has(group[0])))) group.push(byTime[i++]);
+    for (const v of group) {
+      col[v] = Math.max(first, ...before[v].filter((u) => group.includes(u)).map((u) => col[u] + 1));
+      steps[col[v]] = end[v];
     }
   }
-  const x = col.map((c) => (maxCol ? c / maxCol : 0.5));
-  return { x, y: Array.from(y), maxColSize: Math.max(1, ...cols.map((c) => c.length)), cols: maxCol + 1 };
+  const cols = steps.length, size = new Array(cols).fill(0);
+  for (const v of byTime) size[col[v]]++;
+  // An odd number of lanes to a qubit, so that its line is one.
+  const nq = Math.max(1, d.inputs.length, d.outputs.length);
+  let k = Math.ceil(Math.max(5, ...size, 1.6 * Math.sqrt(n)) / nq); if (k % 2 === 0) k++;
+  const lanes = nq * k, lane = new Array(n).fill(-1), used = Array.from({ length: cols }, () => new Set()), placed = [];
+  const line = (q) => q * k + (k - 1) / 2;
+  for (const [v, q] of [...qIn, ...qOut]) if (lane[v] < 0 && !used[col[v]].has(line(q))) { lane[v] = line(q); used[col[v]].add(lane[v]); placed.push(v); }
+  // Spiders a wire from (c0, l0) to (c1, l1) would run through.
+  const through = (c0, l0, c1, l1) => {
+    let hits = 0;
+    for (const u of placed) if (col[u] > Math.min(c0, c1) && col[u] < Math.max(c0, c1) && Math.abs(l0 + ((l1 - l0) * (col[u] - c0)) / (c1 - c0) - lane[u]) < 0.45) hits++;
+    return hits;
+  };
+  for (const v of byTime) {
+    if (lane[v] >= 0) continue;
+    const near = adj[v].filter((u) => lane[u] >= 0), want = near.length ? near.reduce((t, u) => t + lane[u], 0) / near.length : (lanes - 1) / 2;
+    const ends = near.slice(0, 12), wired = [...qIn].map(([u, q]) => [u, line(q)]);
+    let best = null, least = Infinity;
+    for (let l = 0; l < lanes; l++) {
+      if (used[col[v]].has(l)) continue;
+      let cost = Math.abs(l - want);
+      for (let c = 1; c <= 2; c++) if (used[col[v] - c]?.has(l) || used[col[v] + c]?.has(l)) cost += 3 / c;
+      for (const u of ends) cost += 4 * through(col[v], l, col[u], lane[u]);
+      for (const [u, q] of wired) if (q === l && col[v] < col[u]) cost += 4; // on the way in to u
+      if (cost < least) { least = cost; best = l; }
+    }
+    lane[v] = best; used[col[v]].add(best); placed.push(v);
+  }
+  return { x: col.map((c) => (cols > 1 ? c / (cols - 1) : 0.5)), y: lane.map((l) => (l + 0.5) / lanes), lanes, cols, steps };
 }
 
 // ---------------------------------------------------------------- canvas helpers
@@ -627,7 +644,7 @@ function drawDiagram(r, view) {
   const step = S.step;
   const active = new Set();
   for (const c of (r.layers[step] || new Map()).values()) active.add(c.v);
-  const rad = Math.max(3, Math.min(8, (h - 2 * m) / L.maxColSize / 2.6));
+  const wide = (w - 2 * m - 2 * bw) / Math.max(1, L.cols - 1), rad = Math.max(3, Math.min(8, (h - 2 * m) / L.lanes / 2.4, wide / 2.2));
   view.diagRad = rad;
   // Wires: a Hadamard one blue, dashed until it is made; with the order
   // shown, a head points to the end that finishes later.
@@ -666,7 +683,16 @@ function drawDiagram(r, view) {
     if (order) { if (b.out) head(X(b.spider), Y(b.spider), bx, by, 6); else head(bx, by, X(b.spider), Y(b.spider), 6); }
     g.setLineDash([]); g.globalAlpha = 1;
   }
-  g.font = "10px system-ui"; g.textBaseline = "middle";
+  g.font = "10px system-ui"; g.textBaseline = "middle"; g.textAlign = "center";
+  // The step each column finishes in, below; this step's in bold.
+  let free = -Infinity;
+  L.steps.forEach((s, c) => {
+    const x = m + bw + (L.cols > 1 ? c / (L.cols - 1) : 0.5) * (w - 2 * m - 2 * bw);
+    if (c && L.steps[c - 1] === s || (x < free && s !== step)) return;
+    g.fillStyle = css(s === step ? "--text-primary" : "--text-secondary"); g.font = `${s === step ? 700 : 400} 10px system-ui`;
+    g.fillText(s, x, h - 8); free = x + 20;
+  });
+  g.font = "10px system-ui"; g.textAlign = "left"; g.fillStyle = css("--text-secondary"); g.fillText("finish in step", 0, h - 22);
   for (const b of bnd) {
     const bx = b.out ? w - m : m, by = QY(b.qubit);
     g.fillStyle = css("--text-primary"); g.beginPath(); g.arc(bx, by, Math.max(3.5, rad * 0.6), 0, 2 * Math.PI); g.fill();
@@ -1259,7 +1285,7 @@ function buildViews() {
         <label><input type="checkbox" data-k="ghost" checked> rest faintly</label>
         <button data-k="reset">Reset view</button></div>
         <div><canvas class="v3" data-k="v3" aria-label="The volume in 3D"></canvas></div><div class="legend" data-k="v3legend"></div></div>
-      <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires</span></h2>
+      <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires, left to right in the order they finish</span></h2>
         <div class="bar3"><label title="An arrowhead on each wire, from the spider that finishes first to the one that finishes later. Filled: gflow needs this order."><input type="checkbox" data-k="zxorder" checked> Order</label>
         <span data-k="zxres" class="bar3" style="margin:0"><label title="Which measurement results turn a T around, and the S they decide"><input type="checkbox" data-k="zxts" checked> T and S by measurement results</label>
         <label title="Paulis a measurement result decides on another spider"><input type="checkbox" data-k="zxpauli" checked> Pauli corrections</label>
