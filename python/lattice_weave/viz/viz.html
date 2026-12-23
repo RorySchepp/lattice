@@ -74,7 +74,7 @@ canvas.v3 { cursor: grab; } canvas.v3.dragging { cursor: grabbing; }
 .steps-box { overflow: auto; flex: 1; min-height: 200px; border: solid var(--border); border-width: 1px 0; }
 .steps-box svg { display: block; } .steps-head { position: sticky; top: 0; z-index: 1; background: var(--surface-0); box-shadow: 0 1px var(--border); }
 .steps-box text { font: 600 12px Inter, "Segoe UI", system-ui, sans-serif; fill: var(--text-primary); text-anchor: middle; }
-.steps-box text.id { paint-order: stroke; stroke: var(--surface-0); stroke-width: 3px; font-weight: 400; font-size: 10px; fill: var(--text-secondary); } .steps-box text.fixhead { font-weight: 400; fill: var(--text-secondary); }
+.steps-box text.id { paint-order: stroke; stroke: var(--surface-0); stroke-width: 3px; font-weight: 400; font-size: 10px; fill: var(--text-secondary); }
 .steps-box path { fill: none; stroke-width: 2; } .steps-box .plain { stroke: var(--text-primary); } .steps-box .had { stroke: var(--zx-h); }
 .steps-box .gap { stroke: var(--surface-0); stroke-width: 9; } .steps-box .bit { stroke: var(--corr); stroke-width: 4.4; } .steps-box .hollow { stroke: var(--surface-0); stroke-width: 1.7; }
 .steps-box .dot { fill: var(--corr); } .steps-box .z { fill: var(--zx-z); } .steps-box .x { fill: var(--zx-x); } .steps-box :is(.z, .x) { stroke: var(--text-primary); stroke-width: 1.3; }
@@ -229,21 +229,11 @@ function buildRun(name, sch, findings) {
     name, sch, instr, ...fixes, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, fromPrev, toNext, use, inj, injOf, stepsOf, cellsOf,
     firstStep, lastStep, realisedStep, factories, tPort, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
   };
-  // The order of each wire's ends: from the spider that finishes first; in
-  // one step the diagram's order decides. Outputs stay, so two have none.
-  const rank = new Map((d.order || []).map((v, i) => [v, i])), outs = new Set(d.outputs.map((x) => x.spider));
-  run.wireDir = wires.map(([a, b]) => {
-    if (outs.has(a) && outs.has(b)) return 0;
-    if (outs.has(a) !== outs.has(b)) return outs.has(b) ? 1 : -1;
-    return Math.sign(lastStep[b] - lastStep[a]) || Math.sign((rank.get(b) ?? b) - (rank.get(a) ?? a));
-  });
   // gflow: a result of the first spider may be corrected on the second, so
   // the second must finish later.
   const gflow = new Set();
   (d.corr || []).forEach((c, v) => { for (const w of [...c, ...((d.odd_corr || [])[v] || [])]) if (w !== v) gflow.add(v + "," + w); });
   run.isGflow = (a, b) => gflow.has(a + "," + b);
-  run.wireGflow = wires.map(([a, b], i) => (run.wireDir[i] < 0 ? run.isGflow(b, a) : run.isGflow(a, b)));
-  run.layout = layoutDiagram(run, d);
   run.circuit = d.source && d.source.qasm ? parseQasm(d.source.qasm) : null;
   return run;
 }
@@ -285,17 +275,7 @@ function readCorrections(lines) {
   }
   for (const x of kept) if (!x.simple) { if (!hard.has(x.step)) hard.set(x.step, []); hard.get(x.step).push(x); }
   const fixOf = new Map(kept.filter((x) => x.fix).map((x) => [x.spider, x]));
-  // Each result's way to where it is used on another spider, or into an S fix.
-  const flows = [];
-  for (const x of kept) if (!x.fix) {
-    const seen = new Set();
-    for (const p of x.paulis) if (p.spider !== x.spider && !seen.has(p.spider + p.pauli + p.given)) {
-      seen.add(p.spider + p.pauli + p.given);
-      flows.push({ kind: "pauli", id: x.id, step: x.step, from: x.spider, to: p.spider, pauli: p.pauli, given: p.given });
-    }
-    for (const t of x.turns) flows.push({ kind: "s", id: x.id, step: x.step, from: x.spider, to: t, fixStep: fixOf.get(t)?.step ?? null });
-  }
-  return { hard, fixOf, turned, flows, simpleIds: new Set(kept.filter((x) => x.simple).map((x) => x.id)), results: all };
+  return { hard, fixOf, turned, simpleIds: new Set(kept.filter((x) => x.simple).map((x) => x.id)), results: all };
 }
 // ---------------------------------------------------------------- step by step
 // The schedule as one ZX diagram in time, read from its instructions alone:
@@ -533,7 +513,7 @@ function shownFixes(r, ri) {
 }
 function arrow(g, x0, y0, x1, y1, cut, dash) {
   const a = Math.atan2(y1 - y0, x1 - x0), d = Math.hypot(x1 - x0, y1 - y0);
-  if (d < 2 * cut + 4) return null;
+  if (d < 2 * cut + 4) return;
   const bx = x0 + cut * Math.cos(a), by = y0 + cut * Math.sin(a), ex = x1 - cut * Math.cos(a), ey = y1 - cut * Math.sin(a);
   // Bent a little, so that arrows on one line stay apart.
   const mx = (bx + ex) / 2 - (ey - by) * 0.12, my = (by + ey) / 2 + (ex - bx) * 0.12, t = Math.atan2(ey - my, ex - mx), h = 7;
@@ -541,49 +521,8 @@ function arrow(g, x0, y0, x1, y1, cut, dash) {
   g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(mx, my, ex, ey); g.stroke();
   g.setLineDash([]);
   g.beginPath(); g.moveTo(ex, ey); g.lineTo(ex - h * Math.cos(t - 0.45), ey - h * Math.sin(t - 0.45)); g.lineTo(ex - h * Math.cos(t + 0.45), ey - h * Math.sin(t + 0.45)); g.closePath(); g.fill();
-  return (u) => [bx * (1 - u) ** 2 + 2 * mx * u * (1 - u) + ex * u * u, by * (1 - u) ** 2 + 2 * my * u * (1 - u) + ey * u * u]; // the point a share u along
-}
-// What the ZX tab shows of the results: the chosen steps, the picked
-// correction, the selected spider's own.
-function shownFlows(r, view) {
-  const when = view.zxwhen.value, now = S.step, here = (r.hard.get(now) || []);
-  const one = S.fix && S.fix.run === view.ri && !ended(r) ? here.find((x) => x.id === S.fix.id) : null;
-  return r.flows.filter((f) => {
-    if (!(f.kind === "s" ? view.zxts : view.zxpauli).checked) return false;
-    if (one) return one.fix ? f.kind === "s" && f.to === one.spider : f.id === one.id;
-    if (S.spider != null && f.from !== S.spider && f.to !== S.spider) return false;
-    return when === "all" || (when === "past" ? f.step <= now : !ended(r) && (f.step === now || f.fixStep === now));
-  });
 }
 const xorText = (ids, most = Infinity) => ids.length > most ? `${ids.slice(0, most - 1).join("⊕")}⊕… (${ids.length})` : ids.join("⊕");
-// "m7, m9 @ step 8": results with the step each is measured in.
-function stepNames(fs, most = Infinity) {
-  const by = new Map();
-  for (const f of fs.slice(0, most)) { if (!by.has(f.step)) by.set(f.step, []); by.get(f.step).push(f.id); }
-  return [...by].map(([s, ids]) => `${ids.join(", ")} @ step ${s}`).join("; ") + (fs.length > most ? ` (+${fs.length - most} more)` : "");
-}
-// The classical wire under the pointer in the ZX tab.
-function flowHit(view, e) {
-  const rect = view.diagram.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
-  let best = null, bd = 36;
-  for (const w of view.diagWires || []) for (let u = 0; u <= 1; u += 0.02) { const p = w.curve(u), d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < bd) { bd = d; best = w; } }
-  return best;
-}
-const pauliExp = (f) => f.id + (f.given ? `·(${f.given.replaceAll("^", "⊕")})` : "");
-// Text with exponents: [text, level] pairs, each level smaller and higher.
-function powerText(g, x, y, parts, size, col, right) {
-  const font = (l) => `600 ${Math.max(7, size * 0.8 ** l)}px Inter, system-ui, sans-serif`;
-  let w = 0;
-  for (const [t, l] of parts) { g.font = font(l); w += g.measureText(t).width; }
-  g.textAlign = "left"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = css("--surface-1"); g.fillStyle = col;
-  if (right) x -= w;
-  x = Math.max(2, Math.min(x, g.canvas.clientWidth - w - 2));
-  const at = [];
-  for (const [t, l, c] of parts) { g.font = font(l); at.push([t, l, x, c]); x += g.measureText(t).width; }
-  for (const [t, l, u] of at) { g.font = font(l); g.strokeText(t, u, y - l * size * 0.36); }
-  for (const [t, l, u, c] of at) { g.font = font(l); g.fillStyle = c || col; g.fillText(t, u, y - l * size * 0.36); }
-}
-
 function parseQasm(text) {
   let nq = 0;
   const gates = [];
@@ -620,56 +559,136 @@ function spiderStatus(r, v, step) {
   return "new";
 }
 
-// The ZX diagram in the order of time: a column per step in which spiders
-// finish, more if some of one step are wired in order; outputs last. So every
-// wire's arrow points right. Up and down, inputs and outputs are on their
-// qubit's line and each other spider on the lane nearest its neighbours that
-// keeps its wires clear of the spiders placed before.
-function layoutDiagram(r, d) {
-  const n = r.n, adj = Array.from({ length: n }, () => []), before = Array.from({ length: n }, () => []);
-  r.wires.forEach(([a, b], i) => { adj[a].push(b); adj[b].push(a); if (r.wireDir[i]) before[r.wireDir[i] > 0 ? b : a].push(r.wireDir[i] > 0 ? a : b); });
-  const qIn = new Map(d.inputs.map((x) => [x.spider, x.qubit])), qOut = new Map(d.outputs.map((x) => [x.spider, x.qubit]));
-  const rank = new Map((d.order || []).map((v, i) => [v, i])), end = r.lastStep.map((s) => s ?? 0);
-  const byTime = [...Array(n).keys()].sort((a, b) => qOut.has(a) - qOut.has(b) || end[a] - end[b] || (rank.get(a) ?? a) - (rank.get(b) ?? b));
-  const col = new Array(n).fill(0), steps = [];
-  for (let i = 0; i < n;) {
-    const first = steps.length, group = [];
-    while (i < n && (!group.length || (end[byTime[i]] === end[group[0]] && qOut.has(byTime[i]) === qOut.has(group[0])))) group.push(byTime[i++]);
-    for (const v of group) {
-      col[v] = Math.max(first, ...before[v].filter((u) => group.includes(u)).map((u) => col[u] + 1));
-      steps[col[v]] = end[v];
+// Places the nodes of a plain graph for looking at, in a box W wide and 1 high.
+// The nodes in pinned stay where it puts them, [x, y]. The others start so that
+// distances on the page follow distances in the graph (stress majorization, from
+// a few starts); then single nodes move wherever that leaves fewer crossings,
+// shorter wires, and nodes clear of each other and of other wires. Always the
+// same for the same graph.
+function placeGraph(n, wires, pinned, W) {
+  let seed = 7;
+  const rand = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const gap = Math.sqrt(W / n), edge = Math.min(0.12 * W, 0.8 * gap);
+  const adj = Array.from({ length: n }, () => []), m = wires.length;
+  wires.forEach(([a, b], i) => { adj[a].push([b, i]); adj[b].push([a, i]); });
+  const sets = adj.map((l) => new Set(l.map((e) => e[0])));
+  // Graph distances. A wire is longer the fewer neighbours its ends share, so
+  // that busy spiders get room and alike ones sit together.
+  const dist = (alike) => {
+    const len = wires.map(([a, b]) => { if (!alike) return 1; let c = 0; for (const u of sets[a]) if (sets[b].has(u)) c++; return Math.sqrt(sets[a].size + sets[b].size - 2 * c); });
+    const D = new Float64Array(n * n).fill(Infinity);
+    for (let s = 0; s < n; s++) {
+      const done = new Uint8Array(n), at = s * n; D[at + s] = 0;
+      for (;;) {
+        let u = -1; for (let v = 0; v < n; v++) if (!done[v] && D[at + v] < Infinity && (u < 0 || D[at + v] < D[at + u])) u = v;
+        if (u < 0) break; done[u] = 1;
+        for (const [v, i] of adj[u]) D[at + v] = Math.min(D[at + v], D[at + u] + len[i]);
+      }
     }
-  }
-  const cols = steps.length, size = new Array(cols).fill(0);
-  for (const v of byTime) size[col[v]]++;
-  // An odd number of lanes to a qubit, so that its line is one.
-  const nq = Math.max(1, d.inputs.length, d.outputs.length);
-  let k = Math.ceil(Math.max(5, ...size, 1.6 * Math.sqrt(n)) / nq); if (k % 2 === 0) k++;
-  const lanes = nq * k, lane = new Array(n).fill(-1), used = Array.from({ length: cols }, () => new Set()), placed = [];
-  const line = (q) => q * k + (k - 1) / 2;
-  for (const [v, q] of [...qIn, ...qOut]) if (lane[v] < 0 && !used[col[v]].has(line(q))) { lane[v] = line(q); used[col[v]].add(lane[v]); placed.push(v); }
-  // Spiders a wire from (c0, l0) to (c1, l1) would run through.
-  const through = (c0, l0, c1, l1) => {
-    let hits = 0;
-    for (const u of placed) if (col[u] > Math.min(c0, c1) && col[u] < Math.max(c0, c1) && Math.abs(l0 + ((l1 - l0) * (col[u] - c0)) / (c1 - c0) - lane[u]) < 0.45) hits++;
-    return hits;
+    let far = 0; for (const d of D) if (d < Infinity) far = Math.max(far, d);
+    for (let i = 0; i < D.length; i++) if (D[i] === Infinity) D[i] = far * 0.7; // parts that are not joined
+    return D;
   };
-  for (const v of byTime) {
-    if (lane[v] >= 0) continue;
-    const near = adj[v].filter((u) => lane[u] >= 0), want = near.length ? near.reduce((t, u) => t + lane[u], 0) / near.length : (lanes - 1) / 2;
-    const ends = near.slice(0, 12), wired = [...qIn].map(([u, q]) => [u, line(q)]);
-    let best = null, least = Infinity;
-    for (let l = 0; l < lanes; l++) {
-      if (used[col[v]].has(l)) continue;
-      let cost = Math.abs(l - want);
-      for (let c = 1; c <= 2; c++) if (used[col[v] - c]?.has(l) || used[col[v] + c]?.has(l)) cost += 3 / c;
-      for (const u of ends) cost += 4 * through(col[v], l, col[u], lane[u]);
-      for (const [u, q] of wired) if (q === l && col[v] < col[u]) cost += 4; // on the way in to u
-      if (cost < least) { least = cost; best = l; }
+  const free = [...Array(n).keys()].filter((v) => !pinned.has(v)), inX = (p) => Math.max(edge, Math.min(W - edge, p)), inY = (p) => Math.max(0, Math.min(1, p));
+  const stress = (D, x, y, sweeps) => {
+    for (let k = 0; k < sweeps; k++) {
+      let moved = 0;
+      for (const i of free) {
+        let sx = 0, sy = 0, sw = 0;
+        for (let j = 0; j < n; j++) {
+          if (j === i) continue;
+          const d = D[i * n + j], w = 1 / d, dx = x[i] - x[j], dy = y[i] - y[j], r = d / (Math.sqrt(dx * dx + dy * dy) || 1e-9);
+          sx += w * (x[j] + dx * r); sy += w * (y[j] + dy * r); sw += w;
+        }
+        sx = inX(sx / sw); sy = inY(sy / sw); moved = Math.max(moved, Math.abs(sx - x[i]) + Math.abs(sy - y[i])); x[i] = sx; y[i] = sy;
+      }
+      if (moved < 1e-4) break;
     }
-    lane[v] = best; used[col[v]].add(best); placed.push(v);
+  };
+  const A = Int32Array.from(wires, (w) => w[0]), B = Int32Array.from(wires, (w) => w[1]);
+  const crossings = (x, y) => {
+    let k = 0;
+    for (let i = 0; i < m; i++) for (let j = 0; j < i; j++) if (cross(x[A[i]], y[A[i]], x[B[i]], y[B[i]], A[i], B[i], j, x, y)) k++;
+    return k;
+  };
+  const cross = (px, py, qx, qy, a, b, j, x, y) => {
+    const c = A[j], d = B[j]; if (c === a || c === b || d === a || d === b) return false;
+    const cx = x[c], cy = y[c], dx = x[d], dy = y[d], ux = qx - px, uy = qy - py;
+    if ((ux * (cy - py) - uy * (cx - px)) * (ux * (dy - py) - uy * (dx - px)) >= 0) return false;
+    const vx = dx - cx, vy = dy - cy;
+    return (vx * (py - cy) - vy * (px - cx)) * (vx * (qy - cy) - vy * (qx - cx)) < 0;
+  };
+  // Moves nodes from where they crowd to where there is room, in the same order.
+  const even = (p, lo, hi) => { free.slice().sort((a, b) => p[a] - p[b]).forEach((v, i, l) => { p[v] = 0.3 * p[v] + 0.7 * (lo + ((i + 0.5) / l.length) * (hi - lo)); }); };
+  const starts = [];
+  const tries = m > 1500 ? 1 : n > 300 ? 2 : n > 120 ? 3 : 6, D = [false, true].map((alike) => {
+    // Scaled so that pinned nodes are on average as far apart as in the box, or the farthest nodes if there are none.
+    const d = dist(alike); let page = 0, graph = 0;
+    for (const [u, p] of pinned) for (const [v, q] of pinned) if (p[0] !== q[0]) { page += Math.hypot(p[0] - q[0], p[1] - q[1]); graph += d[u * n + v]; }
+    if (!page) { page = W; graph = d.reduce((a, b) => Math.max(a, b), 1); }
+    return d.map((q) => (0.9 * q * page) / graph);
+  });
+  for (let t = 0; t < tries; t++) {
+    const x = new Float64Array(n), y = new Float64Array(n), d = D[t % 2];
+    for (const [v, p] of pinned) [x[v], y[v]] = p;
+    // The first two start between the pinned nodes by how near each is, the others anywhere.
+    for (const v of free) {
+      let sx = 0, sy = 0, sw = 0;
+      if (t < 2) for (const [u, p] of pinned) { const w = d[v * n + u] ** -3; sx += w * p[0]; sy += w * p[1]; sw += w; }
+      x[v] = inX(sw ? sx / sw + 0.02 * rand() : W * rand()); y[v] = inY(sw ? sy / sw + 0.02 * rand() : rand());
+    }
+    stress(d, x, y, 100);
+    if (free.length > 60) { even(x, edge, W - edge); even(y, 0, 1); }
+    const k = crossings(x, y);
+    starts.push({ x, y, k });
   }
-  return { x: col.map((c) => (cols > 1 ? c / (cols - 1) : 0.5)), y: lane.map((l) => (l + 0.5) / lanes), lanes, cols, steps };
+  starts.sort((a, b) => a.k - b.k);
+  let { x, y } = starts[0];
+  // With very many wires, crossings cannot be helped: room counts for more.
+  const gx = Math.min(0.9 * gap, 0.35), weight = Math.min(n > 60 ? 1 : 3, (3 * n / m) ** 2), clear = 0.4 * gap;
+  // Too near a wire: 1 on it, 0 from a distance of clear.
+  const near = (px, py, ax, ay, bx, by) => {
+    if ((px < ax - clear && px < bx - clear) || (px > ax + clear && px > bx + clear) || (py < ay - clear && py < by - clear) || (py > ay + clear && py > by + clear)) return 0;
+    const ux = bx - ax, uy = by - ay, t = Math.max(0, Math.min(1, ((px - ax) * ux + (py - ay) * uy) / (ux * ux + uy * uy || 1))), dx = px - ax - t * ux, dy = py - ay - t * uy, q = dx * dx + dy * dy;
+    return q < clear * clear ? 1 - Math.sqrt(q) / clear : 0;
+  };
+  const cost = (v, px, py, most) => {
+    let c = 0;
+    for (let u = 0; u < n; u++) if (u !== v) { const dx = (px - x[u]) * 0.8, dy = py - y[u]; if (Math.abs(dx) < gx && Math.abs(dy) < gx) { const r = Math.sqrt(dx * dx + dy * dy) / gx; if (r < 1) c += 40 * (1 - r) ** 2; } }
+    for (const [u] of adj[v]) c += (0.35 * Math.hypot(px - x[u], py - y[u])) / gap;
+    for (let j = 0; j < m; j++) if (A[j] !== v && B[j] !== v) c += 3 * near(px, py, x[A[j]], y[A[j]], x[B[j]], y[B[j]]);
+    for (const [u] of adj[v]) {
+      if (c > most) return c;
+      for (let w = 0; w < n; w++) if (w !== v && w !== u) c += 3 * near(x[w], y[w], px, py, x[u], y[u]);
+      for (let j = 0; j < m; j++) if (cross(px, py, x[u], y[u], v, u, j, x, y)) c += weight;
+    }
+    return c;
+  };
+  // Small diagrams get several goes, from each start, of which the best counts. Early on a move
+  // may also make things a little worse, to get out of a corner.
+  const goes = n > 120 ? 1 : 12, all = 1.5e8 / goes;
+  let least = Infinity;
+  for (let go = 0; go < goes; go++) {
+    const old = [x, y]; const from = starts[go % starts.length]; x = from.x.slice(); y = from.y.slice();
+    const order = free.slice(), rounds = Math.max(m > 1500 ? 1 : 3, Math.min(250, Math.floor(all / (7 * (n + m) * (n + 2 * m)))));
+    for (let q = 0; q < rounds; q++) {
+      const cool = Math.max(0, 1 - q / (0.8 * rounds)), heat = rounds > 30 ? 1.5 * weight * cool * cool : 0;
+      for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+      for (const v of order) {
+        let now = cost(v, x[v], y[v], Infinity);
+        for (let k = 0; k < 6; k++) {
+          let px = x[v], py = y[v];
+          if (k === 0 && adj[v].length) { px = py = 0; for (const [u] of adj[v]) { px += x[u] / adj[v].length; py += y[u] / adj[v].length; } }
+          const far = k < 5 ? gap * (0.15 + (k === 1 ? 6 : 2.5) * cool * rand()) : 0.15 * gap, a = rand() * 2 * Math.PI, most = now - heat * Math.log(1 - rand());
+          px = inX(px + far * Math.cos(a)); py = inY(py + far * Math.sin(a));
+          const then = cost(v, px, py, most); if (then < most - 1e-6) { x[v] = px; y[v] = py; now = then; }
+        }
+      }
+    }
+    let sum = 0; for (let v = 0; v < n; v++) sum += cost(v, x[v], y[v], Infinity);
+    if (sum < least) least = sum; else [x, y] = old;
+  }
+  return { x, y, crossings: crossings(x, y) };
 }
 
 // ---------------------------------------------------------------- canvas helpers
@@ -870,139 +889,49 @@ function boardTip(r, h) {
 }
 const tileName = (r, h) => `Tile ${h.x}, ${h.y} · ${{ S: "slot", ".": "lane", "#": "dead" }[r.tiles[h.t]] || "tile"}`;
 
+// The ZX diagram itself: spiders and Hadamard wires, inputs on the left and
+// outputs on the right in the order of the qubits. Placed when first shown.
 function drawDiagram(r, view) {
-  const cv = view.diagram, w = cv.parentElement.clientWidth;
-  const h = Math.max(320, innerHeight - 190);
-  const g = setupCanvas(cv, w, h);
-  // Boundary nodes sit at the left and right edges, spiders between them.
-  const m = 32, bw = 34, L = r.layout;
-  const X = (v) => m + bw + L.x[v] * (w - 2 * m - 2 * bw), Y = (v) => m + L.y[v] * (h - 2 * m);
-  const nq = Math.max(r.sch.diagram.inputs.length, r.sch.diagram.outputs.length, 1);
-  const QY = (q) => m + ((q + 0.5) / nq) * (h - 2 * m);
-  view.diagPos = { X, Y, QY, xIn: m, xOut: w - m };
-  const step = S.step;
-  const active = new Set();
-  for (const c of (r.layers[step] || new Map()).values()) active.add(c.v);
-  const wide = (w - 2 * m - 2 * bw) / Math.max(1, L.cols - 1), rad = Math.max(3, Math.min(8, (h - 2 * m) / L.lanes / 2.4, wide / 2.2));
-  view.diagRad = rad;
-  // Wires: a Hadamard one blue, dashed until it is made; with the order
-  // shown, a head points to the end that finishes later.
-  const order = view.zxorder.checked, count = { order: 0, s: 0, pauli: 0 };
-  const head = (x0, y0, x1, y1, h, filled = true) => {
-    const t = Math.atan2(y1 - y0, x1 - x0), px = x0 + (x1 - x0) * 0.58, py = y0 + (y1 - y0) * 0.58;
-    g.setLineDash([]); g.fillStyle = g.strokeStyle;
-    g.beginPath(); g.moveTo(px, py); g.lineTo(px - h * Math.cos(t - 0.45), py - h * Math.sin(t - 0.45)); g.lineTo(px - h * Math.cos(t + 0.45), py - h * Math.sin(t + 0.45)); g.closePath();
-    if (filled) g.fill();
-    else { g.fillStyle = css("--surface-1"); g.globalAlpha = Math.max(0.5, g.globalAlpha); g.fill(); g.lineWidth = 1; g.stroke(); }
-    count.order++;
-  };
-  for (let i = 0; i < r.wires.length; i++) {
-    const [a, b, had] = r.wires[i];
-    const rs = r.realisedStep[i];
-    const done = rs != null && rs <= step, now = rs === step;
-    const sel = S.spider === a || S.spider === b;
-    g.strokeStyle = css(had ? "--zx-h" : "--text-primary");
-    g.globalAlpha = sel ? 1 : S.spider != null ? 0.15 : done ? 0.8 : 0.35;
-    g.lineWidth = now ? 3 : sel ? 2 : 1;
-    g.setLineDash(done ? [] : [3, 3]);
+  const cv = view.diagram, w = cv.parentElement.clientWidth, h = Math.max(320, innerHeight - 190), g = setupCanvas(cv, w, h);
+  const d = r.sch.diagram, mx = 36, my = 20, n = r.n;
+  if (!r.zx) {
+    const wires = r.wires.map(([a, b, had]) => [a, b, had]), ends = [], pinned = new Map(), W = Math.max(1, Math.min(3, (w - 2 * mx) / (h - 2 * my)));
+    for (const [list, x] of [[d.inputs, 0], [d.outputs, W]]) for (const b of list) { pinned.set(n + ends.length, [x, (b.qubit + 0.5) / list.length]); wires.push([n + ends.length, b.spider, b.hadamard]); ends.push({ q: b.qubit, out: x > 0 }); }
+    r.zx = { wires, ends, W, ...placeGraph(n + ends.length, wires, pinned, W) };
+  }
+  const L = r.zx, X = (v) => mx + (L.x[v] / L.W) * (w - 2 * mx), Y = (v) => my + L.y[v] * (h - 2 * my);
+  const gap = Math.sqrt(((w - 2 * mx) * (h - 2 * my)) / (n + L.ends.length)), rad = Math.max(3, Math.min(10, gap * 0.2)), named = gap > 40, ink = css("--text-primary");
+  view.diagPos = { X, Y, rad };
+  const on = S.spider != null && S.spider < n ? S.spider : null, near = new Set([on]);
+  // Those of the selected spider last, on top.
+  for (const mine of [false, true]) for (const [a, b, had] of L.wires) {
+    if ((on != null && (a === on || b === on)) !== mine) continue;
+    if (mine) near.add(a).add(b);
+    g.strokeStyle = css(had ? "--zx-h" : "--text-primary"); g.lineWidth = mine ? 2.4 : 1.4;
+    g.globalAlpha = mine ? 1 : on != null ? 0.12 : Math.max(0.2, Math.min(1, (4 * n) / L.wires.length));
     g.beginPath(); g.moveTo(X(a), Y(a)); g.lineTo(X(b), Y(b)); g.stroke();
-    const dir = r.wireDir[i], [u, v] = dir < 0 ? [b, a] : [a, b];
-    if (order && dir) head(X(u), Y(u), X(v), Y(v), sel || now ? 10 : 7, r.wireGflow[i]);
   }
-  g.setLineDash([]); g.globalAlpha = 1;
-  // Boundary wires and nodes: inputs on the left, outputs on the right, in black.
-  const bnd = [...r.sch.diagram.inputs.map((b) => ({ ...b, out: false })), ...r.sch.diagram.outputs.map((b) => ({ ...b, out: true }))];
-  for (const b of bnd) {
-    const bx = b.out ? w - m : m, by = QY(b.qubit), rs = b.out ? r.N : 1;
-    const done = rs != null && rs <= step, sel = S.spider === b.spider;
-    g.strokeStyle = css(b.hadamard ? "--zx-h" : "--text-primary");
-    g.globalAlpha = sel ? 1 : S.spider != null ? 0.15 : done ? 0.8 : 0.35; g.lineWidth = rs === step ? 3 : sel ? 2 : 1;
-    g.setLineDash(done ? [] : [3, 3]);
-    g.beginPath(); g.moveTo(bx, by); g.lineTo(X(b.spider), Y(b.spider)); g.stroke();
-    if (order) { if (b.out) head(X(b.spider), Y(b.spider), bx, by, 6); else head(bx, by, X(b.spider), Y(b.spider), 6); }
-    g.setLineDash([]); g.globalAlpha = 1;
-  }
-  g.font = "10px system-ui"; g.textBaseline = "middle"; g.textAlign = "center";
-  // The step each column finishes in, below; this step's in bold.
-  let free = -Infinity;
-  L.steps.forEach((s, c) => {
-    const x = m + bw + (L.cols > 1 ? c / (L.cols - 1) : 0.5) * (w - 2 * m - 2 * bw);
-    if (c && L.steps[c - 1] === s || (x < free && s !== step)) return;
-    g.fillStyle = css(s === step ? "--text-primary" : "--text-secondary"); g.font = `${s === step ? 700 : 400} 10px system-ui`;
-    g.fillText(s, x, h - 8); free = x + 20;
+  g.textBaseline = "middle";
+  const dim = (v) => { g.globalAlpha = on == null || near.has(v) ? 1 : 0.3; };
+  L.ends.forEach((e, i) => {
+    const v = n + i; dim(v); g.fillStyle = ink; g.beginPath(); g.arc(X(v), Y(v), 3.5, 0, 2 * Math.PI); g.fill();
+    g.font = "11px Inter, system-ui, sans-serif"; g.fillStyle = css("--text-secondary"); g.textAlign = e.out ? "left" : "right"; g.fillText("q" + e.q, X(v) + (e.out ? 8 : -8), Y(v));
   });
-  g.font = "10px system-ui"; g.textAlign = "left"; g.fillStyle = css("--text-secondary"); g.fillText("finish in step", 0, h - 22);
-  for (const b of bnd) {
-    const bx = b.out ? w - m : m, by = QY(b.qubit);
-    g.fillStyle = css("--text-primary"); g.beginPath(); g.arc(bx, by, Math.max(3.5, rad * 0.6), 0, 2 * Math.PI); g.fill();
-    g.fillStyle = css("--text-secondary"); g.textAlign = b.out ? "left" : "right";
-    g.fillText("q" + b.qubit, bx + (b.out ? 7 : -7), by);
+  g.textAlign = "center"; g.font = "600 11px Inter, system-ui, sans-serif";
+  for (let v = 0; v < n; v++) {
+    const text = named ? phaseText(r.k[v]) : "", half = text ? Math.max(rad, g.measureText(text).width / 2 + 5) : rad, x = X(v), y = Y(v);
+    // Solid under a dimmed one, so that no wire shows through.
+    g.globalAlpha = 1; g.fillStyle = css("--surface-1"); roundRect(g, x - half, y - rad, 2 * half, 2 * rad, rad); g.fill(); dim(v);
+    g.fillStyle = css("--zx-z"); g.fill(); g.strokeStyle = v === on ? css("--select") : ink; g.lineWidth = v === on ? 2.5 : 1.2; g.stroke();
+    if (text) { g.fillStyle = "#1a1a19"; g.fillText(text, x, y + 0.5); }
   }
-  // Spiders.
-  g.textAlign = "center";
-  for (let v = 0; v < r.n; v++) {
-    const st = spiderStatus(r, v, step);
-    g.beginPath(); g.arc(X(v), Y(v), rad, 0, 2 * Math.PI);
-    g.fillStyle = st === "closed" ? css("--closed") : st === "new" ? css("--surface-1") : css("--open");
-    g.fill();
-    g.lineWidth = 1.2; g.strokeStyle = st === "new" ? css("--text-secondary") : st === "closing" ? css("--text-primary") : g.fillStyle; g.stroke();
-    if (r.k[v] % 2 === 1 && rad >= 4) { g.fillStyle = st === "new" ? css("--text-primary") : css("--surface-1"); g.font = `700 ${Math.round(rad * 1.2)}px Inter, system-ui, sans-serif`; g.fillText("T", X(v), Y(v) + 0.5); }
-    else if ((r.k[v] === 2 || r.k[v] === 6) && rad >= 4) { g.fillStyle = st === "new" ? css("--text-primary") : css("--surface-1"); g.font = `700 ${Math.round(rad * 1.2)}px Inter, system-ui, sans-serif`; g.fillText("S", X(v), Y(v) + 0.5); }
-    if (active.has(v)) { g.strokeStyle = css(colourOf(v)); g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 3, 0, 2 * Math.PI); g.stroke(); }
-    if (S.spider === v) { g.strokeStyle = css("--select"); g.lineWidth = 3; g.beginPath(); g.arc(X(v), Y(v), rad + 6, 0, 2 * Math.PI); g.stroke(); }
-  }
-  // Measurement results on their classical wires: to the Paulis they decide
-  // on other spiders and, dashed, into the S fix of a T they turn around.
-  const flows = shownFlows(r, view), few = flows.length <= 14, corr = css("--corr");
-  // The S sits above its spider, to the right; its T's label to the left.
-  const up = rad + 11, sx = (v) => X(v) + up, sy = (v) => Y(v) - up, sr = Math.max(4, rad * 0.75);
-  g.lineWidth = few ? 2 : 1.3;
-  const pairs = new Map(), fixes = new Set(), at = new Map();
-  for (const f of flows) {
-    count[f.kind]++;
-    const k = `${f.kind},${f.from},${f.to}`;
-    if (!pairs.has(k)) pairs.set(k, { ...f, ids: new Map() });
-    pairs.get(k).ids.set(f.id, f);
-    if (f.kind === "s") fixes.add(f.to);
-    else { if (!at.has(f.to)) at.set(f.to, []); at.get(f.to).push(f); }
-  }
-  // Each wire is named by its results and the step they are measured in.
-  // Magenta: gflow has the target correct the source; orange: it has not.
-  const names = [], named = pairs.size <= 60;
-  view.diagWires = [];
-  for (const p of pairs.values()) {
-    const col = p.from === p.to || r.isGflow(p.from, p.to) ? corr : css("--corr-own"), fs = [...p.ids.values()];
-    g.strokeStyle = g.fillStyle = col;
-    if (p.from === p.to) { g.setLineDash([3, 2]); g.beginPath(); g.moveTo(X(p.to) + rad * 0.8, Y(p.to) - rad * 0.8); g.lineTo(sx(p.to) - sr * 0.7, sy(p.to) + sr * 0.7); g.stroke(); g.setLineDash([]); continue; }
-    const curve = arrow(g, X(p.from), Y(p.from), p.kind === "s" ? sx(p.to) : X(p.to), p.kind === "s" ? sy(p.to) : Y(p.to), p.kind === "s" ? sr + 2 : rad + 4, p.kind === "s");
-    if (!curve) continue;
-    const text = stepNames(fs);
-    view.diagWires.push({ curve, text: `spider ${p.from} to ${p.to}: ${text}\n` + (p.kind === "s" ? `decides its S fix${p.fixStep ? ` in step ${p.fixStep}` : ""}` : [...new Set(fs.map((f) => f.pauli))].join(", ") + " correction") + (r.isGflow(p.from, p.to) ? "\nin gflow's correction set" : "\nnot in gflow's correction set") });
-    if (named) names.push([curve(0.3), stepNames(fs, few ? 3 : 1), col]);
-  }
-  for (const [m, t, col] of names) powerText(g, m[0], m[1], [[t, 0]], few ? 10 : 9, col);
-  // T to the (-1)^m, and its fix, S to the m, beside the spider.
-  for (const v of fixes) {
-    const e = xorText(r.turned.get(v).map((x) => x.id), S.spider === v ? Infinity : 3);
-    g.fillStyle = css("--surface-1"); g.strokeStyle = corr; g.lineWidth = 1.5;
-    g.beginPath(); g.arc(sx(v), sy(v), sr, 0, 2 * Math.PI); g.fill(); g.stroke();
-    if (rad >= 4) {
-      powerText(g, sx(v) + sr + 2, sy(v), [["S", 0], [e, 1]], 11, corr);
-      powerText(g, X(v) + 3, sy(v), [["T", 0], ["(−1)", 1], [e, 2]], 11, corr, true);
-    }
-  }
-  if (few || S.spider != null) for (const [v, fs] of at) {
-    const most = S.spider === v ? 12 : 3, parts = fs.slice(0, most).flatMap((f) => { const c = r.isGflow(f.from, v) ? corr : css("--corr-own"); return [[(f === fs[0] ? "" : " ") + f.pauli, 0, c], [pauliExp(f), 1, c]]; });
-    if (fs.length > most) parts.push([` +${fs.length - most}`, 0]);
-    powerText(g, X(v) + rad + 4, Y(v) + rad + 9, parts, 11, corr);
-  }
-  view.diagCount = count;
+  g.globalAlpha = 1;
 }
 function diagramHit(r, view, e) {
-  const rect = view.diagram.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const rect = view.diagram.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top, P = view.diagPos;
   let best = null, bd = Infinity;
-  for (let v = 0; v < r.n; v++) { const d = (view.diagPos.X(v) - x) ** 2 + (view.diagPos.Y(v) - y) ** 2; if (d < bd) { bd = d; best = v; } }
-  return bd <= (view.diagRad + 6) ** 2 ? best : null;
+  for (let v = 0; v < r.n; v++) { const d = (P.X(v) - x) ** 2 + (P.Y(v) - y) ** 2; if (d < bd) { bd = d; best = v; } }
+  return bd <= (P.rad + 6) ** 2 ? best : null;
 }
 function spiderTip(r, v) {
   const lines = [`spider ${v}: phase ${r.k[v]}π/4 (${spiderStatus(r, v, S.step)})`];
@@ -1275,8 +1204,7 @@ function stepsSvg(D, L) {
   const twin = (p) => `<path class="gap" d="${p}"/><path class="bit" d="${p}"/><path class="hollow" d="${p}"/>`, dot = (x, yy) => `<circle class="dot" cx="${f1(x)}" cy="${f1(yy)}" r="3.6"/>`;
   const strips = [], heads = [];
   for (let t = 1; t <= D.steps; t++) {
-    const a = x1[t], b = x0[t + 1], at = nx[nodes.findIndex((n) => n.t === t)] ?? (x0[t] + x1[t]) / 2;
-    if (L.slots[t].length && b - a > 74) heads.push(`<text x="${f1((a + b) / 2)}" y="17" class="fixhead">corrections</text>`);
+    const b = x0[t + 1], at = nx[nodes.findIndex((n) => n.t === t)] ?? (x0[t] + x1[t]) / 2;
     // Between a step, with its corrections, and the next.
     if (t < D.steps) { strips.push(`<path class="next" d="M${f1(b)} 0V${L.H}"/>`); heads.push(`<path class="next" d="M${f1(b)} 0V26"/>`); }
     heads.push(`<text x="${f1(at)}" y="17" data-head="${t}">${L.big[t] ? "Step " + t : t}</text>`);
@@ -1433,11 +1361,11 @@ function drawSteps(r, view) {
   view.stepsinfo.textContent = picked.length ? picked.map((id) => resultText(r, L.byId.get(id))).join(" ") : S.spider != null ? `Spider ${S.spider}, and the results from and to it.` : "Click a result or a spider to follow it.";
   // The current step is marked, and brought into view when it changes.
   const t = S.step, shown = t >= 1 && t <= D.steps;
-  for (const el of [head, body]) { const now = el.querySelector(".now"); now.style.display = shown ? "" : "none"; if (shown) { now.setAttribute("x", L.x0[t]); now.setAttribute("width", L.x1[t] - L.x0[t]); } }
+  for (const el of [head, body]) { const now = el.querySelector(".now"); now.style.display = shown ? "" : "none"; if (shown) { now.setAttribute("x", L.x0[t]); now.setAttribute("width", L.x0[t + 1] - L.x0[t]); } }
   if (view.stepsAt !== t) {
     view.stepsAt = t;
     const a = (shown ? L.x0[t] : t ? L.W : 0) * zoom, b = (shown ? L.x0[t + 1] : a) * zoom;
-    if (a < box.scrollLeft || b > box.scrollLeft + box.clientWidth) box.scrollLeft = a - box.clientWidth / 4;
+    if (a < box.scrollLeft || b > box.scrollLeft + box.clientWidth) box.scrollLeft = a - Math.max(0, Math.min(box.clientWidth / 4, (box.clientWidth - b + a) / 2));
   }
 }
 const nodeSpider = (D, i) => D.nodes[i].v;
@@ -1855,13 +1783,9 @@ function buildViews() {
         <label><input type="checkbox" data-k="ghost" checked> rest faintly</label>
         <button data-k="reset">Reset view</button></div>
         <div><canvas class="v3" data-k="v3" aria-label="The volume in 3D"></canvas></div><div class="legend" data-k="v3legend"></div></div>
-      <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires, left to right in the order they finish</span></h2>
-        <div class="bar3"><label title="An arrowhead on each wire, from the spider that finishes first to the one that finishes later. Filled: gflow needs this order."><input type="checkbox" data-k="zxorder" checked> Order</label>
-        <span data-k="zxres" class="bar3" style="margin:0"><label title="Which measurement results turn a T around, and the S they decide"><input type="checkbox" data-k="zxts" checked> T and S by measurement results</label>
-        <label title="Paulis a measurement result decides on another spider"><input type="checkbox" data-k="zxpauli" checked> Pauli corrections</label>
-        <label>Results of <select data-k="zxwhen"><option value="step">this step</option><option value="past">steps up to this one</option><option value="all">all steps</option></select></label></span></div>
+      <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires</span></h2>
         <div><canvas data-k="diagram" aria-label="ZX diagram"></canvas></div>
-        <div class="legend"><span>${dot("var(--text-primary)")}input, output</span><span>${dot("var(--surface-1)", "border:1px solid var(--text-secondary)")}not started</span><span>${dot("var(--open)")}started</span><span>${dot("var(--closed)")}ended</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span>dashed: not made yet</span><span>ring: in this step</span><span><svg width="10" height="9" viewBox="0 0 10 9"><path d="M1 1v7l8-3.5z" fill="var(--zx-h)" stroke="var(--zx-h)"/></svg>arrow on a wire: from the spider that finishes first, as gflow needs</span><span><svg width="10" height="9" viewBox="0 0 10 9"><path d="M1 1v7l8-3.5z" fill="none" stroke="var(--zx-h)"/></svg>finishes first in this schedule, not needed by gflow</span><span><i class="sw line" style="background:var(--corr)"></i>measurement result to a spider in its gflow correction set</span><span><i class="sw line" style="background:var(--corr-own)"></i>to another spider, still in use at that step</span><span>to an S fix: dashed</span></div></div>
+        <div class="legend"><span>${dot("var(--zx-z)", "border:1px solid var(--text-primary)")}Z spider, with its phase</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span>${dot("var(--text-primary)")}input on the left, output on the right</span></div></div>
       <div data-pane="steps" class="card steps-pane"><h2>Step by step <span class="muted">each step, then its corrections</span></h2>
         <div class="bar3"><label>Size <input type="range" data-k="stepszoom" min="25" max="150" step="5" value="100"></label><label title="Off: only those of the result you click"><input type="checkbox" data-k="stepswires"> All classical wires</label><span class="muted" data-k="stepsinfo"></span></div>
         <div class="steps-box" data-k="steps"></div>
@@ -1880,7 +1804,7 @@ function buildViews() {
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
     const view = { ri, col, stepTable: q("steptable"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
-    for (const k of ["circuit", "circhead", "circlegend", "sthead", "board", "diagram", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "zxorder", "zxts", "zxpauli", "zxwhen", "zxres", "steps", "stepszoom", "stepswires", "stepsinfo", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
+    for (const k of ["circuit", "circhead", "circlegend", "sthead", "board", "diagram", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "steps", "stepszoom", "stepswires", "stepsinfo", "v3", "v3head", "v3legend", "colour", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
     views.push(view);
     wireView(r, view);
     wire3d(r, view);
@@ -1888,13 +1812,11 @@ function buildViews() {
 }
 
 function wireView(r, view) {
-  view.zxres.hidden = !r.results;
-  for (const k of ["zxorder", "zxts", "zxpauli", "zxwhen"]) view[k].addEventListener("change", render);
   const pick = (t, spider) => { S.tile = t != null ? { run: view.ri, t } : null; S.spider = spider; render(); };
   view.board.addEventListener("mousemove", (e) => { const h = boardHit(r, view, e); showTip(e, h && boardTip(r, h)); $("foot-tile").textContent = h ? tileName(r, h) : ""; });
   view.board.addEventListener("mouseleave", () => { hideTip(); $("foot-tile").textContent = ""; });
   view.board.addEventListener("click", (e) => { const h = boardHit(r, view, e); if (h) pick(h.t, h.spider); });
-  view.diagram.addEventListener("mousemove", (e) => { const v = diagramHit(r, view, e); showTip(e, v != null ? spiderTip(r, v) : flowHit(view, e)?.text); });
+  view.diagram.addEventListener("mousemove", (e) => { const v = diagramHit(r, view, e); showTip(e, v != null ? spiderTip(r, v) : null); });
   view.diagram.addEventListener("mouseleave", hideTip);
   view.diagram.addEventListener("click", (e) => { S.tile = null; S.spider = diagramHit(r, view, e); render(); });
   view.stepswires.addEventListener("change", render);

@@ -89,16 +89,9 @@ Click a step's name for its other settings. In the 3D tab, **ZX diagram** makes
 the blocks see-through and draws the diagram inside them: spiders as nodes,
 their cells as lines, and each wire and T or S state where it is made.
 
-The ZX tab shows the spiders left to right in the order they finish, the step
-below, and Hadamard wires in blue. **Order** puts an arrowhead on each wire,
-from the spider that finishes first to the one that finishes later: filled if
-gflow needs that order, hollow if only this schedule has it. The other options follow the measurement
-results `m` along classical wires: a T they turn around, `T^((-1)^m)`, to its
-fix `S^m`, and the Paulis `X^m`, `Z^m` they decide on other spiders (those that
-stay on their own spider are left out). Each names its step (`m264 @ step 8`).
-Magenta ones go to a spider in gflow's correction set, orange ones to another
-that is still in use at that step, which may finish earlier than the measured
-one. Select a spider to see only its own.
+The ZX tab shows the ZX diagram itself: green spiders with their phases, blue
+Hadamard wires, inputs down the left and outputs down the right. The spiders are
+placed to have few crossings and room around each. Click one to see its wires.
 
 The Steps tab draws the whole schedule as one ZX diagram in time: step 1, its
 corrections, step 2, and so on. A spider is a row of nodes joined by plain
