@@ -11,7 +11,7 @@ import zlib
 from typing import Any
 
 Json = dict[str, Any]
-STRUCTURED = ("adder", "toffoli", "hidden-shift", "qaoa", "ghz")
+STRUCTURED = ("adder", "toffoli", "hidden-shift", "qaoa", "ghz", "hub")
 LEVELS = ("partial-clifford", "partial-clifford", "fusion", "clifford")
 """The ZX simplifications drawn from: half the circuits get the default."""
 
@@ -38,7 +38,7 @@ def plan(count: int, seed: int, test: bool, qubits: tuple[int, int] = (2, 32), g
         if rng.random() < structured:
             kind = rng.choice(STRUCTURED)
             q = max(4, q)
-            s = rng.randrange(1000) if kind in ("hidden-shift", "qaoa") else 0
+            s = rng.randrange(1000) if kind in ("hidden-shift", "qaoa", "hub") else 0
             job = {"name": f"{kind}-q{q}-{level}-s{s}", "kind": kind, "qubits": q, "level": level, "seed": s}
         else:
             g, s = between(*gates), rng.randrange(2**31)
@@ -107,6 +107,16 @@ def structured(kind: str, q: int, seed: int) -> Any:
         c.add_gate("HAD", 0)
         for i in range(q - 1):
             c.add_gate("CNOT", i, i + 1)
+    elif kind == "hub":  # Bernstein-Vazirani: one qubit reads a secret of the others
+        ones = rng.sample(range(q - 1), rng.randint(max(2, q // 2), q - 1))
+        if rng.random() < 0.5:
+            c.add_gate("NOT", q - 1)
+        for i in range(q):
+            c.add_gate("HAD", i)
+        for i in sorted(ones):
+            c.add_gate("CNOT", i, q - 1)
+        for i in range(q - 1):
+            c.add_gate("HAD", i)
     else:
         raise ValueError(kind)
     return c.to_basic_gates()

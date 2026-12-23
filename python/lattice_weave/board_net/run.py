@@ -55,7 +55,9 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--test-circuits", type=int, default=300)
         p.add_argument("--qubits", type=_range, default=(2, 32), help="default 2-32")
         p.add_argument("--gates", type=_range, default=(10, 1200), help="random circuits' gates (default 10-1200)")
-        p.add_argument("--period", type=int, default=10, help="T factory period (default 10)")
+        p.add_argument("--period", type=int, help="T factory period (default 10; 1 with --free-t)")
+        p.add_argument("--free-t", action="store_true",
+                       help="T states are free: a volume leaves the factories out, as other compilers count it")
         p.add_argument("--seed", type=int, default=0)
         p.add_argument("--picker", default=models.default() or "none",
                        help="the picker to start from and beat (or none)")
@@ -77,6 +79,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     ap = parser()
     a = ap.parse_args(argv)
+    a.period = a.period or (1 if a.free_t else 10)
     first = _file(a.picker)
     say = lambda s: print(s, file=sys.stderr, flush=True)  # noqa: E731
     from . import circuits, data, evaluate
@@ -84,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.what == "test":
         out = a.out or Path(a.model).resolve().parent
         out.mkdir(parents=True, exist_ok=True)
-        o = {"first": first, "model": _file(a.model), "period": a.period}
+        o = {"first": first, "model": _file(a.model), "period": a.period, "free_t": a.free_t}
         ok = evaluate.evaluate(out, o, a.test_circuits, a.seed, a.workers, {"qubits": a.qubits, "gates": a.gates})
         return 0 if ok else 1
 
@@ -110,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     f.write_text(json.dumps(config, indent=1))
 
     plan = {"qubits": a.qubits, "gates": a.gates}
-    o = {"first": first, "period": a.period, "boards": a.boards, "top": a.top}
+    o = {"first": first, "period": a.period, "free_t": a.free_t, "boards": a.boards, "top": a.top}
     path = out / "data.jsonl"
     final = out / "board-net.npz"
     if not final.exists():

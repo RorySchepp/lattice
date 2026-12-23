@@ -29,8 +29,9 @@ def one(job: Json, o: Json) -> Json:
     need = single.need_slots(d, order)[1]
     for way, model in (("picker", o["first"]), ("net", o["model"])):
         if model:
-            sch = data.pack(d, text, single.pick_board(d, data.scorer(model), need, period, order)[0], order, period)
-            out[way] = sch["volume"]
+            key = single.pick_board(d, data.scorer(model), need, period, order)[0]
+            sch = data.pack(d, text, key, order, period)
+            out[way] = data.tiles(key, o["free_t"]) * sch["steps"]
     findings = [f"{x['rule']}: {x['message']}" for x in check_volume(sch)]
     n = len(d["spiders"])
     size = ("structured" if job["kind"] != "random" else

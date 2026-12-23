@@ -33,9 +33,9 @@ TEMP = 0.03
 class Circuit:
     """One circuit, with the boards packed."""
 
-    def __init__(self, r: Json, period: int):
+    def __init__(self, r: Json, period: int, free_t: bool):
         self.case = features.case(r["diagram"], r["order"])
-        self.boards, self.base = features.boards(self.case, r["boards"], period)
+        self.boards, self.base = features.boards(self.case, r["boards"], period, free_t)
         self.y = np.log([b["volume"] for b in r["boards"]]).astype(np.float32)
         self.cut = np.array([b["cut"] for b in r["boards"]])
 
@@ -113,13 +113,13 @@ def fit(train: list[Circuit], val: list[Circuit], a: Any, seed: int, device: Any
     return kept, {"seed": seed, "val_extra": best, "history": history}
 
 
-def circuits_of(records: list[Json], period: int) -> tuple[list[Circuit], list[Circuit]]:
+def circuits_of(records: list[Json], period: int, free_t: bool) -> tuple[list[Circuit], list[Circuit]]:
     """Training and validation circuits, with two boards or more packed
     through."""
     out: dict[str, list[Circuit]] = {"train": [], "val": []}
     for r in records:
         if sum(not b["cut"] for b in r["boards"]) > 1:
-            out[circuits.split(r["name"])].append(Circuit(r, period))
+            out[circuits.split(r["name"])].append(Circuit(r, period, free_t))
     return out["train"], out["val"]
 
 
@@ -127,7 +127,7 @@ def train(records: list[Json], path: Path, a: Any, seeds: int) -> None:
     device = a.device
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
-    tr, va = circuits_of(records, a.period)
+    tr, va = circuits_of(records, a.period, a.free_t)
     if not tr or not va:
         raise SystemExit("too few circuits: no training or no validation data")
     print(f"  {len(tr)} training and {len(va)} validation circuits, "
@@ -135,5 +135,5 @@ def train(records: list[Json], path: Path, a: Any, seeds: int) -> None:
     fits = [fit(tr, va, a, a.seed + s, device) for s in range(seeds)]
     config = BoardNet(a.hidden, a.layers).config
     scorer.save(path, config, [w for w, _ in fits],
-                {"t_factories": list(core.T_CHOICES), "fits": [f for _, f in fits],
+                {"t_factories": list(core.T_CHOICES), "free_t": a.free_t, "fits": [f for _, f in fits],
                  "args": json.loads(json.dumps(vars(a), default=str))})

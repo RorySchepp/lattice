@@ -43,6 +43,7 @@ class NetScorer:
                     i, name = k.split("/", 1)
                     self.members[int(i)][name] = z[k]
         self.config, self.meta, self.path = m["config"], m["meta"], str(path)
+        self.free_t = bool(self.meta.get("free_t"))  # its volumes leave the factories out
         self._last: features.Circuit | None = None
 
     def t_counts(self) -> list[int] | None:
@@ -54,7 +55,7 @@ class NetScorer:
         if self._last is None or self._last.d is not d:  # one circuit, many orders
             self._last = features.Circuit(d)
         c = features.case(d, order, self._last)
-        b, base = features.boards(c, keys, period)
+        b, base = features.boards(c, keys, period, self.free_t)
         y = sum(forward(w, self.config, c, b) for w in self.members) / len(self.members)
         return [float(v) for v in base + y]
 

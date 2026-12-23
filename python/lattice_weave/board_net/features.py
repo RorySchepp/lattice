@@ -143,9 +143,9 @@ def case(d: Json, order: list[int], shared: Circuit | None = None) -> Case:
                 side.astype(np.float32), need, int(is_t.sum()), shared)
 
 
-def boards(c: Case, keys: list[Json], period: int) -> tuple[np.ndarray, np.ndarray]:
+def boards(c: Case, keys: list[Json], period: int, free_t: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Each board's ``BOARD_FEATURES``, and the log of its tiles (factories
-    included) times the circuit's spiders. The network predicts the log
+    included, unless ``free_t``) times the circuit's spiders. The network predicts the log
     volume on top of that second part, so it only has to learn how many
     steps a board takes per spider."""
     k = np.array([[b["cols"] == "paired", b["rows"] == "paired", b["c"], b["r"], b["width"], b["height"],
@@ -157,4 +157,4 @@ def boards(c: Case, keys: list[Json], period: int) -> tuple[np.ndarray, np.ndarr
                   np.abs(np.log(k[:, 4] / k[:, 5])), slots / c.need, np.log1p(np.maximum(0, slots - c.need)),
                   np.log1p(c.n_t * period / np.maximum(1, nt)), np.log(len(c.x) / slots),
                   FACTORY_TILES * nt / tiles], 1)
-    return f.astype(np.float32), (np.log(tiles) + math.log(len(c.x))).astype(np.float32)
+    return f.astype(np.float32), (np.log(area if free_t else tiles) + math.log(len(c.x))).astype(np.float32)

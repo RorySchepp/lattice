@@ -94,6 +94,28 @@ def test_numpy_gives_the_pytorch_numbers_and_the_compile_takes_it(tmp_path):
     assert r["summary"]["t_factories"] in (0, 2, 4)
 
 
+def test_free_t_leaves_the_factories_out():
+    d = json.loads(next(p for p in DIAGRAMS if core.needs_t(json.loads(p.read_text()))).read_text())
+    order = core.greedy_order(d)
+    keys = data.safe(d, order, 1)[::40]
+    paid, free = (data.pack_all(d, order, keys, {"period": 1, "free_t": f}, None) for f in (False, True))
+    both = [(a, b) for a, b in zip(paid, free) if not a["cut"] and not b["cut"]]
+    assert both and all(b["volume"] < a["volume"] and b["volume"] % (b["width"] * b["height"]) == 0 for a, b in both)
+    c = features.case(d, order)
+    base = features.boards(c, keys, 1, True)[1]
+    assert np.allclose(base, np.log([k["width"] * k["height"] * len(d["spiders"]) for k in keys]))
+
+
+@needs_torch
+def test_a_free_t_run(tmp_path):
+    from lattice_weave.board_net import run
+
+    assert run.main(["run", "-o", str(tmp_path), "--quick", "--free-t", "--workers", "2"]) == 0
+    assert "problems in 0 circuits. Circuits that failed: 0." in (tmp_path / "test.md").read_text()
+    s = single.load_scorer(tmp_path / "board-net.npz")
+    assert s.free_t and s.meta["args"]["period"] == 1
+
+
 @needs_torch
 def test_the_whole_command_runs_and_carries_on(tmp_path, capsys):
     from lattice_weave.board_net import run

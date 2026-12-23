@@ -38,6 +38,31 @@ and give the same command to carry on. It uses every core for packing
 (`--workers N` for fewer) and a CUDA GPU for training if there is one
 (`--device cpu` or `mps` to choose).
 
+### Two goals
+
+| | Volume it learns to keep small | Folder |
+|---|---|---|
+| default | (W x H + 15 x factories) x steps, a T state per factory every 10 steps | `runs/board-net` |
+| `--free-t` | W x H x steps, a T state per port every step: as TopoLS and SpiderLS count | `runs/free-t` |
+
+```bash
+weave-board-net run -o runs/free-t --free-t
+```
+
+A network is for one goal. Give the free one its own name, and compile with it
+at period 1:
+
+```bash
+cp runs/free-t/board-net.npz models/board/free-t.npz
+weave place diagram.json --model models/board/free-t.npz --period 1
+```
+
+(The volume `weave place` prints still has the factories in it; the free one is
+the board's width x height x steps.)
+
+After a change to the packer the old packs are out of date: start in a new
+folder.
+
 `runs/board-net/test.md` holds the result, ending in **PASS** or **NOT YET**.
 To use the network, copy it to where the GUI looks. The GUI then starts with
 it:
@@ -50,7 +75,8 @@ cp runs/board-net/board-net.npz models/board/
 
 1. **Packs** 3,000 circuits, each in the greedy order on 24 safe boards:
    some that today's picker likes, some it likes less, some at random. A fifth of the circuits are structured
-   (adders, Toffoli ladders, hidden shift, QAOA-like, GHZ), the rest random
+   (adders, Toffoli ladders, hidden shift, QAOA-like, GHZ, one hub wired to
+   many qubits), the rest random
    Clifford+T. Half are simplified to partial Clifford (the default), the rest
    to fusion or Clifford.
 2. **Trains** a first network on those packs.
@@ -67,6 +93,7 @@ cp runs/board-net/board-net.npz models/board/
 | `--circuits` | 3000 | more is the surest way to a better network |
 | `--rounds` | 2 | rounds of step 3 |
 | `--boards` | 24 | boards packed per circuit at first |
+| `--free-t` | off | leave the factories out of the volume (period 1) |
 | `--seeds` | 3 | networks averaged |
 | `--qubits`, `--gates` | 2-32, 10-1200 | sizes of the circuits |
 | `--epochs`, `--hidden`, `--layers` | 30, 96, 4 | training length and network size |
