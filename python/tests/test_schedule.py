@@ -19,7 +19,7 @@ from lattice_weave.schedule import write_schedule
 from lattice_weave.schedule_replay import overlap, qasm_unitary, replay
 
 HAS_CORE = importlib.util.find_spec("lattice_weave._core") is not None
-MAX_PATCHES = 22  # state vectors of 2^22 amplitudes: a second or two each
+MAX_PATCHES = 23  # state vectors of 2^23 amplitudes: a few seconds each
 needs_tool = pytest.mark.skipif(not HAS_CORE, reason="build the Rust core first: pip install -e .")
 
 

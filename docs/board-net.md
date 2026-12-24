@@ -42,8 +42,8 @@ It learns to keep W x H x steps small. T states are free, as TopoLS and SpiderLS
 count: every lane tile on the board's edge is a T port, so the network learns
 the layout alone.
 
-To use the network, copy it over the repository's, which is a small one trained
-on 500 circuits:
+To use the network, copy it over the repository's, which was trained on 3,000
+circuits with the settings above:
 
 ```bash
 cp runs/board-net/board-net.npz models/board/free-t.npz
