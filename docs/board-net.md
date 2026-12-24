@@ -38,15 +38,15 @@ and give the same command to carry on. It uses every core for packing
 (`--workers N` for fewer) and a CUDA GPU for training if there is one
 (`--device cpu` or `mps` to choose).
 
-It learns to keep W x H x steps small. T states are free, as TopoLS and SpiderLS
-count: every lane tile on the board's edge is a T port, so the network learns
+It learns to keep W x H x steps small. T states are free:
+every lane tile on the board's edge is a T port, so the network learns
 the layout alone.
 
 To use the network, copy it over the repository's, which was trained on 3,000
 circuits with the settings above:
 
 ```bash
-cp runs/board-net/board-net.npz models/board/free-t.npz
+cp runs/board-net/board-net.npz python/lattice_weave/networks/board/free-t.npz
 ```
 
 After a change to the packer the old packs are out of date: start in a new
@@ -102,7 +102,7 @@ The compile runs it with numpy alone; PyTorch is for training.
 ## When it passes
 
 With one pack each on the test circuits, its boards' volume is below today's
-picker's (`models/board/free-t.npz`; `--picker` for another) with the whole
+picker's (`free-t.npz`; `--picker` for another) with the whole
 95% interval below zero, no circuit size (or the structured ones) is worse on
 average, and the volume checker finds nothing.
 

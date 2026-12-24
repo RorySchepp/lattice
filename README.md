@@ -5,9 +5,9 @@ diagram, then weaves the diagram's spiders into lattice-surgery spacetime:
 each spider becomes a connected region of spacetime cells (blocks with X/Z
 boundaries), wires become plain or Hadamard pipes, and T and S phases
 become injections: T states from ports on the board's edge, S states made
-in free lane cells beside the spider that takes them. T states are free, as in
-TopoLS and SpiderLS: every edge lane tile has one ready each step, and the S fix
-a T may need is made off the board. The goal is
+in free lane cells beside the spider that takes them. T states are free:
+every edge lane tile has one ready each step, and the S fix a T may need is made
+off the board. The goal is
 the smallest spacetime volume W × H × N; a separate checker, sharing no
 code with the compiler, reads each result back as a ZX diagram and compares
 it with the input.
@@ -16,6 +16,36 @@ it with the input.
 * File formats: [`docs/formats.md`](docs/formats.md)
 * Training the board network: [`docs/board-net.md`](docs/board-net.md)
 * How the ZX diagram is made: [`docs/zx-partial-clifford.md`](docs/zx-partial-clifford.md)
+
+## Status and limits
+
+Version 0.1.0. It works from end to end on Clifford+T circuits, and every
+schedule below is proven to be its circuit (`weave bench --set scale`, on an
+Apple silicon Mac):
+
+| Diagram | Qubits | Spiders | Board | Steps | Volume | Seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| scale-q8-clifford | 8 | 35 | 8 x 9 | 23 | 1,656 | 0.2 |
+| scale-q8-fusion | 8 | 188 | 7 x 7 | 49 | 2,401 | 0.2 |
+| scale-q12-clifford | 12 | 61 | 10 x 11 | 34 | 3,740 | 0.4 |
+| scale-q12-fusion | 12 | 244 | 7 x 11 | 46 | 3,542 | 0.4 |
+| scale-q16-clifford | 16 | 83 | 12 x 13 | 42 | 6,552 | 0.8 |
+| scale-q16-fusion | 16 | 345 | 10 x 11 | 51 | 5,610 | 0.6 |
+| scale-q24-clifford | 24 | 145 | 12 x 19 | 68 | 15,504 | 3.1 |
+| scale-q24-fusion | 24 | 477 | 13 x 11 | 64 | 9,152 | 1.3 |
+| scale-q32-clifford | 32 | 149 | 16 x 17 | 118 | 32,096 | 6.8 |
+
+* **T states are free.** Making them and their S fixes takes no room and no
+  time in these volumes. Compare only with volumes counted the same way.
+* **Results are known one step later.** A slower decoder is not modelled, nor
+  are errors.
+* **The board is a good one, not the best.** On its validation circuits the
+  network's choice is about 10% larger on average than the best board tried.
+* **One input and one output a spider.** The front end makes such diagrams; the
+  packer refuses others.
+* **Only Clifford+T**: phases that are multiples of π/4.
+
+## Files
 
 ```text
 crates/lattice-weave/     the Rust core
@@ -36,19 +66,19 @@ python/lattice_weave/
   serve.py                the local GUI server (`weave serve`)
   bench.py                `weave bench`
   frontend.py             circuit -> diagram JSON (PyZX), with gflow orders
-  schedule.py             volume -> instructions (LS-instruction style)
+  schedule.py             volume -> instructions
   corrections.py          what undoes each measurement result of -1
   outcome_check.py        checks that every one is undone, in time
   verify.py               `weave-verify`: schedule = circuit for every result, by ZX
   volume_check.py         the checker: block rules, order, T ports, meaning
   schedule_replay.py      replays a schedule and compares it with the circuit
   readers.py              board and diagram readers for the checker
-  models.py               finds the files in models/
+  models.py               finds the network files
+  networks/board/         the trained board network
   board_net/              the board network: chooses the board
   board_model/            the boards to choose among, where inputs go, circuit features
   viz/                    GUI page and the viewer (board by step, 3D volume)
 bench/diagrams/           scale circuits (8-32 qubits) for `weave bench`
-models/board/             the trained board network
 tools/                    viewer and GUI checks (check-all.sh)
 site/                     the web page: the GUI with the compiler in the browser
 ```
@@ -61,6 +91,10 @@ maturin.
 ```bash
 uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
 ```
+
+Add `-c constraints.txt` for the exact versions the tests pass with. A plain
+`pip install .` gives the commands and the board network; the example circuits
+and `weave bench` need the repository, so `-e`.
 
 ### How a compile runs
 
@@ -93,13 +127,12 @@ diagram as a file the GUI opens again (**ZX**), and the viewer showing it as one
 page to open or send (**Page**).
 
 T states are free: there is one at every edge tile each step, each S fix is
-made off the board beside it, and the volume is the board's alone, as TopoLS
-and SpiderLS count.
+made off the board beside it, and the volume is the board's alone.
 
-The board is drawn as in Litinski's *A Game of Surface Codes*: patches with
+The board is drawn as patches with
 solid (Z) and dashed (X) edges, and a blue rectangle where two are merged. A
 cell that is also there the step before or after is a patch, labelled with its
-spider. Those there for one step only are drawn as the paper's ancillas: a plain
+spider. Those there for one step only are ancillas: a plain
 box where they are joined, of whichever spiders, which measures the product of
 the edges it is merged with. T ports are tiles outside the board, each with its
 state, a patch `|m⟩`; an ancilla merges with the
@@ -163,7 +196,8 @@ python site/build.py && python -m http.server -d site/dist
 versions of Python and of the packages in the browser are pinned in
 `site/build.py`.
 
-The board networks are the `.npz` files in `models/board`, and run without
+The board networks are the `.npz` files in
+`python/lattice_weave/networks/board`, and run without
 PyTorch. `--models DIR` uses another folder; `--model FILE` sets the one
 selected at the start.
 
@@ -262,3 +296,7 @@ Viewer pages replay in headless Chromium (needs Node with Playwright):
 ```bash
 tools/check-all.sh
 ```
+
+## License
+
+[MIT](LICENSE)

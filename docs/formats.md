@@ -46,7 +46,7 @@ Derived sets used by the rules:
 * R10 (T after its X frame is final): `t` waits for every `s` with `t ∈ corr[s]`.
 * R13 (closing order): non-output `v` waits for every `s` with `v ∈ corr[s] ∪ odd_corr[s]`.
 
-## Board (`lattice-board`, version 4)
+## Board (`lattice-board`, version 5)
 
 Made by `core.board_family`, checked by `core.board_check`.
 
@@ -141,10 +141,9 @@ meaning (the volume read as a ZX diagram equals the input diagram). With
 `weave-verify schedule.json` proves the instructions for every measurement
 result (below).
 
-### Instructions (LS-instruction style)
+### Instructions
 
-The style of liblsqecc, the compiler behind latticesurgery.com: one
-instruction per line, `#` starts a comment (`# block x,y,t of spider v`
+One instruction per line, `#` starts a comment (`# block x,y,t of spider v`
 before each block's operations gives where they happen).
 
 ```text
@@ -167,14 +166,14 @@ Output 0 46
 
 | Instruction | Meaning |
 |---|---|
-| `Step t` | The volume's step `t` starts (ours). |
-| `Input q p`, `Output q p` | Circuit qubit `q` enters as patch `p` / leaves as patch `p` (ours). |
+| `Step t` | The volume's step `t` starts. |
+| `Input q p`, `Output q p` | Circuit qubit `q` enters as patch `p` / leaves as patch `p`. |
 | `Init p 0\|+` | New patch in \|0> or \|+>. |
 | `RequestMagicState p p`, `RequestYState p p` | New patch in \|T> or \|Y>. |
 | `MultiBodyMeasure p:P,q:Q -> m` | Measure the Pauli product; `m` names the result. |
 | `MeasureSinglePatch p P -> m` | Measure `P` on `p`; the patch ends. |
 | `HGate p`, `SGate p`, `LogicalPauli p X\|Z` | The gate on `p`. |
-| `If m... G` | Gate `G` if the results ask for it (ours). |
+| `If m... G` | Gate `G` if the results ask for it. |
 
 How a volume becomes a schedule: each block is a spider of its majority
 letter (as the checker reads it). A link from the step below brings its
@@ -230,8 +229,8 @@ MultiBodyMeasure 42:Z,44:Z -> m77
 MeasureSinglePatch 42 X -> m79         at most a Z on the spider is left
 ```
 
-That this takes the board no time is the assumption TopoLS and SpiderLS make
-too; everything else is checked as before.
+That this takes the board no time is an
+assumption; everything else is checked as before.
 
 Three checks read the instructions alone:
 

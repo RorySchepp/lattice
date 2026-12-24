@@ -1,6 +1,5 @@
 """Schedule writer: a packed volume (the packer's output) as a step-by-step list of
-lattice-surgery operations, in the LS-instruction style of liblsqecc (the
-compiler behind latticesurgery.com).
+lattice-surgery operations.
 
 Every block is read as a ZX spider of its majority letter, as the volume
 checker reads it, and becomes standard operations on patches:
@@ -31,8 +30,8 @@ file, runs the schedule and compares it with the source circuit.
 The output is a ``lattice-schedule`` JSON file: everything the volume file
 holds (board, diagram, every block and pipe, injections) and the
 instruction list (``--lli`` writes the instruction list alone as text). The
-instruction list: one instruction per line, ``#`` starts a comment, plus
-three lines of our own: ``Step t``, ``Input q p`` (qubit q enters as patch p)
+instruction list: one instruction per line, ``#`` starts a comment. Three
+lines are no operations: ``Step t``, ``Input q p`` (qubit q enters as patch p)
 and ``Output q p``, and ``If`` before an operation some results ask for.
 See ``docs/formats.md``.
 """

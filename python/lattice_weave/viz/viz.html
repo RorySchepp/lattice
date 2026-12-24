@@ -14,7 +14,7 @@
   /* spiders */
   --series-1: #3b7bcb; --series-2: #dd7a40; --series-3: #1fab8e; --series-4: #dba428;
   --series-5: #d982a8; --series-6: #1f7d33; --series-7: #6d55c8; --series-8: #d0504e;
-  /* the board, after "A Game of Surface Codes" */
+  /* the board */
   --b-board: #eef0f1; --b-grid: #cfd3d6; --b-patch: #e6cf8f; --b-brief: #eadfcf; --b-merge: #6fa9cf;
   --b-magic: #fdf0cc; --b-ink: #16161a; --b-dead: #a9adb3;
   /* roles in 3D */
@@ -642,10 +642,10 @@ function faultLoc() { if (!S.fault) return null; const r = S.runs[S.fault.run]; 
 const flip = (k) => (k === "Z" ? "X" : "Z");
 const edgeType = (kind, upright, open) => (open ? flip((kind || "ZX")[upright ? 1 : 0]) : (kind || "ZX")[upright ? 0 : 1]);
 function drawBoard(r, view) {
-  // Drawn as in Litinski's "A Game of Surface Codes": patches with solid (Z)
+  // Patches with solid (Z)
   // and dashed (X) edges, a blue rectangle where two are merged. A cell
   // that is there the step before or after is a patch. Those of this step only,
-  // of any spider, are one plain ancilla where they are joined, as in its Fig. 2e:
+  // of any spider, are one plain ancilla where they are joined:
   // it measures the product of the edges it is merged with. T ports are outside,
   // at the board's edge, and an ancilla runs to one to take its state.
   const cv = view.board, W = r.W, H = r.H, below = 18;

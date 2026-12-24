@@ -17,7 +17,7 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/Cargo.lock') }}
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
@@ -31,14 +31,14 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/Cargo.lock') }}
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e .
+      - run: pip install -c constraints.txt -e .
       - run: npm install --no-save playwright@1 && npx playwright install --with-deps chromium
       - run: tools/check-all.sh
   python:
@@ -65,9 +65,9 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/Cargo.lock') }}
       # Builds the Rust core into the package (maturin).
-      - run: pip install -e '.[dev]'
+      - run: pip install -c constraints.txt -e '.[dev]'
       - run: python -m pytest -q --durations=5 ${{ matrix.tests }}
       - if: matrix.part == 'rest'
         run: weave place crates/lattice-weave/tests/fixtures/diagrams/bench20-clifford.json --check

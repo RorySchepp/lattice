@@ -195,4 +195,4 @@ measurement result (`docs/formats.md`). Mutation tests cover each rule.
 - Reaction time beyond one step: a result is taken to be known in the next
   step.
 - Making T states and S fixes off the board is taken to cost no room and no
-  time, as TopoLS and SpiderLS take it.
+  time.

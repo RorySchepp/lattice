@@ -6,13 +6,18 @@ build-backend = "maturin"
 name = "lattice-weave"
 version = "0.1.0"
 description = "Lattice Weave: a lattice-surgery spider compiler"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Rory Schepp"}]
 requires-python = ">=3.11"
-dependencies = ["pyzx>=0.10", "numpy"]
+# The exact versions tested are in constraints.txt.
+dependencies = ["pyzx>=0.10,<0.11", "numpy>=2,<3"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-xdist"]
 # Training the board network (lattice_weave.board_net); using it needs numpy alone.
-ml = ["torch>=2.2"]
+ml = ["torch>=2.2,<3"]
 
 [project.scripts]
 weave = "lattice_weave.cli:main"
