@@ -3,7 +3,7 @@ name: site
 # published on GitHub Pages if the repository's Pages source is GitHub Actions.
 on:
   push:
-    branches: [main, claude/gallant-tesla-ymsjq6]
+    branches: [main]
   pull_request:
 permissions:
   contents: read
