@@ -21,15 +21,12 @@ pub struct Diagram {
 
     // Derived.
     pub spider_wires: Vec<Vec<u32>>,
-    pub spider_inputs: Vec<Vec<u32>>,
     pub spider_outputs: Vec<Vec<u32>>,
     pub is_output: Vec<bool>,
     /// R10: spiders `s` with `t in corr(s)`, per `t`.
     pub r10_preds: Vec<Vec<u32>>,
-    pub r10_succ: Vec<Vec<u32>>,
     /// R13: spiders `s != v` with `v in corr(s) u Odd(corr(s))`, per non-output `v`.
     pub r13_preds: Vec<Vec<u32>>,
-    pub r13_succ: Vec<Vec<u32>>,
 }
 
 #[derive(Deserialize)]
@@ -145,10 +142,6 @@ impl Diagram {
             spider_wires[a as usize].push(j as u32);
             spider_wires[b as usize].push(j as u32);
         }
-        let mut spider_inputs = vec![vec![]; n];
-        for (q, &(s, _)) in inputs.iter().enumerate() {
-            spider_inputs[s as usize].push(q as u32);
-        }
         let mut spider_outputs = vec![vec![]; n];
         let mut is_output = vec![false; n];
         for (q, &(s, _)) in outputs.iter().enumerate() {
@@ -170,17 +163,6 @@ impl Diagram {
                 }
             }
         }
-        let invert = |preds: &Vec<Vec<u32>>| {
-            let mut succ = vec![vec![]; n];
-            for (v, ps) in preds.iter().enumerate() {
-                for &s in ps {
-                    succ[s as usize].push(v as u32);
-                }
-            }
-            succ
-        };
-        let r10_succ = invert(&r10_preds);
-        let r13_succ = invert(&r13_preds);
         Ok(Diagram {
             name: f.source.and_then(|s| s.name),
             k: f.spiders.iter().map(|s| s.k).collect(),
@@ -190,13 +172,10 @@ impl Diagram {
             corr: f.corr,
             odd_corr: f.odd_corr,
             spider_wires,
-            spider_inputs,
             spider_outputs,
             is_output,
             r10_preds,
-            r10_succ,
             r13_preds,
-            r13_succ,
         })
     }
 }
