@@ -127,6 +127,20 @@ fn one_pass_always_finishes() {
     check("", 12);
 }
 
+/// A spider with two inputs or two outputs is refused, not packed wrongly.
+#[test]
+fn two_boundaries_of_a_kind_are_refused() {
+    let text = fs::read_to_string("tests/fixtures/diagrams/clifford-q2-s0.json").unwrap();
+    for side in ["inputs", "outputs"] {
+        let mut f: serde_json::Value = serde_json::from_str(&text).unwrap();
+        f[side][1]["spider"] = f[side][0]["spider"].clone();
+        let d = Diagram::from_json(&f.to_string()).unwrap();
+        let b = board(&d, Pattern::Single, Pattern::Single, 16, false, true);
+        let e = pack(&d, &b, &greedy_order(&d, None), &PackOptions::default()).unwrap_err();
+        assert!(e.contains(&format!("two {side}")), "{e}");
+    }
+}
+
 /// The long version (`cargo test --release -- --ignored`).
 #[test]
 #[ignore]

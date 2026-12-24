@@ -176,6 +176,10 @@ impl<'a> Pack<'a> {
         if !b.outputs.is_empty() {
             return Err("the one-pass packer needs a board with free outputs".into());
         }
+        // An output spider has one column, which ends on one tile.
+        if let Some(s) = d.spider_outputs.iter().position(|o| o.len() > 1) {
+            return Err(format!("spider {s} has two outputs (not supported)"));
+        }
         let needs_t = (0..n as u32).any(|v| d.needs_t(v));
         if needs_t && b.t_ports.is_empty() {
             return Err("the board has no T port".into());

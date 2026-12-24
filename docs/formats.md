@@ -29,7 +29,7 @@ green spiders, Hadamard wires between spiders, and an XY-plane gflow.
 | `spiders[i].k` | Phase `k·π/4`, `k` in 0..7. Odd: one T piece. 2 or 6: one S piece. 0 or 4: nothing. |
 | `spiders[i].row`, `.qubit` | Where PyZX places the spider: how far along the circuit, and on which qubit's line. Only for drawing; may be missing. |
 | `wires` | Wires between spiders, `a < b`, no parallel wires. Always Hadamard in graph-like form. |
-| `inputs`, `outputs` | One per qubit, in qubit order. `hadamard` is whether the boundary wire carries a Hadamard (touched on the rough edge). A spider can carry several boundary wires. |
+| `inputs`, `outputs` | One per qubit, in qubit order. `hadamard` is whether the boundary wire carries a Hadamard (touched on the rough edge). A spider can carry one input and one output; the packer refuses two of a kind. |
 | `order` | The flow's total order. Spider ids are assigned in this order, so it is always `0..n-1`. |
 | `corr[v]` | XY-plane gflow correction set `g(v)`. Empty for output spiders (spiders with an output wire). |
 | `odd_corr[v]` | `Odd(corr(v))` over spider wires only (boundaries excluded). |
