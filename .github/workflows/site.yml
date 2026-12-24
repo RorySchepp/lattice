@@ -1,0 +1,71 @@
+name: site
+# The web page (site/): built, checked in three browsers and, from main,
+# published on GitHub Pages if the repository's Pages source is GitHub Actions.
+on:
+  push:
+    branches: [main, claude/gallant-tesla-ymsjq6]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python site/build.py
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
+  check:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    name: check (${{ matrix.browser }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+      - run: mkdir -p www/lattice && tar -xf artifact.tar -C www/lattice
+      - run: npm install --no-save playwright@1 && npx playwright install --with-deps ${{ matrix.browser }}
+      # Under /lattice/, as on GitHub Pages.
+      - run: |
+          python3 -m http.server 8797 -d www >/dev/null 2>&1 &
+          sleep 1
+          node tools/check-gui.js http://127.0.0.1:8797/lattice/ ${{ matrix.browser }}
+  publish:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)" = workflow ]; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not published: set Settings > Pages > Source to GitHub Actions, then run this again."
+          fi
+      - id: deploy
+        if: steps.pages.outputs.on == 'true'
+        uses: actions/deploy-pages@v5

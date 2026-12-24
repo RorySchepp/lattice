@@ -2,8 +2,10 @@
 //!
 //! Boards (format, checks B1--B3, the family), ZX diagrams, spider orders
 //! and their width ([`guarantee`]), the packer that finishes every pack
-//! ([`onepass`]) and the packed volume ([`volume`]).
+//! ([`onepass`]) and the packed volume ([`volume`]). [`api`] offers it all to
+//! Python and the web page.
 
+pub mod api;
 pub mod board;
 pub mod diagram;
 pub mod fresh;

@@ -8,6 +8,7 @@ from pathlib import Path
 FOLDER = Path(__file__).resolve().parents[2] / "models"
 PREFERRED = "free-t.npz"
 
+
 def files(folder: Path = FOLDER) -> list[str]:
     return [str(p) for p in sorted((folder / "board").glob("*.npz")) if p.is_file()]
 

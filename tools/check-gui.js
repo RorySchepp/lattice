@@ -1,13 +1,14 @@
-// Headless check of the GUI (`weave serve`): the page loads without script
+// Headless check of the GUI (`weave serve`, or the web page of site/): the page loads without script
 // errors, a few compiles run through all eight steps, with each step's
 // progress shown, a schedule listed and the check passed, and the options the single pass
 // does not use are gone.
 //
-//   node check-gui.js http://127.0.0.1:PORT/
+//   node check-gui.js http://127.0.0.1:PORT/ [chromium|firefox|webkit]
 //
 // Exits 1 on failure.
 
-const { chromium } = require("playwright");
+const { readFileSync } = require("node:fs");
+const playwright = require("playwright");
 
 const STEPS = ["input", "zx", "flow", "order", "width", "board", "pack", "check"];
 
@@ -42,7 +43,7 @@ async function compile(page, label, setup) {
 
 (async () => {
   const url = process.argv[2];
-  const browser = await chromium.launch();
+  const browser = await playwright[process.argv[3] ?? "chromium"].launch();
   const page = await browser.newPage({ colorScheme: "dark" }); // white whatever the system's setting
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -81,6 +82,11 @@ async function compile(page, label, setup) {
   bad += await compile(page, "example, the defaults", async () => {});
   const label = await page.locator("#prog-board").textContent();
   if (!/T states free/.test(label)) { console.log(`FAIL the board step reads "${label}": not free T states`); bad++; }
+  // Save gives the schedule listed.
+  const [saved] = await Promise.all([page.waitForEvent("download"), page.click('#runs a[href$=".json"] button')]);
+  const file = JSON.parse(readFileSync(await saved.path(), "utf8"));
+  const volume = (await page.locator("#runs .vol").first().textContent()).replace(/\D/g, "");
+  if (file.format !== "lattice-schedule" || String(file.volume) !== volume) { console.log(`FAIL Save gives ${file.format}, volume ${file.volume}, not ${volume}`); bad++; }
   bad += await compile(page, "random circuit, new seed", async (p) => {
     await p.selectOption("#source", "c-random");
     const s0 = await p.inputValue("#r-s");

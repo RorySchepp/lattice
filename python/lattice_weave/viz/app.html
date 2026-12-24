@@ -135,18 +135,27 @@ h q[2];
   </div>
   <div id="status" role="status">Ready</div>
 </aside>
-<main><iframe id="viewer" src="/view" aria-label="Viewer"></iframe></main>
+<main><iframe id="viewer" aria-label="Viewer"></iframe></main>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
 let S = { fixtures: [], diagrams: [], runs: [], selected: [] };
 
-async function api(what, args = {}) {
-  const r = await fetch(`/api/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error || r.statusText);
-  return j;
-}
+// What answers the page: `weave serve`, or on the web page the compiler in the
+// browser itself (site/site.js, loaded before this).
+const host = window.weaveHost ?? {
+  async api(what, args) {
+    const r = await fetch(`/api/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  },
+  // Shows these runs in the viewer.
+  show(frame, runs) { frame.src = runs.length ? `/view?runs=${runs.join(",")}` : "/view"; },
+  // It can read a network from any path.
+  paths: true,
+};
+const api = (what, args = {}) => host.api(what, args);
 let statusTimer = 0;
 function status(msg, err = false, sticky = false) {
   const el = $("status");
@@ -189,7 +198,7 @@ function fillModels(id, files, def) {
   const all = def && !files.includes(def) ? [def, ...files] : files;
   el.innerHTML = (all.length ? "" : `<option value="">No files in the models folder</option>`) +
     all.map((p) => `<option value="${esc(p)}" title="${esc(p)}">${esc(files.includes(p) ? p.split(/[\\/]/).pop() : p)}</option>`).join("");
-  el.add(new Option("Other file…", OTHER));
+  if (host.paths) el.add(new Option("Other file…", OTHER));
   el.value = old && (old === OTHER || all.includes(old)) ? old : def || all[0] || "";
   el.onchange = () => { $(`${id}-other`).hidden = el.value !== OTHER; };
   el.onchange();
@@ -321,14 +330,12 @@ $("runs").addEventListener("click", async (e) => {
   else if (t.dataset.check != null) { t.disabled = true; await check(+t.dataset.check); }
   else if (t.dataset.del != null) { S.selected = S.selected.filter((x) => x !== +t.dataset.del); await api("delete", { run: +t.dataset.del }); await refresh(); view(); }
 });
-function view() {
-  const url = S.selected.length ? `/view?runs=${S.selected.join(",")}` : "/view";
-  $("viewer").src = url;
-}
+function view() { host.show($("viewer"), S.selected); }
 
 // The viewer's Open button.
 window.latticeOpen = () => { $("schedule-file").value = ""; $("schedule-file").click(); };
 refresh().catch((e) => status(e.message, true));
+view();
 </script>
 </body>
 </html>

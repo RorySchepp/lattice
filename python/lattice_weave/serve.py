@@ -239,8 +239,13 @@ class App:
             jid = max(self.jobs, default=-1) + 1
             job = self.jobs[jid] = Job(jid)
         job.set("input", "running")
-        threading.Thread(target=self._pipeline, args=(job, a), daemon=True).start()
+        self.launch(job, a)
         return {"job": jid}
+
+    def launch(self, job: Job, a: dict) -> None:
+        """Run the compile beside the requests (the web page, which has one
+        thread, does it in its own way: site/boot.py)."""
+        threading.Thread(target=self._pipeline, args=(job, a), daemon=True).start()
 
     def _pipeline(self, job: Job, a: dict) -> None:
         try:
@@ -332,6 +337,16 @@ class App:
 API = {"state", "fixture", "diagram", "compile", "run", "open", "check", "delete", "start", "progress"}
 
 
+def answer(app: App, what: str, args: dict) -> dict:
+    """A request of the page to the JSON API: its result, or ``error``."""
+    if what not in API:
+        return {"error": f"unknown request {what}"}
+    try:
+        return getattr(app, what)(args)
+    except (ApiError, ValueError, KeyError, OSError) as e:
+        return {"error": str(e) if not isinstance(e, KeyError) else f"missing {e}"}
+
+
 def handler(app: App):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *args: Any) -> None:
@@ -378,15 +393,9 @@ def handler(app: App):
                 self.send(404, "not found", "text/plain")
 
         def api(self, what: str, args: dict) -> None:
-            if what not in API:
-                self.send(400, json.dumps({"error": f"unknown request {what}"}), "application/json")
-                return
-            try:
-                out = getattr(app, what)(args)
-                self.send(200, json.dumps(out), "application/json")
-            except (ApiError, ValueError, KeyError, OSError) as e:
-                msg = str(e) if not isinstance(e, KeyError) else f"missing {e}"
-                self.send(400, json.dumps({"error": msg}), "application/json")
+            out = answer(app, what, args)
+            # A job's view has an ``error`` of its own, of the compile.
+            self.send(400 if set(out) == {"error"} else 200, json.dumps(out), "application/json")
 
     return H
 

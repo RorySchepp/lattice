@@ -1,0 +1,13 @@
+[package]
+name = "weave-web"
+version = "0.1.0"
+edition = "2021"
+description = "The Lattice Weave core as WebAssembly, for the web page (site/)"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+lattice-weave = { path = "../lattice-weave" }

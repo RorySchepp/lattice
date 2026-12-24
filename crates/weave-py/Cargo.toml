@@ -12,5 +12,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 lattice-weave = { path = "../lattice-weave" }
-serde_json = "1"
 pyo3 = { version = "0.30", features = ["abi3-py311"] }

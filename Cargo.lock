@@ -193,7 +193,13 @@ version = "0.1.0"
 dependencies = [
  "lattice-weave",
  "pyo3",
- "serde_json",
+]
+
+[[package]]
+name = "weave-web"
+version = "0.1.0"
+dependencies = [
+ "lattice-weave",
 ]
 
 [[package]]

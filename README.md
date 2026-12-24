@@ -26,7 +26,9 @@ crates/lattice-weave/     the Rust core
   src/fresh.rs            the route proof
   src/onepass/            the packer: mod (what next), search, route, build, grid, frames
   src/volume.rs           the packed volume, pack options
+  src/api.rs              what Python and the web page call
 crates/weave-py/          Python bindings of the core (lattice_weave._core)
+crates/weave-web/         the core as WebAssembly, for the web page
 python/lattice_weave/
   single.py               the compile: order, board, one pack
   core.py                 the core with Python values (pack, boards, orders)
@@ -48,6 +50,7 @@ python/lattice_weave/
 bench/diagrams/           scale circuits (8-32 qubits) for `weave bench`
 models/board/             the trained board network
 tools/                    viewer and GUI checks (check-all.sh)
+site/                     the web page: the GUI with the compiler in the browser
 ```
 
 ## Use
@@ -135,6 +138,23 @@ weave serve --open
 ```
 
 Options: `--port 8765`, `--examples DIR` (default: the test fixtures).
+
+#### On the web
+
+`site/` puts the same GUI on a web page, <https://roryschepp.github.io/lattice/>.
+There is no server: the same Python runs in the visitor's browser (Pyodide), with
+the Rust core as WebAssembly, so circuits stay on their computer. A change to the
+GUI or the compiler needs no change in `site/`.
+
+```bash
+rustup target add wasm32-unknown-unknown
+python site/build.py && python -m http.server -d site/dist
+```
+
+`.github/workflows/site.yml` builds and checks the page, and publishes it from
+`main` once the repository's Settings > Pages > Source is "GitHub Actions". The
+versions of Python and of the packages in the browser are pinned in
+`site/build.py`.
 
 The board networks are the `.npz` files in `models/board`, and run without
 PyTorch. `--models DIR` uses another folder; `--model FILE` sets the one
