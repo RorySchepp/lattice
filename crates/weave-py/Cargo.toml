@@ -2,6 +2,7 @@
 name = "weave-py"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.85"
 description = "Python bindings of the Lattice Weave core (lattice_weave._core)"
 license = "MIT"
 publish = false

@@ -15,7 +15,7 @@ still packs once.
 
 ## Run it
 
-Needs Python 3.11+ and [Rust](https://rustup.rs). From the repository:
+Needs Python 3.11+ and [Rust](https://rustup.rs) 1.85+. From the repository:
 
 ```bash
 python -m venv .venv && . .venv/bin/activate && pip install -e '.[ml]'

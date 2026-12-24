@@ -55,7 +55,7 @@ site/                     the web page: the GUI with the compiler in the browser
 
 ## Use
 
-Needs Python 3.11+ and a Rust toolchain; `pip install` builds the core with
+Needs Python 3.11+ and Rust 1.85+; `pip install` builds the core with
 maturin.
 
 ```bash

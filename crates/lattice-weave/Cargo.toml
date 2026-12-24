@@ -2,6 +2,7 @@
 name = "lattice-weave"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.82"
 description = "Lattice Weave: a lattice-surgery spider compiler. Boards, spider orders and the one-pass packer"
 license = "MIT"
 
