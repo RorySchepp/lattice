@@ -323,25 +323,17 @@ pub fn step_off(b: &Board, live: &[bool], at: usize, frame: u8, layers: usize) -
 /// to each slot by each wire type and either frame, to an S state and, if the
 /// board has T ports, to one; and can its column move on to any one
 /// slot that is free?
-fn lane_spot(b: &Board, at: usize, most: usize) -> bool {
+///
+/// All of it must hold, so what is quick to try or likely to fail goes first:
+/// `hard` is the slot the last lane tile could not move to, if any.
+fn lane_spot(b: &Board, at: usize, most: usize, hard: &mut Option<usize>) -> bool {
     if b.tiles[at] != Tile::Lane {
         return false;
     }
     let mut live: Vec<bool> = b.tiles.iter().map(|&t| t == Tile::Slot).collect();
     let slots = live.iter().filter(|&&s| s).count();
     live[at] = true;
-    let mut moves = |to: usize| {
-        live[to] = false;
-        let ok = [0, 1]
-            .into_iter()
-            .all(|f| step_off(b, &live, at, f, most).is_some());
-        live[to] = true;
-        ok
-    };
-    if !(0..b.tiles.len()).all(|i| b.tiles[i] != Tile::Slot || moves(i)) {
-        return false;
-    }
-    [0, 1].into_iter().all(|frame| {
+    let reaches = [0, 1].into_iter().all(|frame| {
         let mut hit = vec![[false; 4]; live.len()];
         let mut left = 4 * slots;
         search(
@@ -364,7 +356,25 @@ fn lane_spot(b: &Board, at: usize, most: usize) -> bool {
         left == 0
             && route(b, &live, at, frame, Goal::S, most).is_some()
             && (b.t_ports.is_empty() || route(b, &live, at, frame, Goal::T, most).is_some())
-    })
+    });
+    if !reaches {
+        return false;
+    }
+    let mut moves = |to: usize| {
+        live[to] = false;
+        // Any frame will do there.
+        let ok = [0, 1].into_iter().all(|frame| {
+            [0, 1]
+                .into_iter()
+                .any(|f| route(b, &live, at, frame, Goal::Turn { frame: f }, most).is_some())
+        });
+        live[to] = true;
+        ok
+    };
+    let slots = (0..b.tiles.len()).filter(|&i| b.tiles[i] == Tile::Slot);
+    let stuck = hard.iter().copied().chain(slots).find(|&i| !moves(i));
+    *hard = stuck.or(*hard);
+    stuck.is_none()
 }
 
 /// Layers a [`lane_spot`] may use.
@@ -379,7 +389,10 @@ pub fn lane_spots(b: &Board, count: usize) -> Vec<usize> {
         (2 * (i % b.width) + 1).abs_diff(b.width) + (2 * (i / b.width) + 1).abs_diff(b.height)
     };
     lanes.sort_by_key(|&i| (off(i), i));
-    let spots = lanes.into_iter().filter(|&i| lane_spot(b, i, SPOT_LAYERS));
+    let mut hard = None;
+    let spots = lanes
+        .into_iter()
+        .filter(|&i| lane_spot(b, i, SPOT_LAYERS, &mut hard));
     spots.take(count).collect()
 }
 
