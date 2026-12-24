@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(importlib.util.find_spec("lattice_weave._core") 
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "crates/lattice-weave/tests/fixtures/diagrams"
-PICKER = ROOT / "models/board/free-t.npz"
+PICKER = ROOT / "python/lattice_weave/networks/board/free-t.npz"
 
 
 def diagram(name: str) -> dict:
@@ -249,3 +249,32 @@ def test_gui_saves_the_diagram_and_the_viewer():
     assert json.loads(data)["runs"][0]["schedule"] == app.runs[-1]["file"]
     with pytest.raises(serve.ApiError):
         app.download(f"{r['id']}.exe")
+
+
+def test_gui_answers_only_its_own_page():
+    import http.client
+    import threading
+
+    from lattice_weave import serve
+    srv = serve.ThreadingHTTPServer(("127.0.0.1", 0), serve.handler(serve.App(FIXTURES)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_port
+
+    def ask(method, path, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request(method, path, "{}" if method == "POST" else None, headers)
+        return c.getresponse().status
+
+    try:
+        for name in ("127.0.0.1", "localhost"):
+            me = f"{name}:{port}"
+            assert ask("GET", "/", Host=me) == 200
+            assert ask("POST", "/api/state", Host=me, Origin=f"http://{me}") == 200
+        assert ask("POST", "/api/state") == 200  # a script, not a browser
+        for origin in ("http://evil.example", "null", f"http://localhost:{port + 1}"):
+            assert ask("POST", "/api/state", Host=f"localhost:{port}", Origin=origin) == 403
+        for path in ("/", "/api/state"):
+            assert ask("GET", path, Host=f"evil.example:{port}") == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()

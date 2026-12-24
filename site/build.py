@@ -65,11 +65,10 @@ def pyodide(out: Path) -> None:
 
 
 def app() -> bytes:
-    """The Python package, the example diagrams and the board networks, at
+    """The Python package with the board network, and the example diagrams, at
     their places in the repository."""
-    files = [HERE / "boot.py", *(p for p in (ROOT / "python/lattice_weave").rglob("*") if p.suffix in (".py", ".html")),
-             *(ROOT / "crates/lattice-weave/tests/fixtures/diagrams").glob("*.json"),
-             *(ROOT / "models/board").glob("*.npz")]
+    files = [HERE / "boot.py", *(p for p in (ROOT / "python/lattice_weave").rglob("*") if p.suffix in (".py", ".html", ".npz")),
+             *(ROOT / "crates/lattice-weave/tests/fixtures/diagrams").glob("*.json")]
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(files):

@@ -1,11 +1,11 @@
-"""The board network files in a models folder (the repository's
-``models/``): the ``.npz`` files in its ``board`` folder."""
+"""The board network files in a models folder (the package's
+``networks/``): the ``.npz`` files in its ``board`` folder."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-FOLDER = Path(__file__).resolve().parents[2] / "models"
+FOLDER = Path(__file__).resolve().parent / "networks"
 PREFERRED = "free-t.npz"
 
 

@@ -364,6 +364,16 @@ def answer(app: App, what: str, args: dict) -> dict:
         return {"error": str(e) if not isinstance(e, KeyError) else f"missing {e}"}
 
 
+LOCAL = {"127.0.0.1", "localhost"}
+
+
+def ours(host: str | None, origin: str | None) -> bool:
+    """Is a request from this machine's own page? Another site's page names
+    itself as the origin, or its own name as the host if that name was made
+    to point here."""
+    return (host or "").rsplit(":", 1)[0] in LOCAL and origin in (None, f"http://{host}")
+
+
 def handler(app: App):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *args: Any) -> None:
@@ -379,7 +389,16 @@ def handler(app: App):
             self.end_headers()
             self.wfile.write(data)
 
+        def refused(self) -> bool:
+            if ours(self.headers.get("Host"), self.headers.get("Origin")):
+                return False
+            self.close_connection = True
+            self.send(403, "only for the page on this machine", "text/plain")
+            return True
+
         def do_GET(self) -> None:
+            if self.refused():
+                return
             u = urlparse(self.path)
             try:
                 if u.path == "/":
@@ -397,6 +416,8 @@ def handler(app: App):
                 self.send(404, str(e), "text/plain")
 
         def do_POST(self) -> None:
+            if self.refused():
+                return
             u = urlparse(self.path)
             n = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(n).decode() if n else ""

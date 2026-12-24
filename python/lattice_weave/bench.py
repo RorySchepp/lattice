@@ -42,8 +42,12 @@ def run_one(path: Path, a) -> dict:
 
 def main(a) -> int:
     rows, bad = [], 0
+    todo = diagrams(a.set, a.only)
+    if not todo:
+        raise ValueError("no such diagrams: the benchmark needs the repository (pip install -e .)"
+                         if not a.only else f"no diagram's name has {a.only!r} in it")
     print(f"{'diagram':28} {'spiders':>7} {'board':>7} {'steps':>5} {'volume':>9} {'s':>7}  check")
-    for p in diagrams(a.set, a.only):
+    for p in todo:
         x = run_one(p, a)
         rows.append(x)
         note = ""

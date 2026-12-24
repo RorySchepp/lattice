@@ -99,7 +99,7 @@ def cmd_bench(a: argparse.Namespace) -> int:
 def _compile_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--order", default="greedy", choices=list(single.ORDERS), help="the spider order (default greedy)")
     p.add_argument("--seed", type=int, default=1, help="for --order greedy-random")
-    p.add_argument("--model", metavar="FILE", help="board network (.npz; default: the repository's)")
+    p.add_argument("--model", metavar="FILE", help="board network (.npz; default: the one that comes with it)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -127,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--open", action="store_true", help="open the page in the default browser")
     p.add_argument("--models", metavar="DIR",
                    help="folder whose board folder holds the board network files (.npz) the page lists "
-                   "(default: the repository's models)")
+                   "(default: the ones that come with it)")
     p.add_argument("--model", metavar="FILE", help="the board network selected at the start: a path, or a "
                    "file name in the models folder's board folder (default: free-t.npz)")
     p.set_defaults(fn=cmd_serve)
