@@ -26,27 +26,44 @@ OFF = "off the board"
 
 
 class _Tableau:
-    """The stabilizers, signs aside: per patch, which rows hold X and Z."""
+    """The stabilizers, signs aside: per patch, which rows hold X and Z. A row
+    touches few patches, so ``on`` lists them; ``age`` is the order of ``x``."""
 
     def __init__(self) -> None:
         self.x: dict[object, int] = {}
         self.z: dict[object, int] = {}
+        self.on: dict[int, set[object]] = {}  # row -> the patches it is on
+        self.age: dict[object, int] = {}
+        self.born = 0
         self.rows = 0  # rows in use
         self.legs = 0  # rows that reach an open leg
 
     def row(self) -> int:
         b = ~self.rows & (self.rows + 1)
         self.rows |= b
+        self.on[b] = set()
         return b
+
+    def add(self, p: object, x: int, z: int) -> None:
+        self.x[p], self.z[p] = x, z
+        self.born += 1
+        self.age[p] = self.born
+        for b in _bits(x | z):
+            self.on[b].add(p)
+
+    def drop(self, p: object) -> None:
+        for b in _bits(self.x.pop(p) | self.z.pop(p)):
+            self.on[b].discard(p)
+        del self.age[p]
 
     def patch(self, p: str, plus: bool) -> None:
         b = self.row()
-        self.x[p], self.z[p] = (b, 0) if plus else (0, b)
+        self.add(p, *((b, 0) if plus else (0, b)))
 
     def open(self, leg: Leg, p: str) -> None:
         a, b = self.row(), self.row()
         for q in (leg, p):
-            self.x[q], self.z[q] = a, b
+            self.add(q, a, b)
         self.legs |= a | b
 
     def flips(self, terms: list[tuple[object, str]]) -> int:
@@ -58,14 +75,19 @@ class _Tableau:
 
     def content(self, row: int) -> list[tuple[object, str]]:
         """The Pauli product in the row."""
-        return [(p, "XYZ"[1 if x & row and self.z[p] & row else 0 if x & row else 2])
-                for p, x in self.x.items() if (x | self.z[p]) & row]
+        return [(p, ("Y" if self.z[p] & row else "X") if self.x[p] & row else "Z")
+                for p in sorted(self.on[row], key=self.age.__getitem__)]
 
     def multiply(self, row: int, into: int, keep: bool = True) -> None:
-        for p in [p for p, x in self.x.items() if (x | self.z[p]) & row]:
-            for col in (self.x, self.z):
-                if col[p] & row:
-                    col[p] ^= into if keep else into | row
+        """Multiply the row into those of ``into``; without ``keep`` it is
+        empty after."""
+        change = into if keep else into | row
+        for p in list(self.on[row]):
+            x, z = self.x[p], self.z[p]
+            nx, nz = x ^ change if x & row else x, z ^ change if z & row else z
+            self.x[p], self.z[p] = nx, nz
+            for b in _bits((x | z) ^ (nx | nz)):
+                self.on[b] ^= {p}
 
     def measure(self, terms: list[tuple[str, str]], row: int) -> None:
         """``row`` anticommutes with the terms and gives way to them."""
@@ -75,6 +97,7 @@ class _Tableau:
                 self.x[p] |= row
             if c in "ZY":
                 self.z[p] |= row
+            self.on[row].add(p)
         self.legs &= ~row
 
 
@@ -118,13 +141,7 @@ def _through_legs(t: _Tableau, hit: int, free: set[Leg]) -> int:
 def _near(t: _Tableau, rows: list[int], home: dict[str, int], spider: int) -> tuple[int, int]:
     """The row that corrects the fewest patches of spiders other than
     ``spider``, then the fewest patches; and how many of other spiders."""
-    size = dict.fromkeys(rows, (0, 0))
-    every = sum(rows)
-    for p, x in t.x.items():
-        a = (x | t.z[p]) & every
-        for r in rows if a else ():
-            if a & r:
-                size[r] = (size[r][0] + (home.get(p, spider) != spider), size[r][1] + 1)
+    size = {r: (sum(home.get(p, spider) != spider for p in t.on[r]), len(t.on[r])) for r in rows}
     best = min(rows, key=lambda r: (size[r], r))
     return best, size[best][0]
 
@@ -135,16 +152,16 @@ def _nearer(t: _Tableau, row: int, hit: int, far: set[str]) -> None:
     def cost(at: dict[object, str]) -> tuple[int, int]:
         return sum(p in far for p in at), len(at)
 
-    others = [(r, dict(t.content(r))) for r in _bits(t.rows & ~t.legs & ~hit & ~row)]
+    others = _bits(t.rows & ~t.legs & ~hit & ~row)
     now = dict(t.content(row))
     changed = True
     while changed:
         changed = False
-        for r, more in others:
-            if not more.keys() & now.keys():
+        for r in others:
+            if t.on[r].isdisjoint(now):
                 continue
             new = dict(now)
-            for p, c in more.items():
+            for p, c in t.content(r):
                 old = new.pop(p, None)
                 if old is None:
                     new[p] = c
@@ -264,7 +281,8 @@ def add_corrections(lines: list[str]) -> list[str]:
                             for x in ("XZ" if at[1] == "Y" else at[1])]
         if single:
             t.rows &= ~row
-            del t.x[w[1]], t.z[w[1]], home[w[1]]
+            t.drop(w[1])
+            del home[w[1]]
     return out
 
 
