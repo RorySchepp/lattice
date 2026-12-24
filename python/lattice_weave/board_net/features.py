@@ -3,7 +3,7 @@
 The order is fixed before the board, so the network sees it: how many
 spiders are open at each placement, when T states are needed and how long
 each spider stays open. A board's numbers include how it fits that order:
-slots against the slots needed, and the steps its T factories need."""
+slots against the slots needed, and its T ports."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ import numpy as np
 from .. import core
 from ..board_model import features as circuit
 from ..board_model import spiders
-from ..readers import FACTORY_TILES
 
 Json = dict[str, Any]
 
@@ -30,6 +29,9 @@ CIRCUIT_FEATURES = (circuit.DIAGRAM_FEATURES + ["width", "need"]
 BOARD_FEATURES = ["cols_paired", "rows_paired", "c", "r", "width", "height", "area", "slots", "t_factories",
                   "period", "shape", "slots_per_need", "spare_slots", "t_steps", "spiders_per_slot",
                   "factory_share"]
+"""``t_factories`` is the number of T ports. It, ``period`` (now always 1) and
+``factory_share`` keep the names and formulas they had when boards could have
+T factories, so that networks trained then still work."""
 LISTS = {"node": NODE_FEATURES, "circuit": CIRCUIT_FEATURES, "board": BOARD_FEATURES}
 
 
@@ -143,18 +145,17 @@ def case(d: Json, order: list[int], shared: Circuit | None = None) -> Case:
                 side.astype(np.float32), need, int(is_t.sum()), shared)
 
 
-def boards(c: Case, keys: list[Json], period: int, free_t: bool = False) -> tuple[np.ndarray, np.ndarray]:
-    """Each board's ``BOARD_FEATURES``, and the log of its tiles (factories
-    included, unless ``free_t``) times the circuit's spiders. The network predicts the log
-    volume on top of that second part, so it only has to learn how many
-    steps a board takes per spider."""
+def boards(c: Case, keys: list[Json]) -> tuple[np.ndarray, np.ndarray]:
+    """Each board's ``BOARD_FEATURES``, and the log of its tiles times the
+    circuit's spiders. The network predicts the log volume on top of that
+    second part, so it only has to learn how many steps a board takes per
+    spider."""
     k = np.array([[b["cols"] == "paired", b["rows"] == "paired", b["c"], b["r"], b["width"], b["height"],
-                   b["t_factories"]] for b in keys], float).reshape(-1, 7)
+                   b["t_ports"]] for b in keys], float).reshape(-1, 7)
     slots, area, nt = k[:, 2] * k[:, 3], k[:, 4] * k[:, 5], k[:, 6]
-    tiles = area + FACTORY_TILES * nt
     f = np.stack([k[:, 0], k[:, 1], np.log(k[:, 2]), np.log(k[:, 3]), np.log(k[:, 4]), np.log(k[:, 5]),
-                  np.log(area), np.log(slots), np.log1p(nt), np.full(len(k), math.log1p(period)),
+                  np.log(area), np.log(slots), np.log1p(nt), np.full(len(k), math.log1p(1)),
                   np.abs(np.log(k[:, 4] / k[:, 5])), slots / c.need, np.log1p(np.maximum(0, slots - c.need)),
-                  np.log1p(c.n_t * period / np.maximum(1, nt)), np.log(len(c.x) / slots),
-                  FACTORY_TILES * nt / tiles], 1)
-    return f.astype(np.float32), (np.log(area if free_t else tiles) + math.log(len(c.x))).astype(np.float32)
+                  np.log1p(c.n_t / np.maximum(1, nt)), np.log(len(c.x) / slots),
+                  15 * nt / (area + 15 * nt)], 1)
+    return f.astype(np.float32), (np.log(area) + math.log(len(c.x))).astype(np.float32)

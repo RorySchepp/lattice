@@ -35,7 +35,7 @@ pub enum Goal {
     /// A T port.
     T,
     /// A free lane cell to make an S state in (a T port's tile is one while
-    /// its factory gives nothing).
+    /// it gives nothing).
     S,
     /// A slot without another column (its own included), with this frame.
     Turn { frame: u8 },
@@ -321,7 +321,7 @@ pub fn step_off(b: &Board, live: &[bool], at: usize, frame: u8, layers: usize) -
 /// May a spider do all it has to from a column on lane tile `at`, with a
 /// column on every slot: is there a route in `most` layers, for either frame,
 /// to each slot by each wire type and either frame, to an S state and, if the
-/// board has T factories, to a T port; and can its column move on to any one
+/// board has T ports, to one; and can its column move on to any one
 /// slot that is free?
 fn lane_spot(b: &Board, at: usize, most: usize) -> bool {
     if b.tiles[at] != Tile::Lane {
@@ -386,7 +386,7 @@ pub fn lane_spots(b: &Board, count: usize) -> Vec<usize> {
 /// Every connection on a board with a column on every slot: every ordered
 /// pair of slots with each frame at both ends and each wire type, and every
 /// slot with each frame to an S state, the other frame and, if the board has
-/// T factories, a T port. The layers each kind needs, or a case with no
+/// T ports, one of them. The layers each kind needs, or a case with no
 /// route in `most`.
 pub fn needs(b: &Board, most: usize) -> Result<Needs, String> {
     let live: Vec<bool> = b.tiles.iter().map(|&t| t == Tile::Slot).collect();

@@ -10,14 +10,14 @@ checker reads it, and becomes standard operations on patches:
 - every link inside a step (a plain or Hadamard pipe) is a Bell pair made by
   initialising two patches in |+> and measuring Z⊗Z, plus an ``HGate`` on one
   half for a Hadamard pipe;
-- an injection is a ``RequestMagicState`` (T) or ``RequestYState`` (S) patch;
-  the spider's phase beyond that state goes on the state's patch
-  (``SGate``, ``LogicalPauli Z``); a reserved fix slot is a |+> patch, made a
-  Y state by an S when the results so far have turned the T around; a phase
-  of π with no injection is a ``LogicalPauli Z`` (a Pauli-frame correction);
-- with free T states the board only joins a |+> patch off the board. At the
-  end of the step where every result it waits for is known, that patch takes
-  the T state and its S fix and is measured out;
+- an S injection is a ``RequestYState`` patch; a spider's phase beyond its
+  state goes on the state's patch (``SGate``, ``LogicalPauli Z``); a phase of
+  π with no injection is a ``LogicalPauli Z`` (a Pauli-frame correction);
+- T states are free: for a T the board only joins a |+> patch off the board.
+  At the end of the step where every result it waits for is known, that patch
+  takes the T state (``RequestMagicState``) and its S fix and is measured out.
+  The fix is a |+> patch, made a Y state by an S when the results so far have
+  turned the T around;
 - the spider fuses all its incoming patches into one, two at a time
   (measure P⊗P, then the second patch in the other basis), then fans out to
   its outgoing patches (initialise, measure P⊗P), or, with none, is
@@ -46,14 +46,15 @@ from collections import defaultdict, deque
 from typing import Any
 
 from .corrections import OFF, add_corrections
+from .readers import why_not
 
 Cell = tuple[int, int, int]
 
 
 def write_schedule(f: dict[str, Any]) -> list[str]:
     """The schedule of a volume file, as lines."""
-    if (f.get("format"), f.get("version")) != ("lattice-schedule", 5):
-        raise ValueError("not a lattice-schedule version 5 file")
+    if why := why_not(f):
+        raise ValueError(why)
     b, d = f["board"], f["diagram"]
     width, steps = b["width"], f["steps"]
     orient = tuple(f.get("patches", "XZ"))
@@ -160,22 +161,14 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
                     lines.append(f"HGate {a2}")
                 ins.append(a)
                 halves[(n, c)] = a2
-            to_port = [e for e in injections[c] if "done" in e]
+            to_port = [e for e in injections[c] if e["kind"] == "T"]
             n_out += len(to_port)
             for e in injections[c]:
                 if e in to_port:
                     continue
                 p = new()
-                if e["kind"] == "fix":
-                    lines.append(f"Init {p} +  # fix slot of spider {v}")
-                    ins.append(p)
-                    continue
-                if e["kind"] == "T":
-                    lines.append(f"RequestMagicState {p} {p}")
-                    rest = (phase[v] - 1) % 8
-                else:
-                    lines.append(f"RequestYState {p} {p}")
-                    rest = (phase[v] - 2) % 8
+                lines.append(f"RequestYState {p} {p}")
+                rest = (phase[v] - 2) % 8
                 if rest % 2:
                     raise ValueError(f"spider {v} (k={phase[v]}) has a {e['kind']} injection")
                 if v in phase_done:
@@ -184,8 +177,6 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
                 lines.append(f"# spider {v}: phase {phase[v]}*pi/4")
                 if rest & 4:
                     lines.append(f"LogicalPauli {p} Z")
-                if rest & 2:
-                    lines.append(f"SGate {p}")
                 ins.append(p)
             if c in outputs:
                 n_out += 1
@@ -220,7 +211,7 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
             if not n_out:
                 lines.append(f"MeasureSinglePatch {carrier} {other}")
             for e in to_port:
-                # The board's part of a free T: joined at the port, no more.
+                # The board's part of a T: joined at the port, no more.
                 edge, p = outs.pop(), new()
                 lines += [f"Init {p} +  # {OFF}, for the T of spider {v}", f"MultiBodyMeasure {edge}:Z,{p}:Z",
                           f"MeasureSinglePatch {edge} X"]
@@ -258,7 +249,7 @@ def write_schedule(f: dict[str, Any]) -> list[str]:
 
 
 def schedule_file(f: dict[str, Any]) -> dict[str, Any]:
-    """A volume as a ``lattice-schedule`` (version 5) file: everything the
+    """A volume as a ``lattice-schedule`` (version 6) file: everything the
     volume file holds (board, diagram, every spider's cells, block types and
     pipes, wires, injections) plus the instruction list that ``weave-replay``
     checks. The schedule is the only file a user sees: the viewers draw it,
@@ -266,7 +257,7 @@ def schedule_file(f: dict[str, Any]) -> dict[str, Any]:
     lines = write_schedule(f)
     ops = sum(1 for ln in lines if ln and not ln.startswith(("#", "Step", "Input", "Output", "If")))
     out = {k: v for k, v in f.items() if k not in ("format", "version")}
-    return {"format": "lattice-schedule", "version": 5, **out, "operations": ops, "instructions": lines}
+    return {"format": "lattice-schedule", "version": 6, **out, "operations": ops, "instructions": lines}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -5,8 +5,8 @@
 //! - **open** a spider: a wire from a placed neighbour, through free cells,
 //!   to a free slot, where its column starts;
 //! - **connect** two open spiders by a wire;
-//! - **take** a T state (once every R10 predecessor has ended), its S fix in
-//!   a later step, or an S state; an output **turns** its column to the
+//! - **take** a T state (once every R10 predecessor has ended) or an S state;
+//!   an output **turns** its column to the
 //!   orientation the output needs once it owes nothing else;
 //! - **close** a spider that owes nothing: what no link needs is cut off.
 //!
@@ -38,15 +38,12 @@
 //! **Why every S fix can be decided in time.** Whether a T needs its S
 //! depends on measurement results. A route may dip into older layers, and
 //! what is joined there counts only once the results of the whole path are
-//! known, up to its highest layer (`grid.rs`, `known`). So a fix waits, a
-//! step longer than each, for the path of its own T and for every R10
-//! predecessor, with all their wires, to be settled (`fix_from`).
-//!
-//! With free T states ([`Board::free_t`]) the fix takes no room: a patch off
-//! the board joins the spider at the T port and waits there for those
-//! results, then takes the T state and its S and is measured. The board only
-//! sees the join. It comes once every R10 predecessor is settled, so what is
-//! left to wait for is the way to the port, within the spider's own steps.
+//! known, up to its highest layer (`grid.rs`, `known`). T states are free, and
+//! the fix takes no room: a patch off the board joins the spider at the T port
+//! and waits there for those results, then takes the T state and its S and is
+//! measured. The board only sees the join. It comes once every R10 predecessor
+//! is settled, with all its wires, so what is left to wait for is the way to
+//! the port, within the spider's own steps.
 //!
 //! **Why the blocks are valid.** Every link has a frame bit (see
 //! [`crate::volume`]). A spider with a junction, an input or an output has all
@@ -97,7 +94,6 @@ enum Task {
     Wire(u32),
     T(u32),
     S(u32),
-    Fix(u32),
     Turn(u32),
     /// From a lane tile, or another slot, to a free slot.
     Move(u32),
@@ -114,7 +110,6 @@ struct Sp {
     col: Option<(u32, usize)>,
     wires: Vec<u32>,
     t_at: Option<usize>,
-    fix: bool,
     s: bool,
     end: usize,
     /// The cell results on its region are pushed away from: where its
@@ -183,7 +178,7 @@ impl<'a> Pack<'a> {
         }
         let needs_t = (0..n as u32).any(|v| d.needs_t(v));
         if needs_t && b.t_ports.is_empty() {
-            return Err("the board has no T factory".into());
+            return Err("the board has no T port".into());
         }
         fresh::needs(b, SPARE)?;
         let mut port = vec![NONE; a];
@@ -303,7 +298,7 @@ impl<'a> Pack<'a> {
                 && !s.closed
                 && !d.is_output[u as usize]
                 && s.wires.iter().all(|&x| d.other(x, u) == v)
-                && (!d.needs_t(u) || s.fix)
+                && (!d.needs_t(u) || s.t_at.is_some())
                 && (!d.needs_s(u) || s.s)
                 && d.r13_preds[u as usize]
                     .iter()
@@ -339,8 +334,6 @@ impl<'a> Pack<'a> {
             let mut tasks: Vec<Task> = wires.map(|&w| Task::Wire(w)).collect();
             if brief && self.d.needs_t(v) && s.t_at.is_none() {
                 tasks.push(Task::T(v));
-            } else if brief && self.d.needs_t(v) && !s.fix {
-                tasks.push(Task::Fix(v));
             }
             if brief && self.d.needs_s(v) && !s.s {
                 tasks.push(Task::S(v));
@@ -494,14 +487,8 @@ impl<'a> Pack<'a> {
                 out.push(Task::Wire(w));
             }
         }
-        if self.d.needs_t(v) {
-            if s.t_at.is_none() {
-                if self.t_from(v).is_some() {
-                    out.push(Task::T(v));
-                }
-            } else if !s.fix {
-                out.push(Task::Fix(v));
-            }
+        if self.d.needs_t(v) && s.t_at.is_none() && self.t_from(v).is_some() {
+            out.push(Task::T(v));
         }
         if self.d.needs_s(v) && !s.s {
             out.push(Task::S(v));
@@ -516,8 +503,8 @@ impl<'a> Pack<'a> {
         let owes = |v: u32| {
             let s = &self.sp[v as usize];
             s.wires.len()
-                + usize::from(self.d.needs_t(v) && s.t_at.is_none())
-                + usize::from(self.d.needs_t(v) && !s.fix)
+                // A T counts as two: it has the longest way to go.
+                + 2 * usize::from(self.d.needs_t(v) && s.t_at.is_none())
                 + usize::from(self.d.needs_s(v) && !s.s)
         };
         match t {
@@ -525,7 +512,7 @@ impl<'a> Pack<'a> {
                 let (a, b, _) = self.d.wires[w as usize];
                 owes(a).min(owes(b))
             }
-            Task::T(v) | Task::S(v) | Task::Fix(v) | Task::Turn(v) | Task::Move(v) => owes(v),
+            Task::T(v) | Task::S(v) | Task::Turn(v) | Task::Move(v) => owes(v),
         }
     }
 
@@ -533,7 +520,7 @@ impl<'a> Pack<'a> {
         let s = &self.sp[v as usize];
         s.placed
             && s.wires.is_empty()
-            && (!self.d.needs_t(v) || s.fix)
+            && (!self.d.needs_t(v) || s.t_at.is_some())
             && (!self.d.needs_s(v) || s.s)
     }
 
@@ -551,18 +538,8 @@ impl<'a> Pack<'a> {
     fn t_from(&self, v: u32) -> Option<usize> {
         self.d.r10_preds[v as usize].iter().try_fold(0, |m, &s| {
             let s = &self.sp[s as usize];
-            let known = if self.b.free_t { s.known } else { 0 };
-            s.closed.then(|| m.max(s.end + 1).max(known))
+            s.closed.then(|| m.max(s.end + 1).max(s.known))
         })
-    }
-
-    /// The first layer `v`'s S fix can be decided in: every result that can
-    /// flip its T is in by then.
-    fn fix_from(&self, v: u32) -> Option<usize> {
-        let s = &self.sp[v as usize];
-        let own = s.t_known.max(s.t_at?);
-        let preds = self.d.r10_preds[v as usize].iter();
-        Some(preds.fold(own, |m, &p| m.max(self.sp[p as usize].known)) + 1)
     }
 
     /// Give up on a pack above the step limit.
@@ -627,7 +604,7 @@ impl<'a> Pack<'a> {
             .collect();
         for i in &mut self.injections {
             let s = &self.sp[i.spider as usize];
-            if self.b.free_t && i.kind == InjKind::T {
+            if i.kind == InjKind::T {
                 i.done = Some(s.t_known.max(s.t_at.unwrap()) as u32 + 1);
             }
         }

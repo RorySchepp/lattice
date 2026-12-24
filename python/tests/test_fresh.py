@@ -51,10 +51,9 @@ def schedule(b, frames, u, goal, need):
     slots = [(x, y) for y, r in enumerate(b["tiles"]) for x, c in enumerate(r) if c == "S"]
     kind = goal["kind"]
     n, iu = len(slots), slots.index(u)
-    # Step 1 pins the frames, the T factories fill, then the empty layers;
-    # a T's S fix gets layers of its own.
+    # Step 1 pins the frames, then the empty layers.
     pre = 2
-    steps = pre + need * (2 if kind == "t" else 1) + 1
+    steps = pre + need + 1
     cells = [{(x, y, t) for t in range(1, steps + 1)} for x, y in slots]
     outs, flags, wires, inject, k = list(slots), list(frames), [], [], [0] * n
 
@@ -84,14 +83,6 @@ def schedule(b, frames, u, goal, need):
             k[iu] = 1 if kind == "t" else 2
             links.append((chain[-1], at, False))
             inject.append((kind.upper(), chain[-1], at))
-            if kind == "t":
-                fix, src = go({"kind": "s"}, pre + need + 1)
-                chain = [(*u, fix[0][2] if fix else src[2]), *fix]
-                more = [(p, q, False) for p, q in zip(chain, fix)]
-                own |= {(p, q) for p, q, _ in more}
-                links += [*more, (chain[-1], src, False)]
-                cells[iu] |= set(fix)
-                inject.append(("fix", chain[-1], src))
     pipes = [set() for _ in slots]
     for i, (x, y) in enumerate(slots):
         for t in range(1, steps):
@@ -104,10 +95,9 @@ def schedule(b, frames, u, goal, need):
     ks = kinds(set().union(*cells), links, [((x, y, 1), f) for (x, y), f in zip(slots, frames)])
     port = {tuple(t["pos"]): i for i, t in enumerate(b["t_ports"])}
     return {
-        "format": "lattice-schedule", "version": 5, "steps": steps,
-        "volume": (b["width"] * b["height"] + 15 * len(b["t_ports"])) * steps,
-        "board": {**b, "inputs": [list(p) for p in slots], "outputs": [list(p) for p in outs],
-                  "t_ports": [{**t, "period": 1} for t in b["t_ports"]]},
+        "format": "lattice-schedule", "version": 6, "steps": steps,
+        "volume": b["width"] * b["height"] * steps,
+        "board": {**b, "inputs": [list(p) for p in slots], "outputs": [list(p) for p in outs]},
         "diagram": {
             "format": "lattice-diagram", "version": 1, "spiders": [{"id": i, "k": x} for i, x in enumerate(k)],
             "wires": [{"id": 0, "a": a, "b": c, "hadamard": h} for a, c, _, _, h in wires],
@@ -118,7 +108,7 @@ def schedule(b, frames, u, goal, need):
                     for c, p in zip(cells, pipes)],
         "wires": [{"wire": 0, "a": p, "b": q} for _, _, p, q, _ in wires],
         "injections": [{"kind": w, "spider": iu, "cell": c, "from": list(s[:2]),
-                        **({"source": port[s[:2]]} if w == "T" else {})} for w, c, s in inject],
+                        **({"source": port[s[:2]], "done": c[2]} if w == "T" else {})} for w, c, s in inject],
     }
 
 
@@ -140,8 +130,8 @@ def cases(b):
 @pytest.mark.parametrize("cols,rows", list(itertools.product(("single", "paired"), repeat=2)))
 def test_every_route_is_a_valid_schedule(cols, rows):
     n = 0
-    for c, r, t in ((2, 2, 1), (4, 2, 2), (4, 4, 4)):
-        b = core.board_family(cols=cols, rows=rows, c=c, r=r, inputs=1, t_factories=t, period=10)
+    for c, r in ((2, 2), (4, 2), (4, 4)):
+        b = core.board_family(cols=cols, rows=rows, c=c, r=r, inputs=1)
         needs = core.fresh_needs(b)
         for u, frames, g in cases(b):
             name = ("hadamard" if g["hadamard"] else "plain") if g["kind"] == "wire" else g["kind"]
@@ -152,7 +142,7 @@ def test_every_route_is_a_valid_schedule(cols, rows):
 
 
 def test_the_check_notices_a_wrong_frame():
-    b = core.board_family(cols="single", rows="single", c=2, r=2, inputs=1, t_factories=1, period=10)
+    b = core.board_family(cols="single", rows="single", c=2, r=2, inputs=1)
     u, frames, g = next(x for x in cases(b) if x[2]["kind"] == "wire" and x[2]["hadamard"])
     f = schedule(b, frames, u, g, 3)
     assert check_volume(f) == []
@@ -162,7 +152,7 @@ def test_the_check_notices_a_wrong_frame():
 
 def test_a_board_without_routes_is_named():
     # Lanes along x only: a column that turns its sides to y reaches nothing.
-    b = {"format": "lattice-board", "version": 4, "width": 3, "height": 1, "tiles": ["S.S"],
+    b = {"format": "lattice-board", "version": 5, "width": 3, "height": 1, "tiles": ["S.S"],
          "inputs": [[0, 0]], "outputs": [], "t_ports": []}
     assert core.board_check(b) == []
     with pytest.raises(ValueError, match="no route"):

@@ -24,7 +24,7 @@ fn board(
     rows: Pattern,
     slots: usize,
     exact: bool,
-    n_t: usize,
+    t_ports: bool,
 ) -> Board {
     let step = |p| if matches!(p, Pattern::Paired) { 2 } else { 1 };
     let mut best: Option<(usize, usize, Board)> = None;
@@ -36,8 +36,7 @@ fn board(
             c,
             r,
             n_in: d.inputs.len(),
-            n_t,
-            period: 10,
+            t_ports,
         };
         let Ok(b) = family(&spec) else { continue };
         let n = b.tiles.iter().filter(|&&t| t == Tile::Slot).count();
@@ -51,12 +50,12 @@ fn board(
     }
     match best {
         Some(b) => b.2,
-        // Too small for its T factories: the next size up.
-        None => board(d, cols, rows, slots + 1, exact, n_t),
+        // No such board: the next size up.
+        None => board(d, cols, rows, slots + 1, exact, t_ports),
     }
 }
 
-fn check(prefix: &str, random: usize, factories: &[usize]) {
+fn check(prefix: &str, random: usize) {
     let mut sets: Vec<_> = fs::read_dir("tests/fixtures/diagrams")
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -87,31 +86,28 @@ fn check(prefix: &str, random: usize, factories: &[usize]) {
                     }
                     for order in orders {
                         let need = slots(&d, &order);
-                        for &n_t in factories {
-                            for (i, cols) in PATTERNS.into_iter().enumerate() {
-                                for (j, rows) in PATTERNS.into_iter().enumerate() {
-                                    for (slots, exact) in [(need, true), (2 * need, false)] {
-                                        let n_t = if needs_t { n_t } else { 0 };
-                                        let mut b = board(&d, cols, rows, slots, exact, n_t);
-                                        // The fewest slots need a lane spot.
-                                        if lane_spots(&b, 1).is_empty() {
-                                            let more = slots.max(width(&d, &order) + 1);
-                                            b = board(&d, cols, rows, more, exact, n_t);
-                                        }
-                                        // The proof's routes on some of them.
-                                        let proof = (i + j) % 2 == usize::from(exact);
-                                        let o = PackOptions {
-                                            proof_only: proof,
-                                            ..PackOptions::default()
-                                        };
-                                        packs.fetch_add(1, Ordering::Relaxed);
-                                        if let Err(e) = pack(&d, &b, &order, &o) {
-                                            bad.lock().unwrap().push(format!(
-                                                "{} {} ({slots} slots, {n_t} T, proof {proof}): {e}",
-                                                p.display(),
-                                                b.name.clone().unwrap_or_default()
-                                            ));
-                                        }
+                        for (i, cols) in PATTERNS.into_iter().enumerate() {
+                            for (j, rows) in PATTERNS.into_iter().enumerate() {
+                                for (slots, exact) in [(need, true), (2 * need, false)] {
+                                    let mut b = board(&d, cols, rows, slots, exact, needs_t);
+                                    // The fewest slots need a lane spot.
+                                    if lane_spots(&b, 1).is_empty() {
+                                        let more = slots.max(width(&d, &order) + 1);
+                                        b = board(&d, cols, rows, more, exact, needs_t);
+                                    }
+                                    // The proof's routes on some of them.
+                                    let proof = (i + j) % 2 == usize::from(exact);
+                                    let o = PackOptions {
+                                        proof_only: proof,
+                                        ..PackOptions::default()
+                                    };
+                                    packs.fetch_add(1, Ordering::Relaxed);
+                                    if let Err(e) = pack(&d, &b, &order, &o) {
+                                        bad.lock().unwrap().push(format!(
+                                            "{} {} ({slots} slots, proof {proof}): {e}",
+                                            p.display(),
+                                            b.name.clone().unwrap_or_default()
+                                        ));
                                     }
                                 }
                             }
@@ -128,13 +124,13 @@ fn check(prefix: &str, random: usize, factories: &[usize]) {
 
 #[test]
 fn one_pass_always_finishes() {
-    check("", 6, &[1, 4]);
+    check("", 12);
 }
 
 /// The long version (`cargo test --release -- --ignored`).
 #[test]
 #[ignore]
 fn one_pass_always_finishes_stress() {
-    check("", 30, &[1, 2, 4, 8]);
-    check("bench", 3, &[2, 8]);
+    check("", 120);
+    check("bench", 6);
 }

@@ -33,7 +33,7 @@ def run_one(path: Path, a) -> dict:
     sch, b = r["schedule"], r["board"]
     out = {"diagram": path.stem, "spiders": len(json.loads(text)["spiders"]), "steps": sch["steps"],
            "volume": sch["volume"], "width": b["width"], "height": b["height"],
-           "t_factories": len(b["t_ports"]), "seconds": round(secs, 2)}
+           "seconds": round(secs, 2)}
     if not a.no_check:
         findings, replay = check_schedule(sch)
         out |= {"findings": len(findings), "replay": replay[0]}
@@ -42,7 +42,7 @@ def run_one(path: Path, a) -> dict:
 
 def main(a) -> int:
     rows, bad = [], 0
-    print(f"{'diagram':28} {'spiders':>7} {'board':>7} {'T':>2} {'steps':>5} {'volume':>9} {'s':>7}  check")
+    print(f"{'diagram':28} {'spiders':>7} {'board':>7} {'steps':>5} {'volume':>9} {'s':>7}  check")
     for p in diagrams(a.set, a.only):
         x = run_one(p, a)
         rows.append(x)
@@ -51,7 +51,7 @@ def main(a) -> int:
             ok = x["findings"] == 0 and x["replay"] != "differs"
             bad += not ok
             note = f"{'ok' if ok else 'FAIL'} (replay: {x['replay']})"
-        print(f"{x['diagram']:28} {x['spiders']:>7} {x['width']:>3}x{x['height']:<3} {x['t_factories']:>2} "
+        print(f"{x['diagram']:28} {x['spiders']:>7} {x['width']:>3}x{x['height']:<3} "
               f"{x['steps']:>5} {x['volume']:>9} {x['seconds']:>7.1f}  {note}", flush=True)
     if rows:
         print(f"\n{len(rows)} diagrams, {bad} failed; total volume {sum(x['volume'] for x in rows)}, "

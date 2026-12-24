@@ -34,9 +34,9 @@ python3 - "$F" "$out" <<'PY'
 import json, sys
 from lattice_weave import core
 from lattice_weave.board_model import inputs
-for name, out, c, r, t in (("bench20-clifford", "big", 30, 20, 4), ("fusion-q4-s0", "cmp-b", 8, 8, 2)):
+for name, out, c, r in (("bench20-clifford", "big", 30, 20), ("fusion-q4-s0", "cmp-b", 8, 8)):
     d = json.load(open(f"{sys.argv[1]}/{name}.json"))
-    b = inputs.place(d, core.board_family(c=c, r=r, inputs=len(d["inputs"]), t_factories=t))
+    b = inputs.place(d, core.board_family(c=c, r=r, inputs=len(d["inputs"])))
     json.dump(core.pack(d, b, core.greedy_order(d)), open(f"{sys.argv[2]}/{out}.json", "w"))
 PY
 weave viz "$out/big.json" -o "$out/big.html" >/dev/null

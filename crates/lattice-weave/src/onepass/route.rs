@@ -47,10 +47,6 @@ impl Pack<'_> {
                 self.search(&[(v, None)], Goal::T, after, extra)
             }
             Task::S(v) => self.search(&[(v, None)], Goal::S, 0, extra),
-            Task::Fix(v) => {
-                let after = self.fix_from(v)?;
-                self.search(&[(v, None)], Goal::Fix, after, extra)
-            }
             Task::Turn(v) | Task::Move(v) => {
                 let want = matches!(t, Task::Turn(_)).then(|| self.output_flag(v));
                 let (xy, need) = self.column_need(v)?;
@@ -81,19 +77,10 @@ impl Pack<'_> {
                 (if self.on_a_lane(b) { b } else { a }, self.built)
             }
             Task::T(v) => {
-                // All factories full, whichever port the route finds.
                 let after = self.t_from(v).ok_or("internal: T too early")?;
-                let full = (0..self.uses.len())
-                    .map(|p| {
-                        let period = self.b.t_ports[p].period as usize;
-                        self.uses[p].last().map_or(period, |&u| u + period - 1)
-                    })
-                    .max()
-                    .unwrap_or(0);
-                (v, after.max(full).max(self.built))
+                (v, after.max(self.built))
             }
             Task::S(v) | Task::Turn(v) | Task::Move(v) => (v, self.built),
-            Task::Fix(v) => (v, self.built.max(self.fix_from(v).unwrap())),
         };
         let (xy, need) = self.column_need(v).ok_or("internal: no column")?;
         let turn = matches!(t, Task::Turn(_) | Task::Move(_));
@@ -128,7 +115,7 @@ impl Pack<'_> {
                 }
             }
             Task::T(_) => fresh::Goal::T,
-            Task::S(_) | Task::Fix(_) => fresh::Goal::S,
+            Task::S(_) => fresh::Goal::S,
             Task::Turn(v) => fresh::Goal::Turn {
                 frame: self.output_flag(v),
             },

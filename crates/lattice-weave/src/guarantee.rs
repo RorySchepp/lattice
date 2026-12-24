@@ -9,9 +9,8 @@
 //! outputs, which stay open to the end, may end on any slot (the board
 //! lists no output tiles). With one slot more than the most open spiders
 //! at any placement (or none more: see [`slots`]), the next spider always finds a free
-//! column tile once the open spiders that wait only on time (a T factory
-//! refilling, an S fix in a later step) have closed; see
-//! [`crate::onepass`].
+//! column tile once the open spiders that wait only on time (for a T port's
+//! next state) have closed; see [`crate::onepass`].
 
 use crate::diagram::Diagram;
 use crate::rng::Rng;

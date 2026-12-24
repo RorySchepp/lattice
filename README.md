@@ -4,9 +4,11 @@ A lattice-surgery spider compiler. It turns a Clifford+T circuit into a ZX
 diagram, then weaves the diagram's spiders into lattice-surgery spacetime:
 each spider becomes a connected region of spacetime cells (blocks with X/Z
 boundaries), wires become plain or Hadamard pipes, and T and S phases
-become injections: T states from T factories on the board, S states made
-in free lane cells beside the spider that takes them. The goal is
-the smallest spacetime volume (W × H + 15 × T factories) × N; a separate checker, sharing no
+become injections: T states from ports on the board's edge, S states made
+in free lane cells beside the spider that takes them. T states are free, as in
+TopoLS and SpiderLS: every edge lane tile has one ready each step, and the S fix
+a T may need is made off the board. The goal is
+the smallest spacetime volume W × H × N; a separate checker, sharing no
 code with the compiler, reads each result back as a ZX diagram and compares
 it with the input.
 
@@ -17,7 +19,7 @@ it with the input.
 
 ```text
 crates/lattice-weave/     the Rust core
-  src/board.rs            board format and checks (B1-B3), T factories
+  src/board.rs            board format and checks (B1-B3)
   src/generate.rs         the board family
   src/diagram.rs          diagram file
   src/guarantee.rs        the greedy spider order and an order's width
@@ -36,7 +38,7 @@ python/lattice_weave/
   corrections.py          what undoes each measurement result of -1
   outcome_check.py        checks that every one is undone, in time
   verify.py               `weave-verify`: schedule = circuit for every result, by ZX
-  volume_check.py         the checker: block rules, order, factories, meaning
+  volume_check.py         the checker: block rules, order, T ports, meaning
   schedule_replay.py      replays a schedule and compares it with the circuit
   readers.py              board and diagram readers for the checker
   models.py               finds the files in models/
@@ -65,7 +67,7 @@ uv venv && . .venv/bin/activate && uv pip install -e '.[dev]'
 4. **Width**: the most spiders the order holds open at once. A board needs that
    many slots, plus one.
 5. **Board**: the board network's choice among every board with one to three
-   times the needed slots and 1, 2, 4, 8 or 16 T factories.
+   times the needed slots.
 6. **Pack**, once, each route the one that adds the fewest steps, then the
    shortest. It always finishes on such a board ([`docs/spider-packer.md`](docs/spider-packer.md)).
 
@@ -78,12 +80,11 @@ slot, and the schedule says which. The choices:
 * **ZX:** partial Clifford (the default), fusion or Clifford.
 * **Order:** greedy, or greedy with random ties (a new seed gives another
   order).
-* **Board:** which trained board network to use, of those for free T states.
+* **Board:** which trained board network to use.
 
 T states are free: there is one at every edge tile each step, each S fix is
 made off the board beside it, and the volume is the board's alone, as TopoLS
-and SpiderLS count. (`weave place` counts T factories unless given a network
-for free T states, `--model models/board/free-t.npz`.)
+and SpiderLS count.
 
 The board is drawn as in Litinski's *A Game of Surface Codes*: patches with
 solid (Z) and dashed (X) edges, and a blue rectangle where two are merged. A
@@ -91,7 +92,7 @@ cell that is also there the step before or after is a patch, labelled with its
 spider. Those there for one step only are drawn as the paper's ancillas: a plain
 box where they are joined, of whichever spiders, which measures the product of
 the edges it is merged with. T ports are tiles outside the board, each with its
-state, a patch `|m⟩`, or the steps until it is ready; an ancilla merges with the
+state, a patch `|m⟩`; an ancilla merges with the
 state to take it. Point at a
 tile for its spider, or at a merge for its wire and whether it is a Hadamard.
 
@@ -195,13 +196,6 @@ print(s["steps"], s["volume"])
 `core.pack` packs an order of your own (a list of spider ids) on a board;
 `core.greedy_order` and `core.order_slots` give an order and the slots it needs.
 
-### T factories
-
-The board network also chooses the number of T factories (1, 2, 4, 8 or 16). Each
-sits off the board, beside its port: a lane tile on the board's edge. A
-factory holds one T state, is empty at the start and is full 10 steps after it
-was last used (`--period`).
-
 ### Board network
 
 Chooses the board for the greedy order, for one pack, and learns
@@ -222,7 +216,7 @@ weave bench --set fixtures
 weave bench --set scale -o results.json
 ```
 
-Compiles each diagram, checks every schedule and prints the board, factories,
+Compiles each diagram, checks every schedule and prints the board,
 steps, volume and time. It takes the options of `weave place`, so
 `--model FILE` measures another board network.
 

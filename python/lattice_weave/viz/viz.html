@@ -156,10 +156,9 @@ const SERIES = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => "--series-" + i);
 const colourOf = (v) => SERIES[v % SERIES.length];
 
 // ---------------------------------------------------------------- model
-// A schedule (lattice-schedule version 5) read layer by layer: in each step,
+// A schedule (lattice-schedule version 6) read layer by layer: in each step,
 // the cell each spider owns on each tile, the pipes inside the step (plain
 // inside a spider, a wire's pipe plain or Hadamard), and the injections.
-// T factories hold one state, full `period` steps after it was last taken.
 function buildRun(name, sch, findings) {
   const b = sch.board, d = sch.diagram, W = b.width, H = b.height, N = sch.steps;
   const tiles = [];
@@ -197,28 +196,12 @@ function buildRun(name, sch, findings) {
   const inj = Array.from({ length: N + 2 }, () => []);
   const injOf = Array.from({ length: n }, () => []);
   for (const e of sch.injections) {
-    // from: the T port's tile, or the lane cell an S state (or a fix's) is made in.
+    // from: the T port's tile, or the lane cell an S state is made in.
     const x = { spider: e.spider, kind: e.kind, source: e.source, from: idx(e.from), at: idx(e.cell), step: e.cell[2] };
     inj[x.step].push(x);
     injOf[e.spider].push(x);
   }
-  // T factories: steps until full at the start of each step (0: full).
-  const tPort = new Map();
-  const factories = b.t_ports.map((tp, i) => {
-    tPort.set(idx(tp.pos), i);
-    const used = new Map();
-    for (const e of sch.injections) if (e.kind === "T" && e.source === i) used.set(e.cell[2], (used.get(e.cell[2]) || 0) + 1);
-    const wait = [];
-    let full = false, timer = tp.period;
-    for (let s = 1; s <= N + 1; s++) {
-      wait[s] = full ? 0 : timer;
-      if (used.get(s)) { full = false; timer = tp.period; }
-      if (!full && --timer === 0) full = true;
-    }
-    wait[0] = tp.period;
-    if (b.free_t) wait.fill(0); // always one ready
-    return { pos: idx(tp.pos), period: tp.period, wait, uses: [...used.keys()].sort((x, y) => x - y) };
-  });
+  const tPort = new Map(), ports = b.t_ports.map((tp, i) => { tPort.set(idx(tp.pos), i); return { pos: idx(tp.pos) }; });
   const use = layers.map((L) => L.size);
   // Spacetime rows: tiles ever used, in row-major order.
   const used = new Set();
@@ -236,7 +219,7 @@ function buildRun(name, sch, findings) {
   const fixes = readCorrections(sch.instructions || []);
   const run = {
     name, sch, instr, ...fixes, findings: findings || null, W, H, N, tiles, n, k, wires, layers, pipes, fromPrev, toNext, use, inj, injOf, stepsOf, cellsOf,
-    firstStep, lastStep, realisedStep, factories, tPort, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
+    firstStep, lastStep, realisedStep, ports, tPort, inTile, outTile, rows, rowOf: new Map(rows.map((t, i) => [t, i])),
   };
   // Whether a tile's cell is there in the step before or after, or is an input's
   // or output's: a patch. Any other is part of an ancilla.
@@ -644,7 +627,7 @@ function cellLabel(r, t, step) {
   const c = r.layers[step] && r.layers[step].get(t);
   if (!c) return "";
   const parts = [`spider ${c.v}${r.k[c.v] % 8 ? `, phase ${phaseText(r.k[c.v])}` : ""}`];
-  for (const x of r.inj[step] || []) if (x.at === t) parts.push(`${x.kind === "fix" ? "fix (S state)" : x.kind + " state"} from ${x.kind === "T" ? `T port ${x.source}` : `the S state made at (${x.from % r.W}, ${Math.floor(x.from / r.W)})`}`);
+  for (const x of r.inj[step] || []) if (x.at === t) parts.push(`${x.kind} state from ${x.kind === "T" ? `T port ${x.source}` : `the S state made at (${x.from % r.W}, ${Math.floor(x.from / r.W)})`}`);
   for (const p of r.pipes[step] || []) if (p.wire != null && (p.a === t || p.b === t)) parts.push(mergeText(r, p, step));
   return parts.join("\n");
 }
@@ -669,7 +652,7 @@ function drawBoard(r, view) {
   // Tiles and insets fall on whole screen pixels, or joined tiles show a hairline.
   const dpr = window.devicePixelRatio || 1, snap = (x, f = Math.round) => Math.max(1, f(x * dpr)) / dpr;
   // The side of the board a port is on, and room for a tile there outside it.
-  const outer = (t) => (t % W === 0 ? 1 : t % W === W - 1 ? 0 : t < W ? 3 : 2), has = [0, 1, 2, 3].map((s) => +r.factories.some((f) => outer(f.pos) === s));
+  const outer = (t) => (t % W === 0 ? 1 : t % W === W - 1 ? 0 : t < W ? 3 : 2), has = [0, 1, 2, 3].map((s) => +r.ports.some((f) => outer(f.pos) === s));
   const fitW = (cv.parentElement.clientWidth - 36) / (W + has[0] + has[1]), fitH = Math.max(240, innerHeight * 0.5) / (H + has[2] + has[3]);
   const ts = snap(Math.max(6, Math.min(104, fitW, Math.max(fitH, 15))), Math.floor), o = snap(Math.max(ts * 0.07, Math.min(2, ts * 0.14))); // small tiles too leave room for a merge's colour
   const pad = has.map((h) => h * ts), ox = snap(26) + pad[1], oy = snap(2) + pad[3];
@@ -785,22 +768,19 @@ function drawBoard(r, view) {
   g.strokeStyle = ink; g.lineWidth = Math.max(1.5, lw * 0.8); roundRect(g, 0, 0, W * ts, H * ts, Math.min(6, ts * 0.2)); g.stroke();
   // The T ports, each a tile in a box outside: its state is a cell like any
   // other, with a Z edge to the board, and is merged with the ancilla that takes
-  // it. Until there is one, the steps to wait.
+  // it. The S fix is made there too, on the same leg as the T.
   const taker = (t) => inj.find((x) => x.kind === "T" && x.from === t).spider;
-  view.ports = r.factories.map((f, i) => {
-    const s = outer(f.pos), w = f.wait[Math.min(step, r.N + 1)] ?? f.period, taken = way.has(f.pos), x = X(f.pos) + DX[s] * ts, y = Y(f.pos) + DY[s] * ts, a = ts - 2 * o;
+  view.ports = r.ports.map((f, i) => {
+    const s = outer(f.pos), taken = way.has(f.pos), x = X(f.pos) + DX[s] * ts, y = Y(f.pos) + DY[s] * ts, a = ts - 2 * o;
     g.fillStyle = css("--b-magic"); g.fillRect(x, y, ts, ts);
     g.strokeStyle = ink; g.lineWidth = Math.max(1, lw * 0.6); g.strokeRect(x, y, ts, ts);
-    if (!w || taken) {
-      g.fillStyle = patch; g.fillRect(x + o, y + o, a, a);
-      if (taken) { const k = Math.max(o * 1.6, 1.5), ex = s === 1 ? 0 : W * ts, ey = s === 3 ? 0 : H * ts; g.fillStyle = merge; s < 2 ? g.fillRect(ex - k, y + o, 2 * k, a) : g.fillRect(x + o, ey - k, a, 2 * k); }
-      drawEdges([0, 1, 2, 3].map((e) => ({ k: e < 2 === s < 2 ? "Z" : "X", up: e < 2, at: (e < 2 ? x : y) + (e % 2 ? o : ts - o), runs: [e < 2 ? [y + o, y + ts - o] : [x + o, x + ts - o]] })), ink, lw);
-      // Free T states: the S fix is made here too, on the same leg as the T.
-      const both = taken && r.sch.board.free_t && ts >= 30;
-      if (ts >= 13) text("|m⟩", x + ts / 2, y + ts * (both ? 0.4 : 0.5), ts < 28 ? 0.42 : 0.27, true);
-      if (both) text("+ S fix", x + ts / 2, y + ts * 0.68, 0.17);
-    } else if (ts >= 11) { g.globalAlpha = 0.6; text(ts >= 44 ? `in ${w}` : w, x + ts / 2, y + ts / 2, ts >= 44 ? 0.2 : ts < 28 ? 0.42 : 0.32); g.globalAlpha = 1; }
-    return { i, x: x + ox, y: y + oy, w: ts, h: ts, tip: `T port ${i}: ${taken ? (r.sch.board.free_t ? `joined by spider ${taker(f.pos)}; its S fix, if it needs one, is made here, off the board` : "its state is taken") : w ? `ready in ${w}` : "ready"}` };
+    g.fillStyle = patch; g.fillRect(x + o, y + o, a, a);
+    if (taken) { const k = Math.max(o * 1.6, 1.5), ex = s === 1 ? 0 : W * ts, ey = s === 3 ? 0 : H * ts; g.fillStyle = merge; s < 2 ? g.fillRect(ex - k, y + o, 2 * k, a) : g.fillRect(x + o, ey - k, a, 2 * k); }
+    drawEdges([0, 1, 2, 3].map((e) => ({ k: e < 2 === s < 2 ? "Z" : "X", up: e < 2, at: (e < 2 ? x : y) + (e % 2 ? o : ts - o), runs: [e < 2 ? [y + o, y + ts - o] : [x + o, x + ts - o]] })), ink, lw);
+    const both = taken && ts >= 30;
+    if (ts >= 13) text("|m⟩", x + ts / 2, y + ts * (both ? 0.4 : 0.5), ts < 28 ? 0.42 : 0.27, true);
+    if (both) text("+ S fix", x + ts / 2, y + ts * 0.68, 0.17);
+    return { i, x: x + ox, y: y + oy, w: ts, h: ts, tip: `T port ${i}: ${taken ? `joined by spider ${taker(f.pos)}; its S fix, if it needs one, is made here, off the board` : "ready"}` };
   });
 }
 
@@ -830,7 +810,7 @@ function boardTip(r, h) {
   const lines = [];
   if (S.step === 0 && r.inTile.has(h.t)) lines.push(`input q${r.inTile.get(h.t)}`);
   if (ended(r) && r.outTile.has(h.t)) lines.push(`output q${r.outTile.get(h.t)}`);
-  for (const x of (ended(r) ? [] : r.inj[S.step]) || []) if (x.from === h.t) lines.push(x.kind === "T" ? `ancilla for the T state from port ${x.source} for spider ${x.spider}` : `|Y⟩ state for spider ${x.spider}${x.kind === "fix" ? " (fix)" : ""}`);
+  for (const x of (ended(r) ? [] : r.inj[S.step]) || []) if (x.from === h.t) lines.push(x.kind === "T" ? `ancilla for the T state from port ${x.source} for spider ${x.spider}` : `|Y⟩ state for spider ${x.spider}`);
   const c = ended(r) ? "" : cellLabel(r, h.t, S.step);
   if (c) lines.push(S.step >= 1 && !r.stays(S.step, h.t) ? `ancilla, ${c}` : c);
   return lines.join("\n");
@@ -1420,7 +1400,7 @@ function drawSelection(r, view) {
   }
   if (S.spider != null && S.spider < r.n) {
     const v = S.spider, st = r.stepsOf[v];
-    const inj = r.injOf[v].map((x) => `${x.kind === "fix" ? "fix" : x.kind} in step <a href="#" data-step="${x.step}">${x.step}</a>`).join(", ");
+    const inj = r.injOf[v].map((x) => `${x.kind} in step <a href="#" data-step="${x.step}">${x.step}</a>`).join(", ");
     lines.push(`<b>Spider ${v}</b>: phase ${r.k[v]}π/4, ${spiderStatus(r, v, S.step)}; ${r.cellsOf[v]} cells` +
       (st.length ? `, steps <a href="#" data-step="${st[0]}">${st[0]}</a>–<a href="#" data-step="${r.lastStep[v]}">${r.lastStep[v]}</a>` : "") + (inj ? `; ${inj}` : "") + ".");
     if (r.turned.has(v) && r.fixOf.has(v)) lines.push(`S fix decided by ${r.turned.get(v).map((m) => `${m.id} (step <a href="#" data-step="${m.step}">${m.step}</a>)`).join(", ")}`);
@@ -1454,7 +1434,7 @@ function build3d(r) {
   const nbrs = d.spiders.map(() => new Set());
   for (const w of d.wires) { nbrs[w.a].add(w.b); nbrs[w.b].add(w.a); }
   const key = (c) => c.join(","), role = new Map();
-  for (const e of f.injections) role.set(key(e.cell), e.kind === "T" ? "T" : e.kind === "S" ? "S" : "fix");
+  for (const e of f.injections) role.set(key(e.cell), e.kind);
   d.inputs.forEach((e, q) => { const p = f.board.inputs[q]; role.set(`${p[0]},${p[1]},1`, "input"); });
   d.outputs.forEach((e, q) => { const p = f.board.outputs[q]; role.set(`${p[0]},${p[1]},${N}`, "output"); });
   const wireEnd = new Set();
@@ -1882,7 +1862,7 @@ function tip3d(r, b) {
   if (b.had) return `Hadamard on a wire of spider ${b.v.spider}\nstep ${b.z0}`;
   if (b.label) return `${b.v.state} state for spider ${b.v.spider}\nstep ${b.z0}`;
   const steps = b.z0 === b.z1 ? `step ${b.z0}` : `steps ${b.z0}–${b.z1}`;
-  const roles = { T: "T injected here", S: "S injected here", fix: "fix (S) injected here", input: "input", output: "output", wire: "end of a wire pipe" };
+  const roles = { T: "T injected here", S: "S injected here", input: "input", output: "output", wire: "end of a wire pipe" };
   const kind = b.v.kind ? `\nblock ${b.v.kind} (x, y, t boundaries; ${b.v.kind.split("Z").length === 3 ? "Z" : "X"} type)` : "";
   return `spider ${b.v.spider}\ntile (${b.x}, ${b.y}), ${steps}` + kind + (b.v.role ? "\n" + roles[b.v.role] : "");
 }
@@ -1941,9 +1921,9 @@ function wire3d(r, view) {
 const views = [];
 
 function resultRows(r) {
-  const n = (x) => Number(x).toLocaleString(), T = r.factories.length, mean = r.use.reduce((a, b) => a + b, 0) / Math.max(1, r.N * r.W * r.H);
-  return [[r.sch.board.free_t ? "Volume, T states free" : "Volume with factories", n(r.sch.volume ?? 0)], ...(r.sch.board.free_t ? [] : [["Volume of the board", n(r.W * r.H * r.N)]]), ["Steps", n(r.N)], ["Spiders, wires", `${n(r.n)}, ${n(r.wires.length)}`],
-    ["T states used", n(r.sch.injections.filter((e) => e.kind === "T").length)], r.sch.board.free_t ? ["T ports", `${T}, free`] : ["T factories", T ? `${T}, every ${r.factories[0].period} steps` : "0"], ["Mean tiles in use", `${Math.round(100 * mean)}%`]];
+  const n = (x) => Number(x).toLocaleString(), mean = r.use.reduce((a, b) => a + b, 0) / Math.max(1, r.N * r.W * r.H);
+  return [["Volume, T states free", n(r.sch.volume ?? 0)], ["Steps", n(r.N)], ["Spiders, wires", `${n(r.n)}, ${n(r.wires.length)}`],
+    ["T states used", n(r.sch.injections.filter((e) => e.kind === "T").length)], ["T ports", n(r.ports.length)], ["Mean tiles in use", `${Math.round(100 * mean)}%`]];
 }
 function buildViews() {
   const main = $("main");
@@ -1959,7 +1939,7 @@ function buildViews() {
       <div class="centre">
       <div data-pane="board">
         <div class="card"><h2>Board <span class="muted"><span data-k="bstep"></span></span></h2><div class="scroll"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch, labelled with its spider</span><span><i class="sw" style="background:var(--b-brief);border:1px solid var(--b-ink)"></i>ancilla, this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge: each ancilla measures one product of the edges it is merged with</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>T port: its state |m⟩, or the steps until it is ready</span></div></div>
+          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch, labelled with its spider</span><span><i class="sw" style="background:var(--b-brief);border:1px solid var(--b-ink)"></i>ancilla, this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge: each ancilla measures one product of the edges it is merged with</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>T port: its state |m⟩, ready every step</span></div></div>
         <div class="card"><h2>Spacetime <span class="muted" data-k="sthead"></span></h2><div><canvas data-k="st" aria-label="Tile use over time"></canvas></div></div>
         <div class="card"><h2>Tiles in use <span class="muted" data-k="usehead"></span></h2><div><canvas data-k="use" aria-label="Number of tiles in use in each step"></canvas></div></div>
       </div>

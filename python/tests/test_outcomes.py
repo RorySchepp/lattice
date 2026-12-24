@@ -4,21 +4,13 @@ random results is still the circuit, and the outcome checker and
 
 import json
 import random
-import re
-from itertools import chain
-from pathlib import Path
 
-import pytest
-
-from lattice_weave import models, single
 from lattice_weave.corrections import add_corrections
 from lattice_weave.outcome_check import check_outcomes
 from lattice_weave.schedule import schedule_file, write_schedule
 from lattice_weave.schedule_replay import overlap, peak_patches, qasm_unitary, replay
 from lattice_weave.verify import corrections, main, reduces_to_wires
 from lattice_weave.volume_check import check_volume
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def qasm(f):
@@ -72,16 +64,6 @@ def test_random_results_are_still_the_circuit(volumes):
     assert done >= 8
 
 
-def larger():
-    """Larger diagrams, compiled one at a time: S fixes that several results
-    decide are rare in small ones."""
-    picker = single.load_scorer(models.default())
-    for name in ("bench/diagrams/scale-q8-clifford", "bench/diagrams/scale-q16-clifford",
-                 "crates/lattice-weave/tests/fixtures/diagrams/bench20-clifford"):
-        d = json.loads((ROOT / f"{name}.json").read_text())
-        yield single.compile_safe(d, picker, instructions=False)["schedule"]
-
-
 def test_broken_corrections_are_caught(volumes):
     f = volumes["fusion-q3-s1"]
     lines = write_schedule(f)
@@ -91,15 +73,25 @@ def test_broken_corrections_are_caught(volumes):
         flip = lines[i][:-1] + ("Z" if lines[i].endswith("X") else "X") if "Pauli" in lines[i] else None
         if flip:
             assert check_outcomes([*lines[:i], flip, *lines[i + 1:]]), lines[i]
-    # An S fix that leaves out a result, or listens to one more.
-    several = re.compile(r"If m\d+(\^m\d+)+ SGate")
-    lines = next(ls for ls in map(write_schedule, chain(volumes.values(), larger())) if any(map(several.match, ls)))
+
+
+def test_a_fix_that_several_results_decide():
+    """The T state goes through one more patch, and that patch's result is
+    corrected on the T state: it turns the T around too, and the fix takes both.
+    (The packer's own schedules correct it on the spot.)"""
+    hop = [*T_GATE[:4], "Init 4 +", "MultiBodyMeasure 2:Z,4:Z", "MeasureSinglePatch 2 X", "MultiBodyMeasure 1:Z,4:Z",
+           "MeasureSinglePatch 4 X", *T_GATE[6:]]
+    lines = add_corrections(hop)
+    lines[lines.index("If m1 LogicalPauli 4 X")] = "If m1 LogicalPauli 2 X"
+    assert check_outcomes(lines)
+    fix, back = lines.index("If m3 SGate 3"), lines.index("If m5&m3 LogicalPauli 3 Z")
+    lines[fix], lines[back] = "If m1^m3 SGate 3", "If m5&m1^m3 LogicalPauli 3 Z"
     assert check_outcomes(lines) == []
-    i = next(i for i, ln in enumerate(lines) if several.match(ln))
-    for cond in (lines[i].replace("^", " ", 1).split()[1], lines[i].split()[1] + "^m1"):
-        bad = lines.copy()
-        bad[i] = f"If {cond} SGate {lines[i].split()[-1]}"
-        assert check_outcomes(bad)
+    for seed in range(20):
+        assert overlap(qasm_unitary(T_QASM), replay(lines, rng=random.Random(seed))[0]) > 1 - 1e-9, seed
+    # Leaving out a result, or listening to one more, is wrong.
+    for cond in ("m1", "m3", "m1^m2^m3"):
+        assert check_outcomes([*lines[:fix], f"If {cond} SGate 3", *lines[fix + 1:]]), cond
 
 
 def test_reduction_notices_a_wrong_schedule(volumes):
@@ -138,9 +130,9 @@ def test_verify_command(volumes, tmp_path, capsys):
     assert main([str(p), "--time-limit", "0"]) == 1
 
 
-def test_free_t_states_are_fixed_off_the_board(free_volumes):
+def test_t_states_are_fixed_off_the_board(random_boards):
     ran = 0
-    for name, f in free_volumes.items():
+    for name, f in random_boards.items():
         lines = write_schedule(f)
         assert f["volume"] == f["board"]["width"] * f["board"]["height"] * f["steps"]
         assert {e["kind"] for e in f["injections"]} <= {"T", "S"}, name  # no fix on the board
@@ -155,6 +147,6 @@ def test_free_t_states_are_fixed_off_the_board(free_volumes):
         assert check_outcomes(lines[:i] + lines[i + 1:]), f"{name}: a missing S fix goes unseen"
         late = {**f, "injections": [{**e, "done": f["steps"] + 1} if e["kind"] == "T" else e for e in f["injections"]]}
         assert check_volume(late)
-        # On the board a result decides an S fix in a later step, not in its own.
+        # Without that mark a result decides an S fix in a later step, not in its own.
         assert check_outcomes([ln.replace("off the board", "") for ln in lines]), name
     assert ran

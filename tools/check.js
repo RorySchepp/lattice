@@ -91,7 +91,7 @@ async function checkLayers(page, problems) {
       }
       const taken = new Set(r.inj[s].filter((x) => x.kind === "T").map((x) => x.from));
       for (const x of r.inj[s]) if (at(...mid(x.from, x.at)) !== col[x.kind === "T" && !stays(x.at) ? "--b-brief" : "--b-merge"]) bad.push(`board, step ${s}: a ${x.kind} state is not merged with its spider`);
-      r.factories.forEach((f, i) => {
+      r.ports.forEach((f, i) => {
         const p = v.ports[i], W = v.ox + r.W * v.ts, H = v.oy + r.H * v.ts, x = p.x + p.w / 2, y = p.y + p.h / 2;
         if (x > v.ox && x < W && y > v.oy && y < H) bad.push(`board: T port ${i} is on the board`);
         const [px, py] = [f.pos % r.W + 0.5, Math.floor(f.pos / r.W) + 0.5], [qx, qy] = [(p.x + p.w / 2 - v.ox) / v.ts, (p.y + p.h / 2 - v.oy) / v.ts];

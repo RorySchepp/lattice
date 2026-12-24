@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(importlib.util.find_spec("lattice_weave._core") 
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "crates/lattice-weave/tests/fixtures/diagrams"
-PICKER = ROOT / "models/board/board-net.npz"
+PICKER = ROOT / "models/board/free-t.npz"
 
 
 def diagram(name: str) -> dict:
@@ -57,23 +57,21 @@ def test_safe_keys_are_valid_and_in_range():
     from lattice_weave.board_model import space
     d = diagram("fusion-q4-s1")
     _, need = single.need_slots(d, core.greedy_order(json.dumps(d)))
-    keys = single.safe_keys(d, need, [2, 4])
-    assert keys and {k["t_factories"] for k in keys} == {2, 4}
+    keys = single.safe_keys(d, need)
+    assert keys and all(k["t_ports"] for k in keys)
+    # One board a layout.
+    assert len({(k["cols"], k["rows"], k["c"], k["r"]) for k in keys}) == len(keys)
     for k in keys[::7]:
         assert need <= k["c"] * k["r"] <= 3 * need
-        b = space.board(d, k, k["t_factories"], 10)
+        b = space.board(d, k, True)
         assert b is not None and b["outputs"] == []
 
 
-def test_gui_lists_the_networks_for_free_t_states(tmp_path):
-    import numpy as np
+def test_gui_lists_network_files(tmp_path):
     from lattice_weave import serve
     (tmp_path / "board").mkdir()
-    def net(name, free):
-        np.savez(tmp_path / "board" / name, __meta__=np.array(json.dumps({"meta": {"free_t": free}})))
-    for name, free in (("a", True), ("b", True), ("board-net", False)):
-        net(f"{name}.npz", free)
-    (tmp_path / "board/bad.npz").write_text("")
+    for f in ("a.npz", "b.npz", "notes.txt"):
+        (tmp_path / "board" / f).write_text("")
     folder = tmp_path.resolve()
     app = serve.App(None, model="b.npz", models=tmp_path)
     s = app.state({})
@@ -81,7 +79,7 @@ def test_gui_lists_the_networks_for_free_t_states(tmp_path):
     assert s["model"] == str(folder / "board/b.npz")
     assert serve.App(None, models=tmp_path).model == str(folder / "board/a.npz")
     assert serve.App(None, models=tmp_path / "none").model is None
-    net("free-t.npz", True)
+    (tmp_path / "board/free-t.npz").write_text("")
     assert serve.App(None, models=tmp_path).model == str(folder / "board/free-t.npz")
 
 
@@ -118,8 +116,9 @@ def test_gui_runs_the_safe_single_pass():
         app.run({"diagram": d["id"], "model": "/no/such/picker.npz"})
 
 
-def test_gui_free_t_states():
+def test_gui_free_t_states(tmp_path):
     """T states are free: S fixes off the board, the volume the board's alone."""
+    import numpy as np
     from lattice_weave import serve
     app = serve.App(FIXTURES)
     source = {"kind": "fixture", "name": "fusion-q4-s1"}
@@ -127,10 +126,15 @@ def test_gui_free_t_states():
     r = v["run"]
     assert v["error"] is None and r["volume"] == r["width"] * r["height"] * r["steps"]
     assert r["check"]["findings"] == 0 and r["replay"]["status"] == "equal"
-    f = app.runs[-1]["file"]
-    assert f["board"]["free_t"] and {e["kind"] for e in f["injections"]} <= {"T", "S"}
-    v = wait(app, app.start({"source": source, "model": str(PICKER)})["job"])
-    assert "not trained for free T states" in v["error"]
+    assert {e["kind"] for e in app.runs[-1]["file"]["injections"]} <= {"T", "S"}
+    # A network from when boards could have T factories is refused.
+    with np.load(PICKER) as z:
+        old = {k: z[k] for k in z.files}
+    head = json.loads(str(old["__meta__"]))
+    head["meta"]["free_t"] = False
+    np.savez(tmp_path / "old.npz", **{**old, "__meta__": np.array(json.dumps(head))})
+    v = wait(app, app.start({"source": source, "model": str(tmp_path / "old.npz")})["job"])
+    assert "trained for T factories" in v["error"]
 
 
 def test_gui_compile_job_error_marks_the_step():
@@ -174,8 +178,8 @@ def test_every_candidate_board_has_a_route_for_everything():
     from lattice_weave.board_model import space
     d = diagram("fusion-q4-s1")
     _, need = single.need_slots(d, core.greedy_order(d))
-    for k in single.safe_keys(d, need, [1, 4])[::5]:
-        b = space.board(d, k, k["t_factories"], 10)
+    for k in single.safe_keys(d, need)[::5]:
+        b = space.board(d, k, True)
         assert sum(row.count("S") for row in b["tiles"]) >= need and b["t_ports"]
         core.fresh_needs(b)  # raises if a connection has none
 
@@ -184,11 +188,11 @@ def test_inputs_are_spread_over_the_slots():
     from lattice_weave import core
     from lattice_weave.board_model import inputs
     d = diagram("fusion-q4-s1")
-    b = core.board_family(c=5, r=5, inputs=4, t_factories=2)
+    b = core.board_family(c=5, r=5, inputs=4)
     x = inputs.place(d, b)
     assert core.board_check(x) == [] and x["tiles"] == b["tiles"]
     at = x["inputs"]
     apart = [abs(p[0] - q[0]) + abs(p[1] - q[1]) for i, p in enumerate(at) for q in at[:i]]
     assert len(at) == 4 and min(apart) >= 8
     with pytest.raises(ValueError, match="slots"):
-        inputs.place(d, core.board_family(c=1, r=3, inputs=3, t_factories=1))
+        inputs.place(d, core.board_family(c=1, r=3, inputs=3))

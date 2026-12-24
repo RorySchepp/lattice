@@ -8,7 +8,7 @@
 
 ``weave place`` compiles in one go (``single.compile_safe``): one
 order, one board, one pack. The output is the schedule (``lattice-schedule``
-version 5): the volume and its instructions.
+version 6): the volume and its instructions.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ def compile_file(diagram: str, a: argparse.Namespace) -> dict:
     path = models.default(a.model)
     if not path:
         raise ValueError("no board network file: give one with --model")
-    return single.compile_safe(diagram, single.load_scorer(path), a.period, order=a.order, seed=a.seed)
+    return single.compile_safe(diagram, single.load_scorer(path), order=a.order, seed=a.seed)
 
 
 def check_schedule(sch: dict) -> tuple[list[str], tuple[str, str]]:
@@ -66,8 +66,7 @@ def cmd_place(a: argparse.Namespace) -> int:
                           "height": board["height"], "operations": sch["operations"], "seconds": secs,
                           "summary": summary, "findings": findings, "replay": replay}))
         return int(bad)
-    volume = f"volume {sch['volume']}" + " (T states free)" * bool(board.get("free_t"))
-    print(f"{a.diagram}: {volume}, {sch['steps']} steps "
+    print(f"{a.diagram}: volume {sch['volume']}, {sch['steps']} steps "
           f"({summary['order']}; {summary['label']}; {sch['operations']} operations; {secs:.1f} s)")
     if findings is not None:
         print(f"  checker: {len(findings)} findings" + (f" (first: {findings[0]})" if findings else ""))
@@ -100,7 +99,6 @@ def cmd_bench(a: argparse.Namespace) -> int:
 def _compile_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--order", default="greedy", choices=list(single.ORDERS), help="the spider order (default greedy)")
     p.add_argument("--seed", type=int, default=1, help="for --order greedy-random")
-    p.add_argument("--period", type=int, default=10, help="steps a T factory takes per state (default 10)")
     p.add_argument("--model", metavar="FILE", help="board network (.npz; default: the repository's)")
 
 
@@ -131,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="folder whose board folder holds the board network files (.npz) the page lists "
                    "(default: the repository's models)")
     p.add_argument("--model", metavar="FILE", help="the board network selected at the start: a path, or a "
-                   "file name in the models folder's board folder, trained for free T states (default: free-t.npz)")
+                   "file name in the models folder's board folder (default: free-t.npz)")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("bench", help="compile the benchmark diagrams, check them and report")

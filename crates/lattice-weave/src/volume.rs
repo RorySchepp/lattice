@@ -44,18 +44,17 @@ pub struct PackOptions {
 pub enum InjKind {
     T,
     S,
-    Fix,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Injection {
     pub spider: u32,
     pub kind: InjKind,
-    /// The T port's index; for an S state or fix, the cell the state is
+    /// The T port's index; for an S state, the cell the state is
     /// made in (a free cell beside `cell`, in the same step).
     pub source: u32,
     pub cell: u32,
-    /// A free T's: the step at whose end the patch off the board, its S fix
+    /// A T's: the step at whose end the patch off the board, its S fix
     /// made, is measured out.
     pub done: Option<u32>,
 }
@@ -152,7 +151,7 @@ impl Packed {
                 };
                 let mut o = json!({
                     "spider": i.spider,
-                    "kind": match i.kind { InjKind::T => "T", InjKind::S => "S", InjKind::Fix => "fix" },
+                    "kind": match i.kind { InjKind::T => "T", InjKind::S => "S" },
                     "from": from,
                     "cell": self.xyt(i.cell),
                 });
@@ -167,7 +166,7 @@ impl Packed {
             .collect();
         Ok(json!({
             "format": "lattice-schedule",
-            "version": 5,
+            "version": 6,
             "blocks": "letters per cell for its x, y, t boundaries; qubit patches at inputs and outputs have X boundaries on their x faces",
             "order": "given",
             "steps": self.steps,

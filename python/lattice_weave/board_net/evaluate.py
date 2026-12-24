@@ -23,16 +23,16 @@ Json = dict[str, Any]
 
 
 def one(job: Json, o: Json) -> Json:
-    d, period = circuits.diagram(job), o["period"]
+    d = circuits.diagram(job)
     text, out = json.dumps(d), {}
     order = core.greedy_order(d)
-    keys = data.safe(d, order, period, o["free_t"])
+    keys = data.safe(d, order)
     for way, model in (("picker", o["first"]), ("net", o["model"])):
         if model:
-            y = data.predict(data.scorer(model), d, keys, order, o)
+            y = data.scorer(model).predict(d, keys, order)
             key = keys[min(range(len(keys)), key=lambda i: (y[i], keys[i]["width"] * keys[i]["height"], i))]
-            sch = data.pack(d, text, key, order, period)
-            out[way] = data.tiles(key, o["free_t"]) * sch["steps"]
+            sch = data.pack(d, text, key, order)
+            out[way] = key["width"] * key["height"] * sch["steps"]
     findings = [f"{x['rule']}: {x['message']}" for x in check_volume(sch)]
     n = len(d["spiders"])
     size = ("structured" if job["kind"] != "random" else

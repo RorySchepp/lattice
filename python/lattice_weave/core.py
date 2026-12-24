@@ -14,13 +14,6 @@ from .schedule import schedule_file
 
 Json = dict[str, Any]
 
-T_CHOICES = (1, 2, 4, 8, 16)
-"""The T factory counts the board network chooses among."""
-
-EVERY_PORT = "every"
-"""Instead of a T factory count: a port at every lane tile of the board's
-edge, for free T states."""
-
 SAFE_SPARE = 1
 """Slots a board needs beyond the order's width."""
 
@@ -36,8 +29,8 @@ def board_check(board: Json | str) -> list[str]:
 
 def board_family(**spec: Any) -> Json:
     """A board of the family: cols, rows ("single" or "paired"), c, r,
-    inputs, t_factories (or ``EVERY_PORT``), period (steps per T state). Its outputs are free:
-    each ends on any slot."""
+    inputs, t_ports (default true: one at every lane tile of the edge). Its
+    outputs are free: each ends on any slot."""
     return json.loads(_core.board_family(json.dumps(spec)))
 
 

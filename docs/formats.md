@@ -52,12 +52,12 @@ Made by `core.board_family`, checked by `core.board_check`.
 
 ```json
 {
-  "format": "lattice-board", "version": 4,
+  "format": "lattice-board", "version": 5,
   "width": 4, "height": 3,
   "tiles": ["S.S.", "....", "S.S."],
   "inputs": [[0, 0], [0, 2]],
   "outputs": [[2, 0], [2, 2]],
-  "t_ports": [{"pos": [3, 1], "period": 10}]
+  "t_ports": [{"pos": [3, 1]}]
 }
 ```
 
@@ -74,24 +74,19 @@ I.O.
 * `inputs[q]`, `outputs[q]`: the tile of qubit `q`'s input or output patch.
   A board to pack on may leave `outputs` empty: each output then ends on any
   slot, and the schedule's board lists where.
-* `t_ports`: a T factory, off the board beside its port `pos` (a lane tile
-  on the board's edge), through which it hands over its states. It holds
-  one T state: empty at the start, full `period` steps (default 10) after
-  it was last emptied.
-* `free_t` (default false): T states are free. The volume leaves the
-  factories out, and a T's S fix is made on a patch off the board beside the
-  port, so there is no `fix` injection. A T injection's `done` is the step at
-  whose end that patch is finished.
+* `t_ports`: lane tiles on the board's edge where T states come in. T states
+  are free: each port has one ready in every step from the second on. A T's S
+  fix is made on a patch off the board beside the port.
 
 S states need no board feature: each is made in a free lane cell beside the
 spider that takes it, in the step it takes it (see `injections` below).
 
 Validity: B1 lanes are connected; B2 ports are distinct lane tiles on the
-board's edge and `period` is at least 1; B3 input and output tiles are
+board's edge; B3 input and output tiles are
 slots, no two inputs on one tile and no two outputs. An output may be on an
 input tile, which is free again after the first step.
 
-## Schedule (`lattice-schedule`, version 5)
+## Schedule (`lattice-schedule`, version 6)
 
 The one output file: `weave place -o`, the GUI's compile and download, both
 viewers, the checker and the replay all use it. It holds the packed volume
@@ -102,7 +97,7 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
 
 ```json
 {
-  "format": "lattice-schedule", "version": 5,
+  "format": "lattice-schedule", "version": 6,
   "order": "given", "steps": 14, "volume": 490, "cells_used": 295,
   "board": { "format": "lattice-board", ... },
   "diagram": { "format": "lattice-diagram", ... },
@@ -111,7 +106,7 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
      "pipes": [[[1, 0, 1], [2, 0, 1]]], "end": 3}
   ],
   "wires": [{"wire": 0, "a": [2, 0, 1], "b": [3, 0, 1], "hadamard": true}],
-  "injections": [{"spider": 4, "kind": "T", "source": 0, "from": [0, 3], "cell": [0, 4, 2]},
+  "injections": [{"spider": 4, "kind": "T", "source": 0, "from": [0, 3], "cell": [0, 4, 2], "done": 3},
                  {"spider": 6, "kind": "S", "from": [1, 5], "cell": [1, 4, 3]}],
   "jobs": [{"spider": 0, "job": "...", "top": 3}],
   "operations": 542,
@@ -119,24 +114,25 @@ the instructions. Cells are `[x, y, t]` with `t` from 1 to `steps`.
 }
 ```
 
-* `volume`: (width × height + 15 × T factories) × `steps`. Each factory
-  counts as 15 tiles (5×3) though it sits off the board. Version 4 files
-  left the factories out; the checker still accepts them.
+* `volume`: width × height × `steps`. T states are free. The viewers and checks
+  still read version 5 files made with free T states, but not those with T
+  factories.
 * `spiders[v].cells`: the spider's cells; `kinds`: per cell, the boundary
   letters (X or Z) on its x, y and t faces; `pipes`: plain links between
   the spider's own cells; `end`: the last step the spider needs.
 * `wires`: one pipe per diagram wire, between a cell of each end spider in
   one step, Hadamard or plain as the wire is.
-* `injections`: `T`, `S` or `fix` (the S correction after a T) into `cell`,
+* `injections`: `T` or `S` into `cell`,
   from the tile `from` beside it in the same step: for `T`, the tile of T
-  port number `source`; for `S` and `fix`, the free lane cell the S state is
+  port number `source`, with `done` the step at whose end its patch off the
+  board is finished; for `S`, the free lane cell the S state is
   made in (it holds only that state in that step).
 * `jobs`: the packer's log (what each routing step did, and the top layer).
 * `instructions`: the lattice-surgery operations, below.
 
 `weave-check schedule.json [--json]` checks the volume it holds: block
-rules, order rules (T after its predecessors, the fix after the T, outputs
-last), factory timing (one state per factory, `period` steps apart) and
+rules, order rules (T after its predecessors, outputs
+last), T ports (one state a step each) and
 meaning (the volume read as a ZX diagram equals the input diagram). With
 `--json` it prints `{"file": ..., "findings": [{"rule", "message", "at"}]}`.
 `weave-replay schedule.json` reads only `instructions` and the circuit in
@@ -218,7 +214,7 @@ If m12&m7^m9 LogicalPauli 31 Z
 * The Paulis are written where they act, to show why the result is right. On
   hardware they would be tracked in software, not applied.
 
-**Free T states.** The board only joins its spider to a patch beyond the
+**T states.** The board only joins its spider to a patch beyond the
 port. The rest happens on that patch and its two helpers, marked `# off the
 board`, at the end of the step in which the results it waits for are known:
 

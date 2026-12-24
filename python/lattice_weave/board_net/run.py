@@ -55,9 +55,6 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("--test-circuits", type=int, default=300)
         p.add_argument("--qubits", type=_range, default=(2, 32), help="default 2-32")
         p.add_argument("--gates", type=_range, default=(10, 1200), help="random circuits' gates (default 10-1200)")
-        p.add_argument("--period", type=int, help="T factory period (default 10; 1 with --free-t)")
-        p.add_argument("--free-t", action="store_true",
-                       help="T states are free: a volume leaves the factories out, as other compilers count it")
         p.add_argument("--seed", type=int, default=0)
         p.add_argument("--picker", default=models.default() or "none",
                        help="the picker to start from and beat (or none)")
@@ -79,7 +76,6 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     ap = parser()
     a = ap.parse_args(argv)
-    a.period = a.period or (1 if a.free_t else 10)
     first = _file(a.picker)
     say = lambda s: print(s, file=sys.stderr, flush=True)  # noqa: E731
     from . import circuits, data, evaluate
@@ -87,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.what == "test":
         out = a.out or Path(a.model).resolve().parent
         out.mkdir(parents=True, exist_ok=True)
-        o = {"first": first, "model": _file(a.model), "period": a.period, "free_t": a.free_t}
+        o = {"first": first, "model": _file(a.model)}
         ok = evaluate.evaluate(out, o, a.test_circuits, a.seed, a.workers, {"qubits": a.qubits, "gates": a.gates})
         return 0 if ok else 1
 
@@ -105,9 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     # Carrying on with other settings would mix two runs.
     config = json.loads(json.dumps({k: v for k, v in vars(a).items()
                                     if k not in ("what", "out", "workers", "device", "test_circuits")}))
-    config["packer"] = "lane starts, shortest routes, columns step aside"  # a run from before these rules does not carry on
-    if a.free_t:
-        config["rules"] = "every edge lane tile a port, S fixes off the board"
+    config["packer"] = "lane starts, shortest routes, columns step aside; free T states only"  # a run from before these rules does not carry on
     f = out / "config.json"
     if f.exists():
         old = json.loads(f.read_text())
@@ -116,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     f.write_text(json.dumps(config, indent=1))
 
     plan = {"qubits": a.qubits, "gates": a.gates}
-    o = {"first": first, "period": a.period, "free_t": a.free_t, "boards": a.boards, "top": a.top}
+    o = {"first": first, "boards": a.boards, "top": a.top}
     path = out / "data.jsonl"
     final = out / "board-net.npz"
     if not final.exists():
@@ -136,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     ok = evaluate.evaluate(out, {**o, "model": str(final.resolve())}, a.test_circuits, a.seed, a.workers, plan)
     say(f"The network is {final}, the result {out / 'test.md'}")
     if ok:
-        say(f"To use it, copy it to {models.FOLDER / 'board'} and choose it in the GUI")
+        say(f"To use it, copy it to {models.FOLDER / 'board' / models.PREFERRED}")
     return 0
 
 

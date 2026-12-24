@@ -12,7 +12,6 @@ pytestmark = pytest.mark.skipif(importlib.util.find_spec("lattice_weave._core") 
                                 reason="the Rust core is not built")
 
 from lattice_weave import core, single  # noqa: E402
-from lattice_weave.board_model import space  # noqa: E402
 from lattice_weave.board_net import circuits, data, features  # noqa: E402
 from lattice_weave.volume_check import check_volume  # noqa: E402
 
@@ -76,56 +75,34 @@ def test_numpy_gives_the_pytorch_numbers_and_the_compile_takes_it(tmp_path):
     torch.manual_seed(1)
     m = net.BoardNet(hidden=16, layers=2, heads=2).eval()
     f = tmp_path / "n.npz"
-    scorer.save(f, m.config, [m.weights()], {"t_factories": [2, 4]})
+    scorer.save(f, m.config, [m.weights()], {"free_t": True})
     s = single.load_scorer(f)
     items, want = [], []
     for p in (DIAGRAMS[0], DIAGRAMS[-1]):
         d = json.loads(p.read_text())
         order = single.order_for(d, "greedy")
-        keys = data.safe(d, order, 10)[:: 1 + len(items)][:40 + 9 * len(items)]
+        keys = data.safe(d, order)[:: 1 + len(items)][:40 + 9 * len(items)]
         c = features.case(d, order)
-        b, base = features.boards(c, keys, 10)
+        b, base = features.boards(c, keys)
         items.append((c, b))
-        want.append((base, s.predict(d, keys, 10, order)))
+        want.append((base, s.predict(d, keys, order)))
     with torch.no_grad():
         got = m(net.Batch(items)).numpy()  # padded together, as in training
     for y, (base, w) in zip(got, want):
         assert np.allclose(y[:len(w)] + base, w, atol=1e-4)
     d = json.loads(DIAGRAMS[0].read_text())
     r = single.compile_safe(d, s, instructions=False)
-    assert r["summary"]["t_factories"] in (0, 2, 4)
+    assert check_volume(r["schedule"]) == []
 
 
-def test_free_t_leaves_the_factories_out():
+def test_volumes_are_the_boards_tiles_times_the_steps():
     d = json.loads(next(p for p in DIAGRAMS if core.needs_t(json.loads(p.read_text()))).read_text())
     order = core.greedy_order(d)
-    keys = data.safe(d, order, 1, True)
-    # One board a layout, with every port its edge has room for.
-    assert len({(k["cols"], k["rows"], k["c"], k["r"]) for k in keys}) == len(keys)
-    b = space.board(d, keys[0], 0, 1)
-    assert b["free_t"] and len(b["t_ports"]) == keys[0]["t_factories"]
-    keys = keys[::10]
-    paid, free = (data.pack_all(d, order, keys, {"period": 1, "free_t": f}, None) for f in (False, True))
-    both = [(a, b) for a, b in zip(paid, free) if not a["cut"] and not b["cut"]]
-    assert both and all(b["volume"] < a["volume"] and b["volume"] % (b["width"] * b["height"]) == 0 for a, b in both)
-    c = features.case(d, order)
-    base = features.boards(c, keys, 1, True)[1]
+    keys = data.safe(d, order)[::10]
+    packs = [b for b in data.pack_all(d, order, keys, None) if not b["cut"]]
+    assert packs and all(b["volume"] % (b["width"] * b["height"]) == 0 for b in packs)
+    base = features.boards(features.case(d, order), keys)[1]
     assert np.allclose(base, np.log([k["width"] * k["height"] * len(d["spiders"]) for k in keys]))
-
-
-@needs_torch
-def test_a_free_t_run(tmp_path):
-    from lattice_weave.board_net import run
-
-    assert run.main(["run", "-o", str(tmp_path), "--quick", "--free-t", "--workers", "2"]) == 0
-    assert "problems in 0 circuits. Circuits that failed: 0." in (tmp_path / "test.md").read_text()
-    s = single.load_scorer(tmp_path / "board-net.npz")
-    assert s.free_t and s.meta["args"]["period"] == 1
-    d = json.loads(next(p for p in DIAGRAMS if core.needs_t(json.loads(p.read_text()))).read_text())
-    r = single.compile_safe(d, s, instructions=False)
-    b, x = r["board"], r["summary"]
-    assert {t["period"] for t in b["t_ports"]} == {1} and x["t_factories"] == len(b["t_ports"])
-    assert x["volume"] == b["width"] * b["height"] * x["steps"] and check_volume(r["schedule"]) == []
 
 
 @needs_torch
@@ -136,6 +113,9 @@ def test_the_whole_command_runs_and_carries_on(tmp_path, capsys):
     assert run.main(args) == 0
     text = (tmp_path / "test.md").read_text()
     assert "**all**" in text and "problems in 0 circuits. Circuits that failed: 0." in text
+    d = json.loads(next(p for p in DIAGRAMS if core.needs_t(json.loads(p.read_text()))).read_text())
+    r = single.compile_safe(d, single.load_scorer(tmp_path / "board-net.npz"), instructions=False)
+    assert check_volume(r["schedule"]) == []
     size = (tmp_path / "data.jsonl").stat().st_size
     (tmp_path / "board-net.npz").unlink()
     assert run.main(args) == 0

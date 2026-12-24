@@ -77,7 +77,7 @@ class App:
     def __init__(self, fixtures: Path | None, model: str | None = None, models: str | Path | None = None):
         self.fixtures = fixtures
         self.models = Path(models).expanduser().resolve() if models else model_files.FOLDER
-        self.model = model_files.default(model, self.models, free=True)
+        self.model = model_files.default(model, self.models)
         self.scorers: dict[tuple, Any] = {}
         self.lock = threading.Lock()
         self.diagrams: list[dict] = []   # {id, name, text, json}
@@ -101,7 +101,6 @@ class App:
         for k in ("steps", "volume", "cells_used", "order", "operations"):
             v[k] = f.get(k)
         v["width"], v["height"] = f["board"]["width"], f["board"]["height"]
-        v["t_factories"] = len(f["board"]["t_ports"]) if f.get("version", 5) >= 5 else 0
         v["check"] = None if r["check"] is None else {"findings": len(r["check"]),
                                                       "first": r["check"][0] if r["check"] else None}
         v["replay"] = r["replay"]
@@ -109,7 +108,7 @@ class App:
 
     def state(self, a: dict) -> dict:
         names = sorted(p.stem for p in self.fixtures.glob("*.json")) if self.fixtures else []
-        files = [p for p in model_files.files(self.models) if model_files.free_t(p)]
+        files = model_files.files(self.models)
         with self.lock:
             return {"model_files": files, "model": self.model, "fixtures": names,
                     "diagrams": [self.diagram_info(e) for e in self.diagrams],
@@ -214,8 +213,6 @@ class App:
         if kind not in single.ORDERS:
             raise ApiError(f"the spider order is one of {', '.join(single.ORDERS)}")
         scorer = self.scorer(str(a.get("model") or self.model or ""))
-        if not getattr(scorer, "free_t", False):
-            raise ApiError(f"{Path(scorer.path).name} was not trained for free T states: choose another network")
         t0 = time.time()
         J.set("order", "running")
         try:

@@ -84,7 +84,6 @@ impl Pack<'_> {
             }
             Task::T(v) => (v, Goal::T, "T"),
             Task::S(v) => (v, Goal::S, "S"),
-            Task::Fix(v) => (v, Goal::Fix, "fix"),
             Task::Turn(v) => {
                 let (_, need) = self.column_need(v).unwrap();
                 self.cut_column(v, need);
@@ -206,12 +205,7 @@ impl Pack<'_> {
                         let p = self.port[n as usize % self.a];
                         self.uses[p as usize].insert(l + 1);
                         self.sp[v as usize].t_at = Some(l);
-                        self.sp[v as usize].fix = self.b.free_t;
                         (InjKind::T, p)
-                    }
-                    Goal::Fix => {
-                        self.sp[v as usize].fix = true;
-                        (InjKind::Fix, n)
                     }
                     _ => {
                         self.sp[v as usize].s = true;

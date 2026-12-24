@@ -24,12 +24,11 @@ from typing import Any, Callable, Iterable
 
 from .. import core, single
 from ..board_model import inputs, space
-from ..readers import FACTORY_TILES
 from . import circuits
 
 Json = dict[str, Any]
 CUT = 3.0
-KEY = ("cols", "rows", "c", "r", "t_factories")
+KEY = ("cols", "rows", "c", "r")
 
 
 @functools.lru_cache(maxsize=4)
@@ -37,28 +36,22 @@ def scorer(path: str) -> Any:
     return single.load_scorer(path)
 
 
-def pack(d: Json, text: str, key: Json, order: list[int], period: int, max_steps: int = 0) -> Json:
+def pack(d: Json, text: str, key: Json, order: list[int], max_steps: int = 0) -> Json:
     """The one-pass packer's schedule, as the compile makes it."""
-    b = space.board(d, key, key["t_factories"], period)
+    b = space.board(d, key, key["t_ports"] > 0)
     return core.pack(text, inputs.place(d, b), order, instructions=False, max_steps=max_steps)
 
 
-def tiles(key: Json, free_t: bool) -> int:
-    """The tiles a board's volume counts: its factories too, unless T states
-    are free."""
-    return key["width"] * key["height"] + (0 if free_t else FACTORY_TILES * key["t_factories"])
-
-
-def pack_all(d: Json, order: list[int], keys: list[Json], o: Json, first: int | None) -> list[Json]:
+def pack_all(d: Json, order: list[int], keys: list[Json], first: int | None) -> list[Json]:
     """Pack each board; ``first``: the volume the cut is measured from
     (default: the first board's). A stopped board has ``cut`` true and the
     volume it was stopped at."""
     text, out = json.dumps(d), []
     for k in keys:
-        size = tiles(k, o["free_t"])
+        size = k["width"] * k["height"]
         cap = max(1, math.ceil(CUT * first / size)) if first else 0
         try:
-            v, cut = size * pack(d, text, k, order, o["period"], cap)["steps"], False
+            v, cut = size * pack(d, text, k, order, cap)["steps"], False
         except ValueError as e:
             if "over the limit" not in str(e):
                 raise
@@ -68,18 +61,8 @@ def pack_all(d: Json, order: list[int], keys: list[Json], o: Json, first: int | 
     return out
 
 
-def safe(d: Json, order: list[int], period: int, free_t: bool = False) -> list[Json]:
-    t = [0] if not core.needs_t(d) else [core.EVERY_PORT] if free_t else list(core.T_CHOICES)
-    return single.safe_keys(d, single.need_slots(d, order)[1], t, period)
-
-
-def predict(s: Any, d: Json, keys: list[Json], order: list[int], o: Json) -> list[float]:
-    """Each board's log volume by the network ``s``, counted as this run
-    counts it, also if ``s`` was trained with the factories in it."""
-    y = s.predict(d, keys, o["period"], order)
-    if o["free_t"] and not s.free_t:
-        y = [v + math.log(tiles(k, True) / tiles(k, False)) for v, k in zip(y, keys)]
-    return y
+def safe(d: Json, order: list[int]) -> list[Json]:
+    return single.safe_keys(d, single.need_slots(d, order)[1])
 
 
 def start(job: Json, o: Json) -> Json:
@@ -87,11 +70,11 @@ def start(job: Json, o: Json) -> Json:
     d = circuits.diagram(job)
     rng = random.Random(job["name"])
     order = core.greedy_order(d)
-    keys = safe(d, order, o["period"], o["free_t"])
+    keys = safe(d, order)
     if o["first"]:
-        y = predict(scorer(o["first"]), d, keys, order, o)
+        y = scorer(o["first"]).predict(d, keys, order)
     else:
-        y = [tiles(k, o["free_t"]) for k in keys]
+        y = [k["width"] * k["height"] for k in keys]
     rank = sorted(range(len(keys)), key=lambda i: y[i])
     n = o["boards"]
     near = rank[n // 3:4 * n]
@@ -99,19 +82,19 @@ def start(job: Json, o: Json) -> Json:
     rest = sorted(set(rank) - set(pick))
     pick += rng.sample(rest, min(len(rest), n - n // 3 - n // 2))
     return {"name": job["name"], "round": 0, "diagram": d, "order": order,
-            "boards": pack_all(d, order, [keys[i] for i in pick], o, None)}
+            "boards": pack_all(d, order, [keys[i] for i in pick], None)}
 
 
 def more(job: Json, o: Json) -> Json:
     """A later round of one circuit: the boards the network likes best."""
-    d, order, period = job["diagram"], job["order"], o["period"]
-    keys = safe(d, order, period, o["free_t"])
-    y = scorer(o["model"]).predict(d, keys, period, order)
+    d, order = job["diagram"], job["order"]
+    keys = safe(d, order)
+    y = scorer(o["model"]).predict(d, keys, order)
     done = {tuple(b[k] for k in KEY) for b in job["boards"]}
     top = [keys[i] for i in sorted(range(len(keys)), key=lambda i: y[i])[:o["top"]]]
     new = [k for k in top if tuple(k[x] for x in KEY) not in done]
     best = min(b["volume"] for b in job["boards"])
-    return {"name": job["name"], "round": o["round"], "boards": pack_all(d, order, new, o, best)}
+    return {"name": job["name"], "round": o["round"], "boards": pack_all(d, order, new, best)}
 
 
 def _try(f: Callable[[Json, Json], Json], job: Json, o: Json) -> Json:

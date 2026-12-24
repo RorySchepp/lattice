@@ -19,7 +19,6 @@ pub(super) enum Goal {
     Wire(u32, u32),
     T,
     S,
-    Fix,
     /// A slot to stand a column on, turned to this frame (`None`: any).
     Column(Option<u8>),
 }
@@ -326,7 +325,7 @@ impl Pack<'_> {
             && l >= after
             && match goal {
                 Goal::T => self.port[xy] != NONE && self.port_ok(self.port[xy], l + 1),
-                Goal::S | Goal::Fix => self.b.tiles[xy] == Tile::Lane,
+                Goal::S => self.b.tiles[xy] == Tile::Lane,
                 _ => false,
             }
     }

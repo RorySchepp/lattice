@@ -28,7 +28,7 @@ def save(path: str | Path, config: Json, members: list[dict[str, np.ndarray]], m
 
 
 class NetScorer:
-    """``predict(d, keys, period, order)``: each board's log volume."""
+    """``predict(d, keys, order)``: each board's log volume."""
 
     def __init__(self, path: str | Path):
         with np.load(path, allow_pickle=False) as z:
@@ -37,25 +37,23 @@ class NetScorer:
                 raise ValueError(f"{path}: not a board network")
             if m["features"] != features.LISTS:
                 raise ValueError(f"{path}: trained on other features than this version computes; retrain")
+            if not m["meta"].get("free_t"):
+                raise ValueError(f"{path}: trained for T factories, which are gone; retrain")
             self.members: list[dict[str, np.ndarray]] = [{} for _ in range(m["members"])]
             for k in z.files:
                 if k != "__meta__":
                     i, name = k.split("/", 1)
                     self.members[int(i)][name] = z[k]
         self.config, self.meta, self.path = m["config"], m["meta"], str(path)
-        self.free_t = bool(self.meta.get("free_t"))  # its volumes leave the factories out
         self._last: features.Circuit | None = None
 
-    def t_counts(self) -> list[int] | None:
-        return self.meta.get("t_factories") or None
-
-    def predict(self, d: Json, keys: list[Json], period: int, order: list[int]) -> list[float]:
+    def predict(self, d: Json, keys: list[Json], order: list[int]) -> list[float]:
         if not keys:
             return []
         if self._last is None or self._last.d is not d:  # one circuit, many orders
             self._last = features.Circuit(d)
         c = features.case(d, order, self._last)
-        b, base = features.boards(c, keys, period, self.free_t)
+        b, base = features.boards(c, keys)
         y = sum(forward(w, self.config, c, b) for w in self.members) / len(self.members)
         return [float(v) for v in base + y]
 

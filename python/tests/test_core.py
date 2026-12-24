@@ -1,5 +1,4 @@
-"""The Rust core through its bindings, the ``weave`` command, and the
-factory timing rule in the volume checker."""
+"""The Rust core through its bindings, and the ``weave`` command."""
 
 import copy
 import importlib.util
@@ -20,19 +19,20 @@ def diagram(name="clifford-q3-s1") -> str:
 
 def test_family_board_is_valid_and_has_edge_ports():
     from lattice_weave import core
-    b = core.board_family(cols="single", rows="paired", c=3, r=4, inputs=3, t_factories=3)
+    b = core.board_family(cols="single", rows="paired", c=3, r=4, inputs=3)
     assert core.board_check(b) == []
     w, h = b["width"], b["height"]
-    assert len(b["t_ports"]) == 3 and all(t["period"] == 10 for t in b["t_ports"])
-    assert all(x in (0, w - 1) or y in (0, h - 1) for x, y in (t["pos"] for t in b["t_ports"]))
+    edge = {(x, y) for x in range(w) for y in range(h) if x in (0, w - 1) or y in (0, h - 1)}
+    assert {tuple(t["pos"]) for t in b["t_ports"]} == {(x, y) for x, y in edge if b["tiles"][y][x] == "."}
+    assert core.board_family(c=3, r=4, inputs=3, t_ports=False)["t_ports"] == []
     bad = copy.deepcopy(b)
     bad["t_ports"][0]["pos"] = [1, 1]
     assert any(p.startswith("B2") for p in core.board_check(bad))
 
 
-def board(d: dict, c: int = 6, r: int = 6, **spec):
+def board(d: dict, c: int = 6, r: int = 6):
     from lattice_weave import core
-    return core.board_family(c=c, r=r, inputs=len(d["inputs"]), **{"t_factories": 2, **spec})
+    return core.board_family(c=c, r=r, inputs=len(d["inputs"]))
 
 
 def test_pack_says_why_it_fails():
@@ -45,25 +45,13 @@ def test_pack_says_why_it_fails():
         core.pack(d, {**b, "inputs": [[1, 1]] * len(b["inputs"])}, order)
 
 
-def test_factory_period_is_used_and_checked():
-    """Two T states from one factory closer than its period are refused."""
-    from lattice_weave import core
-    from lattice_weave.volume_check import check_volume
-    d = json.loads(diagram())
-    sch = core.pack(d, board(d, t_factories=1, period=4), core.greedy_order(d), instructions=False)
-    assert sch["board"]["t_ports"][0]["period"] == 4 and check_volume(sch) == []
-    assert sum(e["kind"] == "T" for e in sch["injections"]) >= 2
-    sch["board"]["t_ports"][0]["period"] = sch["steps"] + 5
-    assert any(f["rule"] == "Phases" for f in check_volume(sch))
-
-
 def test_cli_place_and_viz(tmp_path, capsys):
     from lattice_weave.cli import main
     d = str(FIXTURES / "fusion-q3-s1.json")
     s, v, lay = tmp_path / "s.json", tmp_path / "v.html", tmp_path / "l.html"
     assert main(["place", d, "-o", str(s), "--check"]) == 0
     sch = json.loads(s.read_text())
-    assert (sch["format"], sch["version"]) == ("lattice-schedule", 5) and sch["instructions"]
+    assert (sch["format"], sch["version"]) == ("lattice-schedule", 6) and sch["instructions"]
     assert main(["viz", str(s), "-o", str(v)]) == 0 and "lattice-data" in v.read_text()
     assert main(["viz", str(s), str(s), "-o", str(lay)]) == 0
     capsys.readouterr()

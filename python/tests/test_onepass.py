@@ -20,15 +20,15 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = sorted((ROOT / "crates/lattice-weave/tests/fixtures/diagrams").glob("[cf]*.json"))
 
 
-def boards(d, slots, n_t):
+def boards(d, slots):
     """Per slot pattern pair, the near-square board with the fewest slots, at least ``slots``."""
     out = {}
-    for k in single.safe_keys(d, slots, [n_t]):
+    for k in single.safe_keys(d, slots):
         rank = (k["c"] * k["r"], abs(k["width"] - k["height"]))
         at = (k["cols"], k["rows"])
         if at not in out or rank < out[at][0]:
             out[at] = (rank, k)
-    return [space.board(d, k, n_t, 10) for _, k in out.values()]
+    return [space.board(d, k, core.needs_t(d)) for _, k in out.values()]
 
 
 @pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.stem)
@@ -38,7 +38,7 @@ def test_every_volume_is_right(path):
     random.Random(4).shuffle(shuffled)
     for order in (core.greedy_order(d), shuffled):
         need = core.order_width(d, order) + core.SAFE_SPARE
-        for i, b in enumerate(boards(d, need, 2 if core.needs_t(d) else 0)):
+        for i, b in enumerate(boards(d, need)):
             for proof in (False, True):
                 s = core.pack(d, b, order, instructions=False, proof_only=proof)
                 assert check_volume(s) == [], (i, proof)
@@ -49,7 +49,7 @@ def test_every_volume_is_right(path):
 def test_too_few_slots_is_said():
     d = json.loads(FIXTURES[-1].read_text())
     order = core.greedy_order(d)
-    small = core.board_family(c=1, r=len(d["inputs"]), inputs=len(d["inputs"]), t_factories=2)
+    small = core.board_family(c=1, r=len(d["inputs"]), inputs=len(d["inputs"]))
     with pytest.raises(ValueError, match="too few slots"):
         core.pack(d, small, order)
 
@@ -72,7 +72,7 @@ def test_a_hub_takes_its_wires_together(hub):
     v = max(ends, key=ends.count)
     assert ends.count(v) == len(d["wires"]) and (v == len(d["spiders"]) - 1) == (hub == "last")
     order = core.greedy_order(d)
-    found = [core.pack(d, b, order, instructions=False) for b in boards(d, core.order_width(d, order) + 1, 0)]
+    found = [core.pack(d, b, order, instructions=False) for b in boards(d, core.order_width(d, order) + 1)]
     assert all(check_volume(s) == [] for s in found)
     assert min(s["steps"] for s in found) <= 4
 
@@ -85,16 +85,15 @@ def test_boards_without_a_slot_to_spare(path):
     need = core.order_slots(d, order)
     assert need <= core.order_width(d, order) + core.SAFE_SPARE
     ran = 0
-    for free in (False, True):
-        for b in boards(d, need, core.EVERY_PORT if free else 2 if core.needs_t(d) else 0):
-            if not core.has_lane_spot(b):
-                continue
-            ran += 1
-            for proof in (False, True):
-                s = core.pack(d, b, order, instructions=False, proof_only=proof)
-                lines = write_schedule(s)
-                assert check_volume(s) == [] and check_outcomes(lines) == [], (free, proof)
-                assert reduces_to_wires(lines, d["source"]["qasm"])[0] == "equal", (free, proof)
+    for b in boards(d, need):
+        if not core.has_lane_spot(b):
+            continue
+        ran += 1
+        for proof in (False, True):
+            s = core.pack(d, b, order, instructions=False, proof_only=proof)
+            lines = write_schedule(s)
+            assert check_volume(s) == [] and check_outcomes(lines) == [], proof
+            assert reduces_to_wires(lines, d["source"]["qasm"])[0] == "equal", proof
     assert ran
 
 
@@ -103,6 +102,6 @@ def test_a_hub_needs_no_slot_of_its_own():
     d = hub_circuit("last")
     order = core.greedy_order(d)
     assert core.order_slots(d, order) == 16
-    b = next(space.board(d, k, 0, 10) for k in single.safe_keys(d, 16, [0]) if (k["width"], k["height"]) == (7, 7))
+    b = next(space.board(d, k, False) for k in single.safe_keys(d, 16) if (k["width"], k["height"]) == (7, 7))
     s = core.pack(d, b, order, instructions=False)
     assert check_volume(s) == [] and s["steps"] == 2

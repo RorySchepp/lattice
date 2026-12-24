@@ -1,15 +1,15 @@
 //! The board family boards are chosen from.
 //!
 //! A board is a core of slot and lane tiles (single or paired slot columns
-//! and rows), inputs on the left, and T ports spread evenly around its
-//! edge on lane tiles (each T factory sits off the board, beside its port).
+//! and rows), inputs on the left, and a T port at every lane tile of its edge.
 //! Outputs have no tiles of their own: each ends on any slot.
 //!
 //! ```text
-//! I.S.S.S.
-//! ........T
-//! I.S.S.S.
-//! .T......
+//! ITSTST
+//! T....T
+//! I.S.ST
+//! T....T
+//! ITSTST
 //! ```
 
 use std::fmt;
@@ -47,10 +47,6 @@ impl fmt::Display for Pattern {
     }
 }
 
-/// A T port at every lane tile of the board's edge, for free T states
-/// ([`Board::free_t`]).
-pub const EVERY_PORT: usize = usize::MAX;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FamilySpec {
     pub cols: Pattern,
@@ -60,11 +56,8 @@ pub struct FamilySpec {
     /// Slot rows.
     pub r: usize,
     pub n_in: usize,
-    /// T factories, their ports spread around the board's edge;
-    /// `EVERY_PORT`: one at every lane tile there.
-    pub n_t: usize,
-    /// Steps a factory takes per T state.
-    pub period: u32,
+    /// A T port at every lane tile of the board's edge, or none.
+    pub t_ports: bool,
 }
 
 /// Tile-index positions of the slot lines and the total length, for a
@@ -105,8 +98,7 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
         c,
         r,
         n_in,
-        n_t,
-        period,
+        t_ports,
     } = *spec;
     if c == 0 || r == 0 {
         return Err("need at least one slot column and one slot row".into());
@@ -127,9 +119,6 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
             "inputs need {in_cols} slot columns, but there are only {c}"
         ));
     }
-    if n_t > 0 && period == 0 {
-        return Err("factory period must be at least 1".into());
-    }
 
     let (w, h) = family_size(spec);
     let (xs, _) = axis(cols, c);
@@ -144,20 +133,12 @@ pub fn family(spec: &FamilySpec) -> Result<Board, String> {
         .map(|q| Pos(xs[q / r] as u32, ys[q % r] as u32))
         .collect();
 
-    // T ports: lane tiles on the board's edge, spread evenly around it.
-    let edge = perimeter(w, h);
-    b.free_t = n_t == EVERY_PORT;
-    let n_t = if b.free_t {
-        edge.iter().filter(|p| b.tile(**p) == Tile::Lane).count()
-    } else {
-        n_t
-    };
-    let mut taken = std::collections::HashSet::new();
-    b.t_ports = spaced(&b, &edge, n_t, &mut taken)?
-        .into_iter()
-        .map(|pos| TPort { pos, period })
-        .collect();
-    b.name = Some(format!("family-{cols}-{rows}-c{c}-r{r}-t{n_t}"));
+    if t_ports {
+        let edge = perimeter(w, h).into_iter();
+        let lanes = edge.filter(|&p| b.tile(p) == Tile::Lane);
+        b.t_ports = lanes.map(|pos| TPort { pos }).collect();
+    }
+    b.name = Some(format!("family-{cols}-{rows}-c{c}-r{r}"));
     Ok(b)
 }
 
@@ -185,50 +166,18 @@ pub fn perimeter(w: usize, h: usize) -> Vec<Pos> {
     v
 }
 
-/// Choose `k` lane tiles evenly spaced around the closed loop `seg`, each
-/// the free lane tile nearest its target.
-fn spaced(
-    b: &Board,
-    seg: &[Pos],
-    k: usize,
-    taken: &mut std::collections::HashSet<Pos>,
-) -> Result<Vec<Pos>, String> {
-    let n = seg.len();
-    let mut out = Vec::with_capacity(k);
-    for i in 0..k {
-        let target = (i as f64 + 0.5) * n as f64 / k as f64;
-        let best = seg
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| b.tile(**p) == Tile::Lane && !taken.contains(*p))
-            .min_by(|(a, _), (c, _)| {
-                let d = |j: usize| {
-                    let d = (j as f64 + 0.5 - target).abs();
-                    d.min(n as f64 - d)
-                };
-                d(*a).partial_cmp(&d(*c)).unwrap().then(a.cmp(c))
-            })
-            .map(|(_, p)| *p)
-            .ok_or_else(|| format!("not enough free lane tiles on the edge for {k} T ports"))?;
-        taken.insert(best);
-        out.push(best);
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn spec(cols: Pattern, rows: Pattern, c: usize, r: usize, n_t: usize) -> FamilySpec {
+    fn spec(cols: Pattern, rows: Pattern, c: usize, r: usize, t_ports: bool) -> FamilySpec {
         FamilySpec {
             cols,
             rows,
             c,
             r,
             n_in: 3,
-            n_t,
-            period: crate::board::FACTORY_PERIOD,
+            t_ports,
         }
     }
 
@@ -248,16 +197,16 @@ mod tests {
 
     #[test]
     fn picture_with_ports() {
-        let b = family(&spec(Pattern::Single, Pattern::Single, 3, 3, 2)).unwrap();
+        let b = family(&spec(Pattern::Single, Pattern::Single, 3, 3, true)).unwrap();
         assert_eq!(b.validate(), vec![], "{}", b.render());
-        assert_eq!(b.render(), "I.STS.\n......\nI.S.S.\n......\nITS.S.\n");
+        assert_eq!(b.render(), "ITSTST\nT....T\nI.S.ST\nT....T\nITSTST\n");
     }
 
     #[test]
     fn every_port_of_the_edge() {
         for cols in PATTERNS {
             for rows in PATTERNS {
-                let b = family(&spec(cols, rows, 4, 4, EVERY_PORT)).unwrap();
+                let b = family(&spec(cols, rows, 4, 4, true)).unwrap();
                 assert_eq!(b.validate(), vec![], "{}", b.render());
                 let ports: Vec<Pos> = b.t_ports.iter().map(|t| t.pos).collect();
                 for p in perimeter(b.width, b.height) {
@@ -272,12 +221,12 @@ mod tests {
         for cols in PATTERNS {
             for rows in PATTERNS {
                 for (c, r) in [(2, 4), (4, 2), (6, 4), (8, 6)] {
-                    for n_t in 0..5 {
-                        let s = spec(cols, rows, c, r, n_t);
+                    for ports in [false, true] {
+                        let s = spec(cols, rows, c, r, ports);
                         let b = family(&s).unwrap();
                         assert_eq!(b.validate(), vec![], "{s:?}\n{}", b.render());
                         assert_eq!((b.width, b.height), family_size(&s));
-                        assert_eq!(b.t_ports.len(), n_t);
+                        assert_eq!(b.t_ports.is_empty(), !ports);
                     }
                 }
             }
@@ -286,8 +235,8 @@ mod tests {
 
     #[test]
     fn family_rejects_impossible_specs() {
-        assert!(family(&spec(Pattern::Paired, Pattern::Single, 3, 2, 1)).is_err());
-        assert!(family(&spec(Pattern::Single, Pattern::Paired, 2, 3, 1)).is_err());
-        assert!(family(&spec(Pattern::Single, Pattern::Single, 1, 2, 1)).is_err());
+        assert!(family(&spec(Pattern::Paired, Pattern::Single, 3, 2, true)).is_err());
+        assert!(family(&spec(Pattern::Single, Pattern::Paired, 2, 3, true)).is_err());
+        assert!(family(&spec(Pattern::Single, Pattern::Single, 1, 2, true)).is_err());
     }
 }

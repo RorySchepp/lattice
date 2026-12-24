@@ -5,20 +5,20 @@ from __future__ import annotations
 
 from typing import Any
 
-# Tiles a T factory takes up beside the board, counted in the volume.
-FACTORY_TILES = 15
-
-
-def volume(width: int, height: int, t_factories: int, steps: int, free_t: bool = False) -> int:
-    """The cost of a schedule: the board's tiles and its T factories' (none
-    with free T states), times the steps."""
-    return (width * height + (0 if free_t else FACTORY_TILES * t_factories)) * steps
+def why_not(f: dict[str, Any]) -> str | None:
+    """Why ``f`` is no schedule this version reads. Version 5 is read if it was
+    made with free T states."""
+    if f.get("format") != "lattice-schedule" or f.get("version") not in (5, 6):
+        return "not a lattice-schedule version 6 file"
+    if f["version"] == 5 and f["board"]["t_ports"] and not f["board"].get("free_t"):
+        return "made with T factories, by an older version: compile the circuit again"
+    return None
 
 
 class Board:
     def __init__(self, b: dict[str, Any]):
-        if b.get("format") != "lattice-board" or b.get("version") != 4:
-            raise ValueError("not a lattice-board version 4")
+        if b.get("format") != "lattice-board" or b.get("version") not in (4, 5):
+            raise ValueError("not a lattice-board version 5")
         self.w = int(b["width"])
         self.h = int(b["height"])
         rows = b["tiles"]
@@ -27,12 +27,9 @@ class Board:
         self.tiles = "".join(rows)
         self.inputs = [self.idx(p) for p in b["inputs"]]
         self.outputs = [self.idx(p) for p in b["outputs"]]
-        # (port tile, period): a T factory, off the board beside its port,
-        # holds one state: empty at the start, full `period` steps after it
-        # was emptied.
-        self.t_ports = [(self.idx(t["pos"]), int(t["period"])) for t in b["t_ports"]]
-        # T states are free, and their S fixes are made off the board.
-        self.free_t = bool(b.get("free_t"))
+        # T ports: one state each in every step from the second on, made off the
+        # board with the S fix it may need.
+        self.t_ports = [self.idx(t["pos"]) for t in b["t_ports"]]
 
     def idx(self, p) -> int:
         x, y = int(p[0]), int(p[1])

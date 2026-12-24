@@ -17,13 +17,13 @@ def step(pattern: str) -> int:
     return 2 if pattern == "paired" else 1
 
 
-def board(d: Json, key: Json, t_factories: int, period: int) -> Json | None:
-    """The family board for ``key`` (cols, rows, c, r), or None if the
-    family cannot make it or it fails the board checks. A key for free T
-    states (``free_t``) has every port, whatever ``t_factories`` says."""
+def board(d: Json, key: Json, t_ports: bool) -> Json | None:
+    """The family board for ``key`` (cols, rows, c, r), with T ports or
+    without, or None if the family cannot make it or it fails the board
+    checks."""
     try:
         b = core.board_family(cols=key["cols"], rows=key["rows"], c=key["c"], r=key["r"],
-                              inputs=len(d["inputs"]), t_factories=core.EVERY_PORT if key.get("free_t") else t_factories, period=period)
+                              inputs=len(d["inputs"]), t_ports=t_ports)
     except ValueError:
         return None
     return b if not core.board_check(b) else None

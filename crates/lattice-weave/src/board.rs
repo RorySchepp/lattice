@@ -9,7 +9,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub const FORMAT: &str = "lattice-board";
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tile {
@@ -56,22 +56,13 @@ impl fmt::Display for Pos {
     }
 }
 
-/// A T factory, off the board beside its port: the lane tile on the
-/// board's edge where it hands over its states. It holds at most one T
-/// state: the first is ready after `period` steps, the next `period` steps
-/// after the factory was last emptied.
+/// A T port: a lane tile on the board's edge. T states are free: each port
+/// has one ready in every step from the second on, off the board beside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TPort {
     pub pos: Pos,
-    pub period: u32,
 }
-
-/// Default steps between T states of a factory.
-pub const FACTORY_PERIOD: u32 = 10;
-
-/// Tiles one T factory takes up beside the board (5×3), counted in the
-/// volume.
-pub const FACTORY_TILES: usize = 15;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Board {
@@ -82,9 +73,6 @@ pub struct Board {
     pub inputs: Vec<Pos>,
     pub outputs: Vec<Pos>,
     pub t_ports: Vec<TPort>,
-    /// T states are free: the volume leaves the factories out, and a T's S
-    /// fix is made on a patch off the board, beside its port.
-    pub free_t: bool,
 }
 
 /// Which rule a violation breaks. `Format` covers malformed files.
@@ -119,20 +107,12 @@ impl Board {
             inputs: vec![],
             outputs: vec![],
             t_ports: vec![],
-            free_t: false,
         }
-    }
-
-    /// Tiles the volume counts per step: the board's and its T factories'
-    /// (none if T states are free).
-    pub fn area(&self) -> usize {
-        let factories = if self.free_t { 0 } else { self.t_ports.len() };
-        self.width * self.height + FACTORY_TILES * factories
     }
 
     /// The volume of a pack of `steps` steps on this board.
     pub fn volume(&self, steps: u32) -> u64 {
-        self.area() as u64 * u64::from(steps)
+        (self.width * self.height) as u64 * u64::from(steps)
     }
 
     pub fn in_bounds(&self, x: i64, y: i64) -> bool {
@@ -267,12 +247,6 @@ impl Board {
             if !ports.insert(t.pos) {
                 bad(Rule::B2, format!("two T ports at {}", t.pos));
             }
-            if t.period == 0 {
-                bad(
-                    Rule::Format,
-                    format!("T port {i}: period must be at least 1"),
-                );
-            }
         }
 
         // B3: inputs and outputs are slots, no two inputs on one tile and no
@@ -341,7 +315,6 @@ impl Board {
             inputs: self.inputs.clone(),
             outputs: self.outputs.clone(),
             t_ports: self.t_ports.clone(),
-            free_t: self.free_t,
         };
         compact_leaf_arrays(&serde_json::to_string_pretty(&f).expect("board serialises"))
     }
@@ -386,7 +359,6 @@ impl Board {
             inputs: f.inputs,
             outputs: f.outputs,
             t_ports: f.t_ports,
-            free_t: f.free_t,
         })
     }
 }
@@ -449,8 +421,6 @@ struct BoardFile {
     inputs: Vec<Pos>,
     outputs: Vec<Pos>,
     t_ports: Vec<TPort>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    free_t: bool,
 }
 
 #[cfg(test)]
@@ -467,10 +437,7 @@ mod tests {
         }
         b.inputs = vec![Pos(0, 0)];
         b.outputs = vec![Pos(4, 2)];
-        b.t_ports = vec![TPort {
-            pos: Pos(0, 1),
-            period: FACTORY_PERIOD,
-        }];
+        b.t_ports = vec![TPort { pos: Pos(0, 1) }];
         b
     }
 
@@ -536,9 +503,6 @@ mod tests {
         let mut b = small();
         b.inputs.push(Pos(9, 9));
         assert_eq!(rules(&b), vec![Rule::Format]);
-        let mut b = small();
-        b.t_ports[0].period = 0;
-        assert!(rules(&b).contains(&Rule::Format));
     }
 
     #[test]

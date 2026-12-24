@@ -29,16 +29,19 @@ def test_every_placement_passes(volumes):
 
 def cost(f):
     b = f["board"]
-    return f["steps"] * (b["width"] * b["height"] + 15 * len(b["t_ports"]))
+    return f["steps"] * b["width"] * b["height"]
 
 
-def test_version_4_files_keep_their_cost(volumes):
-    """Schedules saved before the volume counted the factories still pass."""
+def test_older_files(volumes):
+    """A version 5 file made with free T states still passes; one made with T
+    factories says so."""
     f, _ = pick(volumes, lambda f, d: f["board"]["t_ports"])
-    f["version"] = 4
-    assert "Cost" in rules(f)
-    f["volume"] = f["steps"] * f["board"]["width"] * f["board"]["height"]
+    f["version"], f["board"]["version"], f["board"]["free_t"] = 5, 4, True
+    for t in f["board"]["t_ports"]:
+        t["period"] = 1
     assert check_volume(f) == []
+    f["board"]["free_t"] = False
+    assert "T factories" in check_volume(f)[0]["message"]
 
 
 def test_placement_beats_nothing_silly(volumes):
@@ -124,15 +127,28 @@ def test_t_injected_too_early(volumes):
     assert "Flow" in rules(f)
 
 
-def test_missing_phase_and_fix_before_t(volumes):
-    f, _ = pick(volumes, lambda f, d: any(e["kind"] == "fix" for e in f["injections"]))
+def test_missing_phase_and_fix_on_the_board(volumes):
+    f, _ = pick(volumes, lambda f, d: any(e["kind"] == "T" for e in f["injections"]))
     g = copy.deepcopy(f)
     f["injections"] = [e for e in f["injections"] if e["kind"] != "T"]
     assert "Phases" in rules(f)
-    fix = next(e for e in g["injections"] if e["kind"] == "fix")
-    t = next(e for e in g["injections"] if e["kind"] == "T" and e["spider"] == fix["spider"])
-    fix["cell"], t["cell"] = t["cell"], fix["cell"]
+    t = next(e for e in g["injections"] if e["kind"] == "T")
+    g["injections"].append({**t, "kind": "fix"})
     assert "Phases" in rules(g)
+
+
+def test_a_port_is_empty_in_step_1():
+    """A T port has its first state in step 2."""
+    from lattice_weave import core
+    from lattice_weave.board_model import inputs
+    d = json.loads((FIXTURES / "fusion-q2-s0.json").read_text())
+    f = core.pack(d, inputs.place(d, core.board_family(c=4, r=4, inputs=2)), core.greedy_order(d), instructions=False)
+    assert check_volume(f) == []
+    first = min(e["cell"][2] for e in f["injections"] if e["kind"] == "T")
+    for e in f["injections"]:
+        if e["kind"] == "T" and e["cell"][2] == first:
+            e["cell"][2] = 1
+    assert any("from the second on" in x["message"] for x in check_volume(f))
 
 
 def test_port_used_twice_in_a_step(volumes):

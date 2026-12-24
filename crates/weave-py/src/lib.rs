@@ -9,7 +9,6 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use serde_json::{json, Value};
 
-use lattice_weave::board::FACTORY_PERIOD;
 use lattice_weave::diagram::Diagram;
 use lattice_weave::generate::{self, FamilySpec, Pattern};
 use lattice_weave::onepass;
@@ -26,11 +25,6 @@ fn parse(text: &str) -> PyResult<Value> {
 
 fn uo(v: &Value, k: &str, default: u64) -> u64 {
     v[k].as_u64().unwrap_or(default)
-}
-
-/// The steps a T factory takes per state (`period`, at least 1).
-fn period(v: &Value) -> u32 {
-    uo(v, "period", FACTORY_PERIOD as u64).max(1) as u32
 }
 
 fn pattern(v: &Value, k: &str) -> PyResult<Pattern> {
@@ -51,7 +45,7 @@ fn board_check(board: &str) -> PyResult<Vec<String>> {
 }
 
 /// A board of the family: `spec` is JSON with cols, rows (single or
-/// paired), c, r, inputs, t_factories and period (steps per T state).
+/// paired), c, r, inputs and t_ports (default true).
 #[pyfunction]
 fn board_family(spec: &str) -> PyResult<String> {
     let v = parse(spec)?;
@@ -61,12 +55,7 @@ fn board_family(spec: &str) -> PyResult<String> {
         c: uo(&v, "c", 4) as usize,
         r: uo(&v, "r", 4) as usize,
         n_in: uo(&v, "inputs", 1) as usize,
-        n_t: if v["t_factories"] == "every" {
-            generate::EVERY_PORT
-        } else {
-            uo(&v, "t_factories", 2) as usize
-        },
-        period: period(&v),
+        t_ports: v["t_ports"].as_bool().unwrap_or(true),
     })
     .map_err(err)?;
     Ok(b.to_json())

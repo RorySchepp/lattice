@@ -1,5 +1,5 @@
 """Checker for the spider-placement compiler's schedule files
-(``lattice-schedule`` version 5), on the volume they hold.
+(``lattice-schedule`` version 6), on the volume they hold.
 
 A schedule file gives, per spider, the spacetime cells it owns and
 the pipes between them, one Hadamard pipe per diagram wire, and the T/S
@@ -12,19 +12,17 @@ the board and diagram readers (readers.py). It checks:
   one connected region.
 - Wires: exactly one pipe per diagram wire (Hadamard or plain, as the wire
   is), between spatially adjacent cells (same step) of its two spiders.
-- Phases: a T spider has one T injection and one fix
-  in a later step; an S spider has one S injection; others have none.
-  Injection cells are the spider's own and touch the tile the state comes
-  from (``from``): the T port's tile, or for an S state (and a fix's) a lane
-  cell that holds only that state in its step, one state per cell.
-  T factories (one state, full `period` steps after it was last taken)
-  and one S state per source per step.
+- Phases: a T spider has one T injection, whose patch off the board is done
+  within the spider's steps; an S spider has one S injection; others have
+  none. Injection cells are the spider's own and touch the tile the state
+  comes from (``from``): the T port's tile, or for an S state a lane cell that
+  holds only that state in its step. A T port gives one state a step, from
+  the second on.
 - Boundaries: an input spider owns its input tile at step 1, an output
   spider its output tile at the last step.
 - Flow: a T is injected after every R10 predecessor's region has ended; a
   non-output spider ends no earlier than its R13 predecessors.
-- Cost: the volume is (W * H + 15 * T factories) * N; in a version 4 file,
-  W * H * N.
+- Cost: the volume is W * H * N.
 
 - Blocks (the block rules of lattice-surgery block diagrams): every cell
   has a type, three basis letters (X or Z) for its boundaries normal to x,
@@ -72,7 +70,7 @@ def _turn(a1: int, a2: int) -> int:
     n = _third(a1, a2)
     return PERP[a1].index(n) ^ PERP[a2].index(n)
 
-from .readers import Board, Diagram
+from .readers import Board, Diagram, why_not
 
 Finding = dict[str, Any]
 
@@ -84,17 +82,14 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
         if len(out) < 200:
             out.append({"rule": rule, "message": msg, "at": at})
 
-    if f.get("format") != "lattice-schedule" or f.get("version") not in (4, 5):
-        bad("Format", "not a lattice-schedule version 5 (or 4) file")
+    if why := why_not(f):
+        bad("Format", why)
         return out
     b = Board(f["board"])
     d = Diagram(f["diagram"])
     n_steps = int(f["steps"])
-    fac = len(b.t_ports) if f["version"] >= 5 else 0
-    if b.free_t:
-        fac = 0
-    if int(f["volume"]) != (b.w * b.h + 15 * fac) * n_steps:
-        bad("Cost", f"volume {f['volume']} is not ({b.w}*{b.h} + 15*{fac})*{n_steps}")
+    if int(f["volume"]) != b.w * b.h * n_steps:
+        bad("Cost", f"volume {f['volume']} is not {b.w}*{b.h}*{n_steps}")
     spiders = f["spiders"]
     if len(spiders) != d.n:
         bad("Format", f"{len(spiders)} spiders listed, the diagram has {d.n}")
@@ -173,7 +168,7 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
     # Injections.
     inj: dict[int, dict[str, list]] = defaultdict(lambda: defaultdict(list))
     port_takes: dict[tuple[int, int], int] = defaultdict(int)
-    done: dict[int, int | None] = {}  # free T states: when the patch off the board is done
+    done: dict[int, int | None] = {}  # when the patch off the board is done
     state_takes: dict[tuple[int, int], int] = defaultdict(int)
     for e in f["injections"]:
         v, kind, c = int(e["spider"]), e["kind"], tuple(e["cell"])
@@ -186,7 +181,7 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
             continue
         if kind == "T":
             src = int(e.get("source", -1))
-            if not 0 <= src < len(b.t_ports) or b.t_ports[src][0] != tile:
+            if not 0 <= src < len(b.t_ports) or b.t_ports[src] != tile:
                 bad("Phases", f"T injection of spider {v} at {c}: unknown T port {src}, or not its tile", spider=v)
                 continue
             port_takes[(src, c[2])] += 1
@@ -201,17 +196,14 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
         inj[v][kind].append(c[2])
     for v in range(d.n):
         got = inj.get(v, {})
-        want = {"T": 1 if d.needs_t(v) else 0, "S": 1 if d.needs_s(v) else 0,
-                "fix": 1 if d.needs_t(v) and not b.free_t else 0}
-        for kind, k in want.items():
+        want = {"T": 1 if d.needs_t(v) else 0, "S": 1 if d.needs_s(v) else 0}
+        for kind in want | got:
+            k = want.get(kind, 0)
             if len(got.get(kind, [])) != k:
                 bad("Phases", f"spider {v} (k={d.k[v]}) has {len(got.get(kind, []))} {kind} injections, needs {k}", spider=v)
-        if d.needs_t(v) and got.get("T") and got.get("fix"):
-            if got["fix"][0] <= got["T"][0]:
-                bad("Phases", f"spider {v}: fix at step {got['fix'][0]} is not after its T at step {got['T'][0]}", spider=v)
         if got.get("T"):
             tt = got["T"][0]
-            if b.free_t and not (done.get(v) and tt <= done[v] <= end[v]):
+            if not (done.get(v) and tt <= done[v] <= end[v]):
                 bad("Phases", f"spider {v}: its patch off the board joins in step {tt} and is done in step {done.get(v)}, "
                     f"not within the spider's steps (to {end[v]})", spider=v)
             for s in d.r10[v]:
@@ -220,18 +212,9 @@ def check_volume(f: dict[str, Any]) -> list[Finding]:
     for (tile, step), k in state_takes.items():
         if k > 1:
             bad("Phases", f"{k} S states made on tile {b.xy(tile)} in step {step}")
-    for pi, (_, period) in enumerate(b.t_ports):
-        full, timer = False, period
-        for step in range(1, n_steps + 1):
-            k = port_takes.get((pi, step), 0)
-            if k > int(full):
-                bad("Phases", f"T port {pi} gives {k} T states in step {step} with {int(full)} ready")
-            if k:
-                full, timer = False, period
-            if not full:
-                timer -= 1
-                if timer == 0:
-                    full = True
+    for (pi, step), k in port_takes.items():
+        if k > 1 or step < 2:
+            bad("Phases", f"T port {pi} gives {k} T states in step {step}: one a step, from the second on")
 
     # Boundaries.
     for q, (s, _) in enumerate(d.inputs):

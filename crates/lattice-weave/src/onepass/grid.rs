@@ -189,14 +189,8 @@ impl Pack<'_> {
         self.reserve(self.built + SPARE);
     }
 
-    /// May a T be taken from port `p` in step `t`?
+    /// May a T be taken from port `p` in step `t`? One a step, from the second.
     pub(super) fn port_ok(&self, p: u32, t: usize) -> bool {
-        let period = self.b.t_ports[p as usize].period as usize;
-        let u = &self.uses[p as usize];
-        !u.contains(&t)
-            && u.range(..t)
-                .next_back()
-                .map_or(t > period, |&x| t - x >= period)
-            && u.range(t + 1..).next().is_none_or(|&x| x - t >= period)
+        t > 1 && !self.uses[p as usize].contains(&t)
     }
 }
