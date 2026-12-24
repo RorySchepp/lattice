@@ -64,7 +64,7 @@ label.check { display: flex; gap: 6px; align-items: center; }
 .runs .name { height: auto; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .runs .vol { font-variant-numeric: tabular-nums; font-weight: 500; }
 .runs small { grid-column: 2 / 4; color: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
-.runs .acts { grid-column: 2 / 4; display: none; gap: 4px; padding: 3px 0; }
+.runs .acts { grid-column: 2 / 4; display: none; flex-wrap: wrap; gap: 4px; padding: 3px 0; }
 .runs li.sel .acts, .runs li:hover .acts, .runs li:focus-within .acts { display: flex; }
 .runs .acts a { color: inherit; text-decoration: none; }
 .runs .acts button { height: 20px; padding: 0 6px; font-size: 11px; }
@@ -125,8 +125,10 @@ h q[2];
       </div></section>
     <section class="step" data-step="pack"><span class="chip" id="chip-pack"></span><span class="name" style="line-height:24px">Pack</span>
       <div class="prog" id="prog-pack"></div></section>
-    <section class="step" data-step="check"><span class="chip" id="chip-check"></span><span class="name" style="line-height:24px">Check</span><input type="checkbox" id="auto-check" checked aria-label="Check the schedule">
-      <div class="prog" id="prog-check"></div></section>
+    <section class="step" data-step="check"><span class="chip" id="chip-check"></span><button class="name" data-open aria-expanded="false">Check</button><input type="checkbox" id="auto-check" checked aria-label="Check the schedule">
+      <div class="prog" id="prog-check"></div><div class="opts">
+        <label class="check" title="Proves it for every measurement result, at any size; large schedules take longer"><input type="checkbox" id="verify" checked> Verify it is the circuit</label>
+      </div></section>
     <div class="schedules">
       <h2>Schedules</h2>
       <ul class="runs" id="runs"></ul>
@@ -273,7 +275,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
   resetProgress(); $("took").textContent = "";
   const t0 = performance.now();
-  const args = { source: circuitSource(), model: modelPath("m-path"), ...orderArgs(), check: $("auto-check").checked };
+  const args = { source: circuitSource(), model: modelPath("m-path"), ...orderArgs(), check: $("auto-check").checked, verify: $("verify").checked };
   const { job } = await api("start", args);
   let p;
   for (;;) {
@@ -287,7 +289,7 @@ $("compile").onclick = () => busy($("compile"), "Compiling…", async () => {
 });
 async function check(id) {
   status("Checking…", false, true);
-  try { await api("check", { run: id }); status(""); } catch (e) { status(e.message, true); }
+  try { await api("check", { run: id, verify: $("verify").checked }); status(""); } catch (e) { status(e.message, true); }
   await refresh();
 }
 $("schedule-file").onchange = async (e) => {
@@ -298,15 +300,17 @@ $("schedule-file").onchange = async (e) => {
 
 // ---------------------------------------------------------------- schedules
 function checkBadge(r) {
-  if (!r.check && !r.replay) return "not checked";
+  if (!r.check && !r.circuit) return "not checked";
   const out = [];
   if (r.check) out.push(r.check.findings ? `<span class="badge err" title="${esc(r.check.first?.message || "")}">${r.check.findings} finding${r.check.findings > 1 ? "s" : ""}</span>` : `<span class="badge ok" title="Block rules, order and meaning">checked ✓</span>`);
-  if (r.replay) {
-    const st = r.replay.status, t = esc(r.replay.message || "");
+  if (r.circuit) {
+    const st = r.circuit.status, t = esc(r.circuit.message || "");
     if (st === "equal") out.push(`<span class="badge ok" title="${t}">= circuit ✓</span>`);
-    else if (st === "unreadable") out.push(`<span class="badge" title="${t}">not compared</span>`);
-    else if (st !== "too large") out.push(`<span class="badge err" title="${t}">≠ circuit</span>`);
+    else if (st === "undecided") out.push(`<span class="badge" title="${t}">circuit not proven</span>`);
+    else if (st === "no circuit") out.push(`<span class="badge" title="${t}">no circuit</span>`);
+    else out.push(`<span class="badge err" title="${t}">≠ circuit</span>`);
   }
+  else out.push("circuit not verified");
   return out.join(" · ");
 }
 function drawRuns() {
@@ -317,7 +321,7 @@ function drawRuns() {
     return `<li class="${sel ? "sel" : ""}"><input type="checkbox" data-sel="${r.id}" ${sel ? "checked" : ""} aria-label="Show ${esc(r.name)}" title="Show; two side by side">
       <span class="name" data-view="${r.id}" title="${esc(r.name)}">${esc(r.name)}</span><span class="vol" title="Volume">${Number(r.volume).toLocaleString()}</span>
       <small>${r.width}×${r.height}, ${r.steps} steps · ${checkBadge(r)}</small>
-      <div class="acts"><button data-check="${r.id}">Check</button><a href="/download/${r.id}.json" tabindex="-1"><button>Save</button></a><a href="/download/${r.id}.lli" tabindex="-1"><button title="Save the instructions as text">Text</button></a><button data-del="${r.id}">Remove</button></div></li>`;
+      <div class="acts"><button data-check="${r.id}">Check</button><a href="/download/${r.id}.json" tabindex="-1"><button>Save</button></a><a href="/download/${r.id}.lli" tabindex="-1"><button title="Save the instructions as text">Text</button></a><a href="/download/${r.id}.zx" tabindex="-1"><button title="Save the ZX diagram: open it again as a diagram file">ZX</button></a><a href="/download/${r.id}.html" tabindex="-1"><button title="Save the viewer with this schedule as a page to open or send, no server needed">Page</button></a><button data-del="${r.id}">Remove</button></div></li>`;
   }).join("");
 }
 $("runs").addEventListener("click", async (e) => {

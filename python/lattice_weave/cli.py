@@ -40,10 +40,10 @@ def compile_file(diagram: str, a: argparse.Namespace) -> dict:
 
 
 def check_schedule(sch: dict) -> tuple[list[str], tuple[str, str]]:
-    """The findings of the volume checker and the outcome checker, and the
-    replay's ``(status, message)``."""
+    """The findings of the volume checker and the outcome checker, and
+    ``verify.check``'s ``(status, message)``: is it the circuit?"""
     from .outcome_check import check_outcomes
-    from .schedule_replay import check
+    from .verify import check
     from .volume_check import check_volume
     return [f"{x['rule']}: {x['message']}" for x in check_volume(sch) + check_outcomes(sch["instructions"])], check(sch)
 
@@ -59,18 +59,18 @@ def cmd_place(a: argparse.Namespace) -> int:
         _write(a.lli, "\n".join(sch["instructions"]) + "\n")
     if a.viz:
         _write(a.viz, layers_page([(Path(a.diagram).name, sch)]))
-    findings, replay = check_schedule(sch) if a.check else (None, None)
-    bad = bool(findings) or (replay is not None and replay[0] == "differs")
+    findings, circuit = check_schedule(sch) if a.check else (None, None)
+    bad = bool(findings) or (circuit is not None and circuit[0] == "differs")
     if a.json:
         print(json.dumps({"steps": sch["steps"], "volume": sch["volume"], "width": board["width"],
                           "height": board["height"], "operations": sch["operations"], "seconds": secs,
-                          "summary": summary, "findings": findings, "replay": replay}))
+                          "summary": summary, "findings": findings, "circuit": circuit}))
         return int(bad)
     print(f"{a.diagram}: volume {sch['volume']}, {sch['steps']} steps "
           f"({summary['order']}; {summary['label']}; {sch['operations']} operations; {secs:.1f} s)")
     if findings is not None:
         print(f"  checker: {len(findings)} findings" + (f" (first: {findings[0]})" if findings else ""))
-        print(f"  replay: {replay[1]}")
+        print(f"  circuit: {circuit[0]}: {circuit[1]}")
     return int(bad)
 
 
@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", help="write the schedule (JSON) here")
     p.add_argument("--lli", help="write the instruction list (text) here")
     p.add_argument("--viz", help="write a viewer page here")
-    p.add_argument("--check", action="store_true", help="run the volume checker, the outcome checker and the replay")
+    p.add_argument("--check", action="store_true", help="run the volume and outcome checkers and prove the schedule is its circuit")
     p.add_argument("--json", action="store_true", help="print a JSON summary")
     p.set_defaults(fn=cmd_place)
 
@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("bench", help="compile the benchmark diagrams, check them and report")
     p.add_argument("--set", default="fixtures", choices=["fixtures", "scale", "all"])
     p.add_argument("--only", help="only diagrams whose name contains this")
-    p.add_argument("--no-check", action="store_true", help="skip the checker and the replay")
+    p.add_argument("--no-check", action="store_true", help="skip the checks")
     _compile_options(p)
     p.add_argument("-o", "--output", help="write the results (JSON) here")
     p.set_defaults(fn=cmd_bench)

@@ -18,7 +18,7 @@ Two flips may remain, each at a leg cut open so that all else is Clifford:
 
 Every combination of results is covered: a correction restores the state
 itself, so the results cannot add up. That the schedule with all results +1
-is the circuit is for ``weave-verify`` or the replay to say."""
+is the circuit is for ``weave-verify`` to say."""
 
 from __future__ import annotations
 

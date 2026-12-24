@@ -1,6 +1,6 @@
 """The GUI server (``weave serve``): the page ``viz/app.html`` and a small
-JSON API over the core, the front end, the checker and the replay, all in
-this process. State (diagrams, runs) lives in memory."""
+JSON API over the core, the front end, the checkers and ``verify``, in
+this process (but the proof, which has a time limit, in one of its own). State (diagrams, runs) lives in memory."""
 
 from __future__ import annotations
 
@@ -17,6 +17,10 @@ from . import models as model_files
 from .pages import layers_page, page
 
 REPO_FIXTURES = Path(__file__).resolve().parents[2] / "crates/lattice-weave/tests/fixtures/diagrams"
+
+
+PROOF_SECONDS = 60
+"""How long a check may take to prove that a schedule is its circuit."""
 
 
 class ApiError(Exception):
@@ -81,7 +85,7 @@ class App:
         self.scorers: dict[tuple, Any] = {}
         self.lock = threading.Lock()
         self.diagrams: list[dict] = []   # {id, name, text, json}
-        self.runs: list[dict] = []       # {id, name, file, check, replay, info}
+        self.runs: list[dict] = []       # {id, name, file, check, circuit, info}
         self.jobs: dict[int, Job] = {}
 
     # ------------------------------------------------------------ state
@@ -103,7 +107,7 @@ class App:
         v["width"], v["height"] = f["board"]["width"], f["board"]["height"]
         v["check"] = None if r["check"] is None else {"findings": len(r["check"]),
                                                       "first": r["check"][0] if r["check"] else None}
-        v["replay"] = r["replay"]
+        v["circuit"] = r["circuit"]
         return v
 
     def state(self, a: dict) -> dict:
@@ -133,7 +137,7 @@ class App:
     def add_run(self, name: str, file: dict, info: dict) -> dict:
         with self.lock:
             rid = max((r["id"] + 1 for r in self.runs), default=0)
-            r = {"id": rid, "name": name, "file": file, "check": None, "replay": None, "info": info}
+            r = {"id": rid, "name": name, "file": file, "check": None, "circuit": None, "info": info}
             self.runs.append(r)
             return self.run_info(r)
 
@@ -231,7 +235,7 @@ class App:
         """Start a whole compile in the background: ``source`` (``{"kind":
         "fixture", "name"}``, ``{"kind": "file", "name", "text"}``, or a
         circuit as for ``compile`` with ``"kind": "qasm"`` or ``"random"``),
-        then the ``run`` options and ``check``. ``progress`` follows it."""
+        then the ``run`` options, ``check`` and ``verify`` (as for ``check``). ``progress`` follows it."""
         src = a.get("source") or {}
         if src.get("kind") not in ("fixture", "file", "qasm", "random"):
             raise ApiError("source kind is fixture, file, qasm or random")
@@ -259,18 +263,21 @@ class App:
                 info = self.compile(src, report=job.done)
                 job.done("flow", job.steps["flow"]["detail"] + " · " + info.get("message", "").split(": ", 1)[-1])
             job.diagram = info
-            args = {k: v for k, v in a.items() if k not in ("source", "check")}
+            args = {k: v for k, v in a.items() if k not in ("source", "check", "verify")}
             args["diagram"] = info["id"]
             r = self.run(args, job)
             job.run = r
             if a.get("check"):
-                job.set("check", "running", "volume, outcomes and replay")
-                c = self.check({"run": r["id"]})
+                prove = a.get("verify", True)
+                job.set("check", "running", "volume, outcomes and circuit" if prove else "volume and outcomes")
+                c = self.check({"run": r["id"], "verify": prove})
                 f = c["check"]["findings"]
-                rep = c["replay"] or {}
-                job.set("check", "done" if not f and rep.get("status") in ("equal", "too large", "unreadable") else "error",
+                same = {"equal": "proven equal", "differs": "DIFFERS", "undecided": "not proven",
+                        "no circuit": "none to compare with",
+                        None: "not verified"}[(c["circuit"] or {}).get("status")]
+                job.set("check", "error" if f or same == "DIFFERS" else "done",
                         ("volume and outcomes: no findings" if not f else f"volume and outcomes: {f} findings")
-                        + f" · replay: {rep.get('status', '?')}")
+                        + f" · circuit: {same}")
                 job.run = c
             else:
                 job.set("check", "skipped", "off")
@@ -299,16 +306,19 @@ class App:
         return self.add_run(a.get("name") or "opened", f, {"mode": "opened"})
 
     def check(self, a: dict) -> dict:
+        """The volume and outcome checkers and, unless ``verify`` is false,
+        the proof that the schedule is its circuit."""
         from .outcome_check import check_outcomes
-        from .schedule_replay import check
+        from .verify import check
         from .volume_check import check_volume
         with self.lock:
             r = self.get_run(int(a["run"]))
         findings = check_volume(r["file"]) + check_outcomes(r["file"]["instructions"])
-        status, message = check(r["file"])
+        circuit = r["circuit"]  # an earlier proof still holds
+        if a.get("verify", True):
+            circuit = dict(zip(("status", "message"), check(r["file"], PROOF_SECONDS)))
         with self.lock:
-            r["check"] = findings
-            r["replay"] = {"status": status, "message": message}
+            r["check"], r["circuit"] = findings, circuit
             return self.run_info(r)
 
     def delete(self, a: dict) -> dict:
@@ -324,6 +334,9 @@ class App:
         return layers_page(runs) if runs else page("viz.html")
 
     def download(self, what: str) -> tuple[str, str, str]:
+        """``ID.json`` the schedule, ``ID.lli`` its instructions, ``ID.zx``
+        its diagram (a file the GUI and ``weave place`` read), ``ID.html``
+        the viewer showing it: the file's name, text and type."""
         rid, _, ext = what.partition(".")
         with self.lock:
             r = self.get_run(int(rid))
@@ -331,6 +344,10 @@ class App:
             return f"schedule-{rid}.lli", "\n".join(r["file"]["instructions"]) + "\n", "text/plain; charset=utf-8"
         if ext == "json":
             return f"schedule-{rid}.json", json.dumps(r["file"]) + "\n", "application/json"
+        if ext == "zx":
+            return f"diagram-{rid}.json", json.dumps(r["file"]["diagram"], indent=1) + "\n", "application/json"
+        if ext == "html":
+            return f"view-{rid}.html", layers_page([(r["name"], r["file"])]), "text/html; charset=utf-8"
         raise ApiError("bad download")
 
 

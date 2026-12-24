@@ -84,6 +84,13 @@ slot, and the schedule says which. The choices:
 * **Order:** greedy, or greedy with random ties (a new seed gives another
   order).
 * **Board:** which trained board network to use.
+* **Check:** the volume and outcome checkers. **Verify**, one of its settings,
+  also proves that the schedule is its circuit, at any size, or says that it
+  could not in a minute.
+
+A schedule's buttons save it (**Save**), its instructions (**Text**), its ZX
+diagram as a file the GUI opens again (**ZX**), and the viewer showing it as one
+page to open or send (**Page**).
 
 T states are free: there is one at every edge tile each step, each S fix is
 made off the board beside it, and the volume is the board's alone, as TopoLS

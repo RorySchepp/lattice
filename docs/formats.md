@@ -235,13 +235,13 @@ too; everything else is checked as before.
 
 Three checks read the instructions alone:
 
-* The outcome checker (`outcome_check.py`; part of `weave place --check`,
-  `weave bench` and the GUI's check) proves that each -1 is undone on the
+* The outcome checker (`outcome_check.py`) proves that each -1 is undone on the
   spot and each S fix decided in time by the right results.
 * `weave-verify` runs it, then joins the schedule with all results +1 to the
   inverse of the circuit and reduces the ZX diagram: only plain wires left
   means equal. Together that covers every run, at any size. The rewriting is
   not complete, so it may also end undecided, which is not a pass.
+  `weave place --check`, `weave bench` and the GUI's check do the same.
 * `weave-replay` runs the schedule on a state vector, with all results +1 or
   (`--random SEED`) random ones and their corrections, and compares the map
   with the circuit's unitary up to a scalar (`--max-patches`, default 22,

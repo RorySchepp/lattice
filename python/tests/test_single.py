@@ -100,7 +100,7 @@ def test_gui_compile_job_reports_every_step(source):
         assert s["state"] == "done", (k, s)
         assert s["detail"], k
     assert v["run"]["check"]["findings"] == 0
-    assert v["run"]["replay"]["status"] in ("equal", "too large")
+    assert v["run"]["circuit"]["status"] == "equal"
     assert v["board"] and v["diagram"]
 
 
@@ -125,7 +125,7 @@ def test_gui_free_t_states(tmp_path):
     v = wait(app, app.start({"source": source, "check": True})["job"])
     r = v["run"]
     assert v["error"] is None and r["volume"] == r["width"] * r["height"] * r["steps"]
-    assert r["check"]["findings"] == 0 and r["replay"]["status"] == "equal"
+    assert r["check"]["findings"] == 0 and r["circuit"]["status"] == "equal"
     assert {e["kind"] for e in app.runs[-1]["file"]["injections"]} <= {"T", "S"}
     # A network from when boards could have T factories is refused.
     with np.load(PICKER) as z:
@@ -196,3 +196,56 @@ def test_inputs_are_spread_over_the_slots():
     assert len(at) == 4 and min(apart) >= 8
     with pytest.raises(ValueError, match="slots"):
         inputs.place(d, core.board_family(c=1, r=3, inputs=3))
+
+
+@pytest.mark.parametrize("change,status,state", [
+    (lambda f, s: f["instructions"].remove(next(x for x in f["instructions"] if x.startswith("HGate"))), "differs", "error"),
+    (lambda f, s: s.setattr("lattice_weave.serve.PROOF_SECONDS", 1e-6), "undecided", "done"),
+    (lambda f, s: f["diagram"]["source"].pop("qasm"), "no circuit", "done"),
+])
+def test_gui_check_says_if_it_is_the_circuit(change, status, state, monkeypatch):
+    """A schedule that is not its circuit fails; one not proven is not said to
+    be equal."""
+    from lattice_weave import serve
+    app = serve.App(FIXTURES)
+    plain = app.add_run
+
+    def changed(name, file, info):
+        change(file, monkeypatch)
+        return plain(name, file, info)
+
+    app.add_run = changed
+    v = wait(app, app.start({"source": {"kind": "fixture", "name": "clifford-q2-s0"}, "check": True})["job"])
+    assert v["error"] is None and v["run"]["circuit"]["status"] == status
+    step = next(s for s in v["steps"] if s["key"] == "check")
+    assert step["state"] == state and "proven equal" not in step["detail"]
+
+
+def test_gui_verifies_only_when_asked(monkeypatch):
+    from lattice_weave import serve, verify
+    app = serve.App(FIXTURES)
+    with monkeypatch.context() as m:
+        m.setattr(verify, "check", lambda *a: pytest.fail("verified"))
+        v = wait(app, app.start({"source": {"kind": "fixture", "name": "clifford-q2-s0"}, "check": True,
+                                 "verify": False})["job"])
+    assert v["error"] is None and v["run"]["check"]["findings"] == 0 and v["run"]["circuit"] is None
+    assert "not verified" in v["steps"][-1]["detail"] and v["steps"][-1]["state"] == "done"
+    run = {"run": v["run"]["id"]}
+    assert app.check(run)["circuit"]["status"] == "equal"
+    assert app.check({**run, "verify": False})["circuit"]["status"] == "equal"  # not forgotten
+
+
+def test_gui_saves_the_diagram_and_the_viewer():
+    from lattice_weave import serve
+    app = serve.App(FIXTURES)
+    r = app.run({"diagram": app.fixture({"name": "fusion-q3-s1"})["id"]})
+    name, text, _ = app.download(f"{r['id']}.zx")
+    assert name.endswith(".json") and json.loads(text) == diagram("fusion-q3-s1")
+    again = app.diagram({"name": "again", "text": text})  # the GUI opens it
+    assert app.run({"diagram": again["id"]})["volume"] == r["volume"]
+    name, text, mime = app.download(f"{r['id']}.html")
+    assert name.endswith(".html") and mime.startswith("text/html")
+    data = text.split('<script id="lattice-data" type="application/json">')[1].split("</script>")[0]
+    assert json.loads(data)["runs"][0]["schedule"] == app.runs[-1]["file"]
+    with pytest.raises(serve.ApiError):
+        app.download(f"{r['id']}.exe")

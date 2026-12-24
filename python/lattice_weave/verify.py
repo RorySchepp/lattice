@@ -201,14 +201,23 @@ def reduces_to_wires(lines: list[str], qasm: str) -> tuple[str, str]:
     return "undecided", f"{len(left)} spiders are left that the rewriting cannot reduce ({sizes})"
 
 
+def _reduces(lines: list[str], qasm: str) -> tuple[str, str]:
+    """``reduces_to_wires``, undecided if it stops with an error."""
+    try:
+        return reduces_to_wires(lines, qasm)
+    except Exception as e:  # noqa: BLE001 - PyZX raises many kinds; none says the schedule is wrong
+        return "undecided", f"the reduction stopped with an error ({type(e).__name__}: {e})"
+
+
 def _send(pipe: Any, lines: list[str], qasm: str) -> None:
-    pipe.send(reduces_to_wires(lines, qasm))
+    pipe.send(_reduces(lines, qasm))
 
 
 def reduces_within(lines: list[str], qasm: str, seconds: float) -> tuple[str, str]:
-    """``reduces_to_wires``, undecided after so many seconds (0: no limit)."""
-    if not seconds:
-        return reduces_to_wires(lines, qasm)
+    """``reduces_to_wires``, undecided after so many seconds (0: no limit).
+    A web page has no second process to stop, so no limit there."""
+    if not seconds or sys.platform == "emscripten":
+        return _reduces(lines, qasm)
     ctx = multiprocessing.get_context("spawn")
     here, there = ctx.Pipe(duplex=False)
     p = ctx.Process(target=_send, args=(there, lines, qasm), daemon=True)
@@ -223,6 +232,17 @@ def reduces_within(lines: list[str], qasm: str, seconds: float) -> tuple[str, st
     finally:
         p.kill()
         p.join()
+
+
+def check(schedule: Json, seconds: float = 300) -> tuple[str, str]:
+    """A schedule with all results +1 against the circuit it carries:
+    ``(status, message)``, status one of equal, differs, undecided, no
+    circuit. With no findings of ``check_outcomes``, equal is a proof for
+    every result."""
+    qasm = ((schedule.get("diagram") or {}).get("source") or {}).get("qasm")
+    if not qasm:
+        return "no circuit", "the file has no circuit to compare with"
+    return reduces_within(schedule["instructions"], qasm, seconds)
 
 
 # ---------------------------------------------------------------- explaining
@@ -324,8 +344,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"every result: {f'each of the {n} results is undone at once if it is -1' if not found else f'{len(found)} findings'}")
     for x in found[:20]:
         print(f"  step {x['at']['step']}: {x['message']}")
-    qasm = ((f.get("diagram") or {}).get("source") or {}).get("qasm")
-    status, message = reduces_within(lines, qasm, a.time_limit) if qasm else ("undecided", "the file has no circuit")
+    status, message = check(f, a.time_limit)
     print(f"all +1: {status}: {message}")
     ok = not found and status == "equal"
     wrong = bool(found) or status == "differs"

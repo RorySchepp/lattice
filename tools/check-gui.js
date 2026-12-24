@@ -52,7 +52,7 @@ async function compile(page, label, setup) {
   await page.waitForFunction(() => document.querySelectorAll("#fixture option").length > 0);
   let bad = 0;
   // Each step's own settings open by its name; the circuit's by its choice.
-  for (const k of ["zx", "order", "board"]) {
+  for (const k of ["zx", "order", "board", "check"]) {
     const opts = page.locator(`[data-step="${k}"] .opts`);
     if (await opts.isVisible()) { console.log(`FAIL the ${k} step starts open`); bad++; }
     await page.click(`[data-step="${k}"] [data-open]`);
@@ -82,11 +82,23 @@ async function compile(page, label, setup) {
   bad += await compile(page, "example, the defaults", async () => {});
   const label = await page.locator("#prog-board").textContent();
   if (!/T states free/.test(label)) { console.log(`FAIL the board step reads "${label}": not free T states`); bad++; }
+  // Verified unless that is off.
+  const proven = () => page.locator("#runs li").first().locator(".badge.ok", { hasText: "= circuit" }).count();
+  if (!(await proven())) { console.log("FAIL the schedule is not verified"); bad++; }
+  await page.uncheck("#verify");
+  bad += await compile(page, "example, not verified", async () => {});
+  if (await proven()) { console.log("FAIL a schedule is verified with Verify off"); bad++; }
+  await page.check("#verify");
   // Save gives the schedule listed.
-  const [saved] = await Promise.all([page.waitForEvent("download"), page.click('#runs a[href$=".json"] button')]);
+  const [saved] = await Promise.all([page.waitForEvent("download"), page.locator('#runs a[href$=".json"] button').first().click()]);
   const file = JSON.parse(readFileSync(await saved.path(), "utf8"));
   const volume = (await page.locator("#runs .vol").first().textContent()).replace(/\D/g, "");
   if (file.format !== "lattice-schedule" || String(file.volume) !== volume) { console.log(`FAIL Save gives ${file.format}, volume ${file.volume}, not ${volume}`); bad++; }
+  // So do the diagram and the viewer page, which shows it without a server.
+  for (const [ext, re] of [["zx", /"format": "lattice-diagram"/], ["html", /"format": "lattice-viz"/]]) {
+    const [d] = await Promise.all([page.waitForEvent("download"), page.locator(`#runs a[href$=".${ext}"] button`).first().click()]);
+    if (!re.test(readFileSync(await d.path(), "utf8"))) { console.log(`FAIL the ${ext} file saved is not one`); bad++; }
+  }
   bad += await compile(page, "random circuit, new seed", async (p) => {
     await p.selectOption("#source", "c-random");
     const s0 = await p.inputValue("#r-s");

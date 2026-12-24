@@ -58,7 +58,7 @@
     document.getElementById("viewer").srcdoc = note("Loading the compiler", "It runs in your browser, so the first visit downloads about 13 MB. Your circuits stay on this computer.");
     document.querySelector(".list").insertAdjacentHTML("beforeend", `<p style="margin:0;padding:14px;color:var(--ink-2)">Runs in your browser: your circuits stay on this computer, and schedules are gone when you close the page unless you save them. <a href="https://github.com/RorySchepp/lattice" style="color:var(--accent)">Source and local version</a></p>`);
   });
-  // Save and Text, which the local page downloads from its server.
+  // Save, Text, ZX and Page, which the local page downloads from its server.
   document.addEventListener("click", async (e) => {
     const a = e.target.closest('a[href^="/download/"]');
     if (!a) return;

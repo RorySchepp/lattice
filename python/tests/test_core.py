@@ -57,7 +57,7 @@ def test_cli_place_and_viz(tmp_path, capsys):
     capsys.readouterr()
     assert main(["place", d, "--order", "greedy-random", "--seed", "3", "--check", "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["findings"] == [] and out["replay"][0] == "equal" and out["summary"]["order"].endswith("(seed 3)")
+    assert out["findings"] == [] and out["circuit"][0] == "equal" and out["summary"]["order"].endswith("(seed 3)")
     assert main(["place", d, "--model", str(tmp_path / "none.npz")]) == 1
     assert "none.npz" in capsys.readouterr().err
 
@@ -67,7 +67,7 @@ def test_bench_reports_every_diagram(tmp_path, capsys):
     out = tmp_path / "r.json"
     assert main(["bench", "--only", "fusion-q2", "-o", str(out)]) == 0
     rows = json.loads(out.read_text())["results"]
-    assert len(rows) >= 2 and all(x["findings"] == 0 and x["replay"] == "equal" for x in rows)
+    assert len(rows) >= 2 and all(x["findings"] == 0 and x["circuit"] == "equal" for x in rows)
     assert "0 failed" in capsys.readouterr().out
 
 

@@ -35,8 +35,8 @@ def run_one(path: Path, a) -> dict:
            "volume": sch["volume"], "width": b["width"], "height": b["height"],
            "seconds": round(secs, 2)}
     if not a.no_check:
-        findings, replay = check_schedule(sch)
-        out |= {"findings": len(findings), "replay": replay[0]}
+        findings, circuit = check_schedule(sch)
+        out |= {"findings": len(findings), "circuit": circuit[0]}
     return out
 
 
@@ -48,9 +48,9 @@ def main(a) -> int:
         rows.append(x)
         note = ""
         if not a.no_check:
-            ok = x["findings"] == 0 and x["replay"] != "differs"
+            ok = x["findings"] == 0 and x["circuit"] != "differs"
             bad += not ok
-            note = f"{'ok' if ok else 'FAIL'} (replay: {x['replay']})"
+            note = f"{'ok' if ok else 'FAIL'} (circuit: {x['circuit']})"
         print(f"{x['diagram']:28} {x['spiders']:>7} {x['width']:>3}x{x['height']:<3} "
               f"{x['steps']:>5} {x['volume']:>9} {x['seconds']:>7.1f}  {note}", flush=True)
     if rows:
