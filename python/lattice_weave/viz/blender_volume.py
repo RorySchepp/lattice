@@ -201,6 +201,8 @@ def shoot(scene, mp4):
             shown.append(now)
         cut = bpy.data.scenes.new("film")
         cut.frame_start, cut.frame_end = 1, length
+        c = cut.render
+        c.resolution_x, c.resolution_y, c.resolution_percentage, c.fps = r.resolution_x, r.resolution_y, 100, FPS  # first: the white is made this size
         editor = cut.sequence_editor_create()
         strips = editor.strips if hasattr(editor, "strips") else editor.sequences
         size = "length" if "length" in strips.bl_rna.functions["new_effect"].parameters else "frame_end"
@@ -213,8 +215,6 @@ def shoot(scene, mp4):
                 strip.elements.append(f"{name}-{i:05}.png")
             strip.frame_final_duration = length
             strip.blend_type, strip.blend_alpha = "ALPHA_OVER", SETTINGS["faded"] if full else 1.0
-        c = cut.render
-        c.resolution_x, c.resolution_y, c.resolution_percentage, c.fps = r.resolution_x, r.resolution_y, 100, FPS
         cut.view_settings.view_transform = "Standard"
         if hasattr(c.image_settings, "media_type"):
             c.image_settings.media_type = "VIDEO"

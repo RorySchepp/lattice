@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import json
 import struct
+import subprocess
 import sys
 import time
 
@@ -154,3 +155,37 @@ def test_blender_itself_makes_an_animation(tmp_path):
     assert v["state"] == "done", v
     mp4 = R.file(f"{n}.mp4")[1]
     assert mp4[4:8] == b"ftyp" and len(mp4) > 1000
+
+
+# Shows a film's first frame as a picture, and says how light its corners are.
+CORNERS = """
+import bpy, sys
+mp4, png = sys.argv[sys.argv.index("--") + 1:]
+s = bpy.data.scenes.new("frame")
+r = s.render
+r.resolution_x, r.resolution_y, r.resolution_percentage = 600, 1200, 100
+r.film_transparent, r.image_settings.file_format, r.filepath = True, "PNG", png
+s.view_settings.view_transform = "Standard"
+editor = s.sequence_editor_create()
+(editor.strips if hasattr(editor, "strips") else editor.sequences).new_movie("film", mp4, 1, 1)
+bpy.ops.render.render(write_still=True, scene="frame")
+p = bpy.data.images.load(png)
+v, (w, h) = list(p.pixels), p.size
+print("Corners", *(round(v[4 * (y * w + x)], 2) for x in (2, w - 3) for y in (2, h - 3)))
+"""
+
+
+@pytest.mark.skipif(blender.find() is None, reason="Blender is not installed")
+def test_an_animation_is_white_to_its_edges(tmp_path):
+    """Also one that is higher than Blender's own 1080 rows."""
+    R = blender.Renders(blender.find())
+    n = R.start(dict(FILM, pixels=1200, view=dict(FILM["view"], width=2, height=4)))
+    v = wait(R.get(n))
+    assert v["state"] == "done", v
+    (tmp_path / "film.mp4").write_bytes(R.file(f"{n}.mp4")[1])
+    (tmp_path / "corners.py").write_text(CORNERS)
+    out = subprocess.run([blender.find(), "--background", "--factory-startup", "--python-exit-code", "1", "--python",
+                          str(tmp_path / "corners.py"), "--", str(tmp_path / "film.mp4"), str(tmp_path / "frame.png")],
+                         capture_output=True, text=True, timeout=90).stdout
+    corners = next(x for x in out.splitlines() if x.startswith("Corners")).split()[1:]
+    assert len(corners) == 4 and all(float(c) > 0.95 for c in corners), corners
