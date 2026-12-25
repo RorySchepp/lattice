@@ -30,7 +30,7 @@ def board_package() -> str:
 
 def page(name: str) -> str:
     """A page; the viewer with the files that it saves: the Blender script of
-    its 3D tab and the LaTeX package of its boards."""
+    its 3D view and the LaTeX package of its boards."""
     text = _file(name)
     for slot, what in ((SCRIPT_SLOT, blender_script), (PACKAGE_SLOT, board_package)):
         text = text.replace(slot, slot.replace("><", f">{what()}<"), 1)

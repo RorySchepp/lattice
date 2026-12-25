@@ -1,4 +1,4 @@
-# A lattice-surgery volume as a Blender scene, saved by Lattice Weave's 3D tab.
+# A lattice-surgery volume as a Blender scene, saved by Lattice Weave's 3D view.
 #
 #   blender --background --python THIS_FILE              the picture (.png) and the scene (.blend), beside this file
 #   blender --background --python THIS_FILE -- A.png B.blend     or where you say
@@ -133,7 +133,7 @@ def grow(o, low, high, lid, past):
 
 
 def add_boards(scene):
-    """The board that rises: the viewer's Board tab at each step, a picture on a
+    """The board that rises: the viewer's Board page at each step, a picture on a
     sheet, just over what it cuts. They hang on one empty object that moves."""
     board = bpy.data.objects.new("board", None)
     scene.collection.objects.link(board)

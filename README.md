@@ -64,7 +64,7 @@ python/lattice_weave/
   core.py                 the core with Python values (pack, boards, orders)
   cli.py                  the `weave` command
   serve.py                the local GUI server (`weave serve`)
-  blender.py              runs Blender for the 3D tab's pictures
+  blender.py              runs Blender for the 3D view's pictures
   latex.py                runs LaTeX for the PDFs of figures
   bench.py                `weave bench`
   frontend.py             circuit -> diagram JSON (PyZX), with gflow orders
@@ -125,6 +125,8 @@ slot, and the schedule says which. The choices:
   also proves that the schedule is its circuit, at any size, or says that it
   could not in a minute.
 
+Click a step's name for its other settings.
+
 A schedule's buttons save it (**Save**), its instructions (**Text**), its ZX
 diagram as a file the GUI opens again (**ZX**), and the viewer showing it as one
 page to open or send (**Page**).
@@ -132,28 +134,45 @@ page to open or send (**Page**).
 T states are free: there is one at every edge tile each step, each S fix is
 made off the board beside it, and the volume is the board's alone.
 
-The board is drawn as patches with
+The viewer has three pages: **ZX + 3D**, **Board** and **Export**.
+
+**ZX + 3D** has the ZX diagram beside the volume. Click a spider or a wire in
+the diagram, or a block or a Hadamard in the volume, and it stands out in both;
+the bar above tells of it, with the spiders it merges with. Below them is time:
+a row for each spider, from its first step to its last, with the merges of the
+one selected. The volume is always the whole one, or the window of steps that
+**Steps** sets: move its ends, or drag the bar between them to move both. A drag
+along the step numbers of the time rows sets it too, and **Zoom 3D** sets it to
+the steps of what is selected. A click on a step's number goes to that step, and
+the spiders that are on the board then have a blue ring.
+
+The ZX diagram is drawn as PyZX draws one: green spiders with their phases, each
+on the line of the qubit it comes from and in the order of the circuit, inputs
+on the left and outputs on the right, and Hadamard wires in blue. A wire that
+would run behind a spider bends round it. The volume is drawn as pipes, time
+going up: blue sides are Z edges, red ones X edges, a yellow band is a Hadamard,
+and a T or S state is a tan block.
+
+**Board** has the board at a step, with the results, the corrections, the
+spiders and the instructions beside it. It is drawn as patches with
 solid (Z) and dashed (X) edges, and a blue rectangle where two are merged. A
 cell that is also there the step before or after is a patch, labelled with its
 spider. Those there for one step only are ancillas: a plain
 box where they are joined, of whichever spiders, which measures the product of
 the edges it is merged with. Every edge lane tile is a T port with a state ready each step;
 one is drawn, outside the board, in the steps that use it: its state is a patch
-`|m⟩`, and an ancilla merges with it to take it. Point at a
-tile for its spider, or at a merge for its wire and whether it is a Hadamard.
+`|m⟩`, and an ancilla merges with it to take it. Click a
+tile for its spider, or a merge for its wire and whether it is a Hadamard. Below
+the board are the tiles over time, the schedule step by step, or the circuit.
 
-Click a step's name for its other settings. The 3D tab draws the schedule as
-pipes, time going up: blue sides are Z edges, red ones X edges, a yellow band is
-a Hadamard, and a T or S state is a tan block. Click a spider to fade all but it
-and its Hadamards. The two handles of **Steps** choose the first and last step
-shown (drag the bar between them to move both).
+**Export** has the figures, pictures and files to save.
 
 **Blender** makes a picture of the 3D view with light and shadow, from the same
-side and with the same steps and faded spiders, on a clear background; the step
+side and of the same steps and with the same faded spiders, on a clear background; the step
 axis is left out. With [Blender](https://www.blender.org)
 installed, **Render** makes it in the background and shows it, to save as a
 picture or as a `.blend` file to change. An **Animation** is a film (`.mp4`) of
-the volume built up step by step under the Board tab's picture of each step,
+the volume built up step by step under the Board page's picture of each step,
 which moves up with it. **Save
 script** gives a Python script that makes the same anywhere, also from the web
 page or a saved viewer page:
@@ -164,12 +183,13 @@ blender --background --python FILE.py
 
 **LaTeX** writes the circuit, the ZX diagram, the board at any steps, the steps
 or the table of results as a figure for a paper or as a whole document, to copy
-or save. With LaTeX installed, **Make PDF** compiles it here. The circuit is
+or save. With LaTeX installed, it is compiled here as soon as it is chosen or
+changed, and the PDF shown. The circuit is
 quantikz (plain TikZ if it is large), and the ZX diagram and the steps are TikZ.
 
 Boards are written with the package
 [latticeboard.sty](python/lattice_weave/viz/latticeboard.sty), so that they can
-be read and changed by hand, or written without a schedule. The panel saves it;
+be read and changed by hand, or written without a schedule. The page saves it;
 keep it beside your `.tex` file. Its first lines say what each command does:
 
 ```latex
@@ -181,13 +201,7 @@ keep it beside your `.tex` file. Its first lines say what each command does:
 \end{latticeboard}
 ```
 
-The ZX tab shows the ZX diagram itself, drawn as PyZX draws one: green spiders
-with their phases, each on the line of the qubit it comes from and in the
-order of the circuit, inputs on the left and outputs on the right, and Hadamard
-wires in blue. A wire that would run behind a spider bends round it. Point at a
-spider to see its wires, or click it to keep them.
-
-The Steps tab draws the whole schedule as one ZX diagram in time: step 1, its
+**Step by step**, on the Board page, draws the whole schedule as one ZX diagram in time: step 1, its
 corrections, step 2, and so on. A spider is a row of nodes joined by plain
 wires, a node in each step in which it does something. Where it splits or its
 parts merge, it has a node on each of the rows, joined by a plain wire. A Hadamard is a yellow box on a wire, where one spider ends and the next

@@ -94,6 +94,14 @@ async function compile(page, label, setup) {
   const file = JSON.parse(readFileSync(await saved.path(), "utf8"));
   const volume = (await page.locator("#runs .vol").first().textContent()).replace(/\D/g, "");
   if (file.format !== "lattice-schedule" || String(file.volume) !== volume) { console.log(`FAIL Save gives ${file.format}, volume ${file.volume}, not ${volume}`); bad++; }
+  // The export page compiles a figure as it is chosen, where there is LaTeX, and else says why not.
+  const view = page.frameLocator("#viewer");
+  await view.locator('[data-tab="export"]').click();
+  await view.locator('[data-kind="table"]').click();
+  const shown = view.locator('[data-t="pdf"]'), why = view.locator('[data-t="none"]');
+  await Promise.race([shown.waitFor({ state: "visible", timeout: 60000 }), why.filter({ hasText: /LaTeX/ }).waitFor({ timeout: 60000 })]).catch(() => { console.log("FAIL the export page shows no PDF and does not say why"); bad++; });
+  if (!/begin\{tabular\}/.test(await view.locator('[data-t="code"]').inputValue())) { console.log("FAIL the export page has no code"); bad++; }
+  await view.locator('[data-tab="model"]').click();
   // So do the diagram and the viewer page, which shows it without a server.
   for (const [ext, re] of [["zx", /"format": "lattice-diagram"/], ["html", /"format": "lattice-viz"/]]) {
     const [d] = await Promise.all([page.waitForEvent("download"), page.locator(`#runs a[href$=".${ext}"] button`).first().click()]);

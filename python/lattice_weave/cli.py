@@ -130,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
                    "(default: the ones that come with it)")
     p.add_argument("--model", metavar="FILE", help="the board network selected at the start: a path, or a "
                    "file name in the models folder's board folder (default: free-t.npz)")
-    p.add_argument("--blender", metavar="PATH", help="the Blender program that renders the 3D tab's pictures "
+    p.add_argument("--blender", metavar="PATH", help="the Blender program that renders the 3D view's pictures "
                    "(default: $BLENDER, or where it is usually installed)")
     p.set_defaults(fn=cmd_serve)
 

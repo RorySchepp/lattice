@@ -5,15 +5,17 @@
 // Viewer: no script errors while it replays every step in every view;
 // clicks on each view work; selecting a spider shows in the selection panel;
 // clicking a spider in the diagram selects it; a page with checker findings
-// opens at the first one; the 3D card draws blocks, builds up by step and
-// selects a spider by clicking its block. Exits 1 on failure.
+// opens at the first one; the 3D view draws all blocks or those of a window of
+// steps, and selects a spider by clicking its block, or a wire by its Hadamard;
+// the time rows; the export page. Exits 1 on failure.
 
 const { chromium } = require("playwright");
 const path = require("path");
 
-// Open a tab as a person does, and wait until it is drawn.
-async function openTab(page, tab) {
+// Open a page as a person does, and what is below the board, and wait until it is drawn.
+async function openTab(page, tab, low) {
   await page.click(`#tabs [data-tab="${tab}"]`);
+  if (low) await page.locator(`[data-low-tab="${low}"]`).first().click();
   await drawn(page);
 }
 
@@ -23,12 +25,12 @@ async function checkLayers(page, problems) {
     const r = S.runs.find((r) => r.findings && r.findings.length);
     return { max: S.maxStep, runs: S.runs.length, step: S.step, fault: S.fault, first: r ? r.findings[0] : null };
   });
-  if (!info.first && info.step !== 0) problems.push(`opened at step ${info.step}, not at the start (step 0)`);
+  if (!info.first && info.step !== info.max - 1) problems.push(`opened at step ${info.step}, not at the last`);
   if (info.first) {
     if (!info.fault) problems.push("has findings but did not open at one");
     if (!(await page.locator(".fault-banner").count())) problems.push("no fault banner");
   }
-  await openTab(page, "circuit");
+  await openTab(page, "board", "circuit");
   const circ = await page.evaluate(() => window.__lattice.S.runs.map((r, i) => {
     const cv = document.querySelectorAll('canvas[data-k="circuit"]')[i];
     return { has: !!r.circuit, gates: r.circuit ? r.circuit.gates.length : 0, shown: cv && cv.style.display !== "none" && cv.width > 0 };
@@ -106,115 +108,115 @@ async function checkLayers(page, problems) {
     S.step = was; render(); await frame();
     return bad.slice(0, 5);
   }));
-  // The ZX tab: every spider, wire, input and output; inputs down the left and
+  // The ZX view: every spider, wire, input and output; inputs down the left and
   // outputs down the right in the order of the qubits; no two in one place, no
-  // spider at an end; the same at every step.
-  await openTab(page, "diagram");
+  // spider at an end; in the same places at every step.
+  await openTab(page, "model");
   await page.evaluate(() => document.fonts.ready); await drawn(page);
   problems.push(...await page.evaluate(async () => {
     const { S, render, views } = window.__lattice, r = S.runs[0], v = views[0], d = r.sch.diagram, L = r.zx, P = v.diagPos, bad = [];
     const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
     const total = r.n + d.inputs.length + d.outputs.length;
-    if (L.x.length !== total || L.wires.length !== r.wires.length + d.inputs.length + d.outputs.length) bad.push("ZX tab: a spider, wire, input or output is missing");
-    if (L.wires.some(([a, b, had], i) => i < r.wires.length && `${[a, b, had]}` !== `${r.wires[i]}`)) bad.push("ZX tab: a wire is not the diagram's");
+    if (L.x.length !== total || L.wires.length !== r.wires.length + d.inputs.length + d.outputs.length) bad.push("ZX view: a spider, wire, input or output is missing");
+    if (L.wires.some(([a, b, had], i) => i < r.wires.length && `${[a, b, had]}` !== `${r.wires[i]}`)) bad.push("ZX view: a wire is not the diagram's");
     const end = L.ends.map((e, i) => ({ ...e, x: L.x[r.n + i], y: L.y[r.n + i] }));
     for (const out of [false, true]) {
       const col = end.filter((e) => e.out === out).sort((a, b) => a.q - b.q);
-      if (col.some((e, i) => e.x !== (out ? L.cols : -1) || (i && e.y <= col[i - 1].y))) bad.push(`ZX tab: the ${out ? "outputs" : "inputs"} are not in a column in order`);
+      if (col.some((e, i) => e.x !== (out ? L.cols : -1) || (i && e.y <= col[i - 1].y))) bad.push(`ZX view: the ${out ? "outputs" : "inputs"} are not in a column in order`);
     }
     for (let a = 0; a < r.n; a++) {
-      if (!(L.x[a] >= 0 && L.x[a] < L.cols && L.y[a] >= 0 && L.y[a] <= L.rows - 1)) bad.push(`ZX tab: spider ${a} is not between the ends`);
-      for (let b = 0; b < a; b++) if (Math.hypot(P.X(a) - P.X(b), P.Y(a) - P.Y(b)) < 2 * P.rad) bad.push(`ZX tab: spiders ${a} and ${b} overlap`);
+      if (!(L.x[a] >= 0 && L.x[a] < L.cols && L.y[a] >= 0 && L.y[a] <= L.rows - 1)) bad.push(`ZX view: spider ${a} is not between the ends`);
+      for (let b = 0; b < a; b++) if (Math.hypot(P.X(a) - P.X(b), P.Y(a) - P.Y(b)) < 2 * P.rad) bad.push(`ZX view: spiders ${a} and ${b} overlap`);
     }
     render(); await frame();
-    const cv = v.diagram, was = cv.toDataURL(), step = S.step; S.step = S.maxStep; render(); await frame();
-    if (cv.toDataURL() !== was) bad.push("ZX tab: changes with the step");
+    const where = () => L.x.map((_, a) => `${v.diagPos.X(a)},${v.diagPos.Y(a)}`).join(), was = where(), step = S.step; S.step = 1; render(); await frame();
+    if (where() !== was) bad.push("ZX view: moves with the step");
     S.step = step; render(); await frame();
     return bad;
   }));
-  // The Steps tab: every node that does something, result, state and correction is drawn, no two
+  // The Steps view: every node that does something, result, state and correction is drawn, no two
   // nodes or corrections are in one place, a picked result shows only what it
   // reaches, and a click on a spider selects it.
-  await openTab(page, "steps");
+  await openTab(page, "board", "steps");
   const stepsTab = await page.evaluate(async () => {
     const { S, render, views } = window.__lattice, r = S.runs[0], v = views[0], bad = [];
     const frame = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
-    if (r.steps.error) return ["Steps tab: " + r.steps.error];
+    if (r.steps.error) return ["Steps view: " + r.steps.error];
     const { D, L } = r.steps, all = (q) => v.steps.querySelectorAll(q);
     const pills = D.vars.reduce((n, x) => n + x.pills.length, 0) + D.states.length + [...L.cols.values()].reduce((n, c) => n + [...c.to.values()].reduce((m, q) => m + q.x + q.z, 0), 0);
     const dots = L.ys.reduce((n, l, i) => n + (L.idle[i] ? 0 : l.length), 0);
-    if (all("circle.z").length !== dots || all("rect.z, rect.x").length !== pills) bad.push(`Steps tab: drew ${all("circle.z").length} nodes and ${all("rect.z, rect.x").length} spiders on them, not ${dots} and ${pills}`);
-    if (D.nodes.some((n) => !D.nodes.some((m, i) => m.v === n.v && !L.idle[i]))) bad.push("Steps tab: a spider has no node");
-    if (/NaN|undefined/.test(v.steps.innerHTML)) bad.push("Steps tab: something has no place");
+    if (all("circle.z").length !== dots || all("rect.z, rect.x").length !== pills) bad.push(`Steps view: drew ${all("circle.z").length} nodes and ${all("rect.z, rect.x").length} spiders on them, not ${dots} and ${pills}`);
+    if (D.nodes.some((n) => !D.nodes.some((m, i) => m.v === n.v && !L.idle[i]))) bad.push("Steps view: a spider has no node");
+    if (/NaN|undefined/.test(v.steps.innerHTML)) bad.push("Steps view: something has no place");
     const spots = [...all("circle.z")].map((c) => c.getAttribute("cx") + "," + c.getAttribute("cy"));
-    if (new Set(spots).size !== spots.length) bad.push("Steps tab: nodes overlap");
+    if (new Set(spots).size !== spots.length) bad.push("Steps view: nodes overlap");
     // Plain wires are straight along a row, and each two dots of one spider are
     // joined, past all others and with no other wire in the same lane.
-    if ([...all("path.plain")].some((w) => !w.closest("[data-v], .join") && !/^M[\d.]+ [\d.]+(H[\d.]+|L[\d.]+ [\d.]+H[\d.]+)$/.test(w.getAttribute("d")))) bad.push("Steps tab: a plain wire is not straight");
+    if ([...all("path.plain")].some((w) => !w.closest("[data-v], .join") && !/^M[\d.]+ [\d.]+(H[\d.]+|L[\d.]+ [\d.]+H[\d.]+)$/.test(w.getAttribute("d")))) bad.push("Steps view: a plain wire is not straight");
     // No wire runs over a label: of those on a node, each that is drawn after a label starts past it.
     const order = [...all("path.plain, rect.z")], firstPill = order.findIndex((e) => e.tagName === "rect" && e.closest(".v:not([data-s])")), hang = D.vars.flatMap((x) => x.pills.filter((p) => p.kind === "node")).length;
-    if (hang && order.slice(firstPill).some((e) => e.tagName === "path" && /L[\d.]+ [\d.]+H/.test(e.getAttribute("d")) && e.closest(".v"))) bad.push("Steps tab: a wire runs over a result");
-    if (all(".join").length !== L.ys.reduce((n, l) => n + l.length - 1, 0)) bad.push("Steps tab: a merge is not drawn");
+    if (hang && order.slice(firstPill).some((e) => e.tagName === "path" && /L[\d.]+ [\d.]+H/.test(e.getAttribute("d")) && e.closest(".v"))) bad.push("Steps view: a wire runs over a result");
+    if (all(".join").length !== L.ys.reduce((n, l) => n + l.length - 1, 0)) bad.push("Steps view: a merge is not drawn");
     const lanes = new Map();
     for (const [n, a, b, lane] of [...L.joins.map((q) => [q.n, q.a, q.b, q.lane]), ...D.blue.flatMap((e, i) => (e ? [[e.a, Math.min(...L.hadY[i]), Math.max(...L.hadY[i]), L.lane[i]]] : []))]) {
       const k = D.nodes[n].t + "," + lane, l = lanes.get(k) || []; lanes.set(k, l);
-      if (!(lane > 15) || l.some(([c, d]) => a < d && c < b)) bad.push(`Steps tab: wires run over each other or a spider in step ${D.nodes[n].t}`);
+      if (!(lane > 15) || l.some(([c, d]) => a < d && c < b)) bad.push(`Steps view: wires run over each other or a spider in step ${D.nodes[n].t}`);
       l.push([a, b]);
     }
     // A Hadamard box on each such wire, past the results on both sides of it.
     const hads = D.blue.filter((e) => e).length, boxes = [...all(".hbox")], ends = [...D.ins, ...D.outs].filter((q) => q.had).length;
-    if (boxes.length !== hads + ends) bad.push(`Steps tab: drew ${boxes.length} Hadamard boxes, not ${hads + ends}`);
+    if (boxes.length !== hads + ends) bad.push(`Steps view: drew ${boxes.length} Hadamard boxes, not ${hads + ends}`);
     for (const b of boxes) {
       const h = b.closest("g").dataset.h, Y = +b.getAttribute("y") + 6.5; if (h == null) continue;
       const [lo, hi] = [...L.hadY[h]].sort((p, q) => p - q), on = D.vars.flatMap((x) => x.pills.filter((p) => p.kind === "blue" && p.i === +h));
-      if (!(Y > lo + 15 && Y < hi - 15) || on.some((p) => (p.y - Y) * p.dir > -15)) bad.push(`Steps tab: the Hadamard box of wire ${h} is on the wrong side of a result or on a spider`);
+      if (!(Y > lo + 15 && Y < hi - 15) || on.some((p) => (p.y - Y) * p.dir > -15)) bad.push(`Steps view: the Hadamard box of wire ${h} is on the wrong side of a result or on a spider`);
     }
     // Time runs to the right: each correction comes after its measurement.
-    for (const x of D.vars) for (const c of L.cols.values()) if (c.to.size && c.m.includes(x.id) && x.pills.some((p) => p.x >= c.x)) bad.push(`Steps tab: a correction for ${x.id} is not after it`);
+    for (const x of D.vars) for (const c of L.cols.values()) if (c.to.size && c.m.includes(x.id) && x.pills.some((p) => p.x >= c.x)) bad.push(`Steps view: a correction for ${x.id} is not after it`);
     // A classical wire goes on to a use: one with none beyond its own state ends there.
     for (const c of L.cols.values()) if (c.m.length === 1 && !c.to.size && c.fix.length) {
       const id = c.m[0], n = L.byId.get(id).node; if (c.fix.some((i) => L.chain[i].n !== n) || [...L.cols.values()].some((o) => o.m.length > 1 && o.m.includes(id))) continue;
       const wire = v.steps.querySelector(`.bitwire[data-v="${id}"] .bit`);
       const uses = [...all(".v")].filter((g) => g.dataset.v.split(" ").includes(id)).flatMap((g) => [...g.querySelectorAll("rect")].map((q) => +q.getAttribute("x") + +q.getAttribute("width")));
       const box = wire && (() => { let hi = -Infinity; for (let k = 0, len = wire.getTotalLength(); k <= 60; k++) hi = Math.max(hi, wire.getPointAtLength((len * k) / 60).x); return hi; })();
-      if (!wire || box > Math.max(...uses)) bad.push(`Steps tab: the classical wire of ${id} runs on past its last use`);
+      if (!wire || box > Math.max(...uses)) bad.push(`Steps view: the classical wire of ${id} runs on past its last use`);
     }
     const places = D.vars.flatMap((x) => x.pills.map((p) => p.x + "," + p.y));
-    if (new Set(places).size !== places.length) bad.push("Steps tab: results overlap");
+    if (new Set(places).size !== places.length) bad.push("Steps view: results overlap");
     // A wire that splits only later in the picture may carry one correction for two.
     const sites = new Map();
-    for (const c of L.cols.values()) for (const q of c.to.values()) { const k = c.x + "," + L.rowEnd(q.e); if (sites.has(k) && sites.get(k) !== q.n) bad.push("Steps tab: corrections overlap"); sites.set(k, q.n); }
+    for (const c of L.cols.values()) for (const q of c.to.values()) { const k = c.x + "," + L.rowEnd(q.e); if (sites.has(k) && sites.get(k) !== q.n) bad.push("Steps view: corrections overlap"); sites.set(k, q.n); }
     if (D.vars.length) {
       const x = D.vars[0]; S.fix = { run: 0, id: x.id }; render(); await frame();
       const lit = [...all(".v:not(.dim)")];
-      if (!lit.length || lit.some((g) => !g.dataset.v.split(" ").includes(x.id))) bad.push("Steps tab: a picked result does not stand out");
-      if (!v.stepsinfo.textContent.includes(x.id)) bad.push("Steps tab: a picked result is not explained");
+      if (!lit.length || lit.some((g) => !g.dataset.v.split(" ").includes(x.id))) bad.push("Steps view: a picked result does not stand out");
+      if (!v.stepsinfo.textContent.includes(x.id)) bad.push("Steps view: a picked result is not explained");
       S.fix = null;
     }
     // Classical wires are shown for the picked result only, or all if asked for.
     const wiresSeen = () => [...all(".bitwire")].filter((g) => getComputedStyle(g).display !== "none"), total = all(".bitwire").length;
     render(); await frame();
-    if (wiresSeen().length) bad.push("Steps tab: classical wires shown with nothing picked");
+    if (wiresSeen().length) bad.push("Steps view: classical wires shown with nothing picked");
     for (const x of D.vars.slice(0, 10)) {
       S.fix = { run: 0, id: x.id }; render();
-      if (wiresSeen().some((g) => !g.dataset.v.split(" ").includes(x.id)) || (D.to.some((q) => q.m.includes(x.id)) && !wiresSeen().length)) bad.push(`Steps tab: not just the classical wires of ${x.id}`);
+      if (wiresSeen().some((g) => !g.dataset.v.split(" ").includes(x.id)) || (D.to.some((q) => q.m.includes(x.id)) && !wiresSeen().length)) bad.push(`Steps view: not just the classical wires of ${x.id}`);
       S.fix = null;
     }
     v.stepswires.click(); await frame();
-    if (wiresSeen().length !== total) bad.push("Steps tab: not all classical wires shown when asked for");
+    if (wiresSeen().length !== total) bad.push("Steps view: not all classical wires shown when asked for");
     v.stepswires.click(); await frame();
     // With a result picked, the Hadamard wires its X's go through stand out.
     for (const x of D.vars.slice(0, 40)) {
       S.fix = { run: 0, id: x.id }; render();
       const lit = [...all("[data-h]:not(.dim)")].map((g) => [+g.dataset.s, +g.dataset.r]), v = (i) => D.nodes[i].v, to = D.to.filter((q) => q.m.length === 1 && q.m[0] === x.id);
-      for (const q of to) if (v(q.n) !== v(x.node) && q.pauli === (q.e[0] === "output" && D.outs[q.e[1]].had ? "Z" : "X")) for (const e of D.blue) if (e && D.nodes[e.a].t <= x.t && [v(e.a), v(e.b)].includes(v(q.n)) && [v(e.a), v(e.b)].includes(v(x.node)) && !lit.some((l) => l.includes(v(q.n)) && l.includes(v(x.node)))) bad.push(`Steps tab: the wire that ${x.id} is corrected through is not shown`);
+      for (const q of to) if (v(q.n) !== v(x.node) && q.pauli === (q.e[0] === "output" && D.outs[q.e[1]].had ? "Z" : "X")) for (const e of D.blue) if (e && D.nodes[e.a].t <= x.t && [v(e.a), v(e.b)].includes(v(q.n)) && [v(e.a), v(e.b)].includes(v(x.node)) && !lit.some((l) => l.includes(v(q.n)) && l.includes(v(x.node)))) bad.push(`Steps view: the wire that ${x.id} is corrected through is not shown`);
       S.fix = null;
     }
     render();
     const n = all(".n")[0]; n.dispatchEvent(new MouseEvent("click", { bubbles: true })); await frame();
-    if (S.spider !== D.nodes[+n.dataset.n].v) bad.push("Steps tab: a click does not select the spider");
+    if (S.spider !== D.nodes[+n.dataset.n].v) bad.push("Steps view: a click does not select the spider");
     S.spider = null; render(); await frame();
-    if (all(".dim").length) bad.push("Steps tab: still dimmed with nothing picked");
+    if (all(".dim").length) bad.push("Steps view: still dimmed with nothing picked");
     return bad;
   });
   problems.push(...stepsTab);
@@ -255,9 +257,9 @@ async function checkLayers(page, problems) {
     return bad;
   });
   problems.push(...tex);
-  // Replay every step in every tab. Only the open one is drawn.
+  // Replay every step on every page. Only the open one is drawn.
   const t0 = Date.now();
-  await page.evaluate(() => { const { S, render } = window.__lattice; for (const tab of ["v3", "diagram", "steps", "circuit", "board"]) { S.tab = tab; for (let s = 0; s <= S.maxStep; s++) { S.step = s; render(); } } });
+  await page.evaluate(() => { const { S, render } = window.__lattice; for (const [tab, low] of [["model", "time"], ["board", "steps"], ["board", "circuit"], ["board", "time"]]) { S.tab = tab; S.low = low; for (let s = 0; s <= S.maxStep; s++) { S.step = s; render(); } } });
   const msPerStep = (Date.now() - t0) / Math.max(1, info.max);
   // Every merge names its wire: a Hadamard one joins a solid (Z) edge to a dashed (X) one.
   const merges = await page.evaluate(() => window.__lattice.S.runs.flatMap((r) => r.pipes.flatMap((ps, s) => ps.filter((p) => p.wire != null).map((p) => [p.had, mergeText(r, p, s)]))));
@@ -269,7 +271,7 @@ async function checkLayers(page, problems) {
   await page.keyboard.press("ArrowRight");
   const step1 = await page.evaluate(() => window.__lattice.S.step);
   if (step1 !== 1) problems.push(`Home then arrow key went to step ${step1}`);
-  for (const [k, tab] of [["board", "board"], ["st", "board"], ["use", "board"], ["diagram", "diagram"]]) {
+  for (const [k, tab] of [["board", "board"], ["st", "board"], ["use", "board"], ["diagram", "model"]]) {
     await openTab(page, tab);
     const c = page.locator(`canvas[data-k="${k}"]`).first();
     await c.evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -284,11 +286,25 @@ async function checkLayers(page, problems) {
     const s = r.layers.findIndex((L) => L.size > 0);
     if (s < 0) return null;
     const [t, c] = r.layers[s].entries().next().value;
-    S.step = s; S.spider = c.v; S.tile = { run: 0, t }; render();
-    return { spider: c.v, x: t % r.W, y: Math.floor(t / r.W), txt: document.querySelector('[data-k="selection"]').textContent };
+    S.tab = "board"; S.step = s; S.spider = c.v; S.tile = { run: 0, t }; render();
+    return { spider: c.v, x: t % r.W, y: Math.floor(t / r.W), txt: "" };
   });
+  await drawn(page);
+  if (sel) sel.txt = await page.locator('[data-k="selection"]').first().textContent();
   if (sel && !(sel.txt.includes(`Spider ${sel.spider}`) && sel.txt.includes(`Tile (${sel.x}, ${sel.y})`))) problems.push("selection panel does not follow the selection");
+  // A click on a merge tells of its wire.
+  const merge = await page.evaluate(async () => {
+    const { S, render, views } = window.__lattice, r = S.runs[0], v = views[0], s = r.pipes.findIndex((l) => l && l.some((p) => p.wire != null && (r.stays(r.pipes.indexOf(l), p.a) || r.stays(r.pipes.indexOf(l), p.b))));
+    if (s < 1) return null;
+    S.step = s; render(); await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    const p = r.pipes[s].find((p) => p.wire != null && (r.stays(s, p.a) || r.stays(s, p.b))), q = v.board.getBoundingClientRect(), mid = (f) => (f(p.a) + f(p.b) + 1) / 2;
+    v.board.dispatchEvent(new MouseEvent("click", { clientX: q.left + v.ox + v.ts * mid((t) => t % r.W) + 1, clientY: q.top + v.oy + v.ts * mid((t) => Math.floor(t / r.W)) + 1 }));
+    await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    return { wire: p.wire, text: v.selection.textContent };
+  });
+  if (merge && !merge.text.includes(`merge, wire ${merge.wire}`)) problems.push(`clicking the merge of wire ${merge.wire} shows "${merge.text}"`);
   // Click the spider in the diagram with most room around it.
+  await openTab(page, "model");
   await page.locator('canvas[data-k="diagram"]').first().evaluate((el) => el.scrollIntoView({ block: "center" }));
   const target = await page.evaluate(async () => {
     const { S, views } = window.__lattice, r = S.runs[0], P = { X: (v) => views[0].diagPos.X(v), Y: (v) => views[0].diagPos.Y(v) };
@@ -305,30 +321,86 @@ async function checkLayers(page, problems) {
     await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))); rect = cv.getBoundingClientRect();
     return { v: best, x: X(best), y: Y(best) };
   });
-  await page.mouse.click(target.x, target.y);
+  await page.mouse.click(target.x, target.y); await drawn(page);
   const picked = await page.evaluate(() => window.__lattice.S.spider);
   if (picked !== target.v) problems.push(`clicking spider ${target.v} in the diagram selected ${picked}`);
+  // It is what the 3D view shows and what the time rows mark, and pointing alone does nothing.
+  problems.push(...await page.evaluate(async (v) => {
+    const { S, views } = window.__lattice, view = views[0], r = S.runs[0], bad = [];
+    if (view.v3shown.sel !== v || !view.v3geo.some((b) => b.rl === "other")) bad.push("the 3D view does not show the spider picked in the ZX diagram");
+    if (!view.info.textContent.startsWith(`Spider ${v}`)) bad.push("the bar does not tell of the spider picked");
+    const y = r.lineOf.get(v) * view.timeGeo.rowH - view.timeGeo.sy;
+    if (y < 0 || y + view.timeGeo.rowH > view.timeGeo.end + 1) bad.push("the picked spider's time row is not in sight");
+    const was = view.diagram.toDataURL(), at = view.diagram.getBoundingClientRect();
+    for (const cv of [view.diagram, view.v3, view.time]) cv.dispatchEvent(new PointerEvent("pointermove", { clientX: at.left + 60, clientY: at.top + 60 }));
+    view.diagram.dispatchEvent(new MouseEvent("mousemove", { clientX: at.left + 60, clientY: at.top + 60 })); await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    if (view.diagram.toDataURL() !== was || getComputedStyle(document.getElementById("tooltip")).display !== "none") bad.push("pointing changes the picture");
+    return bad;
+  }, target.v));
+  await checkTime(page, problems);
   const blocks = await check3d(page, problems);
+  await checkExport(page, problems);
   return `${info.runs} run(s), ${info.max} steps, ${msPerStep.toFixed(1)} ms per step, 3D ${blocks} blocks${info.first ? `, opened at ${info.first.rule}` : ""}`;
 }
 
 // Wait until what was asked for is on the page (render() draws in the next frame).
 const drawn = (page) => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
 
-// The 3D card: blocks drawn, built up to the current step, a click on a
-// block selects its spider, which stays pickable through its neighbours.
+// The time rows: one for each spider, a click on it selects it; a click on a step's
+// number goes there, and a drag along them is the 3D window.
+async function checkTime(page, problems) {
+  const spot = () => page.evaluate(() => { const v = window.__lattice.views[0], r = window.__lattice.S.runs[0], q = v.time.getBoundingClientRect(), G = v.timeGeo; return { left: q.left + G.left, top: q.top, sx: G.sx, end: G.end, sy: G.sy, rowH: G.rowH, N: r.N, lines: r.lines, n: r.sch.spiders.filter((s) => s.cells.length).length }; });
+  await page.evaluate(() => { const v = window.__lattice.views[0]; v.time.closest(".rows").scrollTop = 0; }); await drawn(page);
+  const g = await spot(), x = (s) => g.left + (s - 0.5) * g.sx;
+  if (g.lines.length !== g.n || new Set(g.lines).size !== g.n) problems.push(`time: ${g.lines.length} rows for ${g.n} spiders`);
+  await page.mouse.click(x(1), g.top + 1.5 * g.rowH); await drawn(page);
+  const got = await page.evaluate(() => window.__lattice.S.spider);
+  if (got !== g.lines[1]) problems.push(`time: a click on the row of spider ${g.lines[1]} selected ${got}`);
+  await page.mouse.click(x(1), g.top + g.end + 10); await drawn(page);
+  if (await page.evaluate(() => window.__lattice.S.step) !== 1) problems.push("time: a click on step 1 does not go there");
+  if (g.N > 3) {
+    await page.mouse.move(x(2), g.top + g.end + 10); await page.mouse.down(); await page.mouse.move(x(g.N - 1), g.top + g.end + 10, { steps: 3 }); await page.mouse.up(); await drawn(page);
+    const w = await page.evaluate(() => window.__lattice.views[0].slice);
+    if (w[0] !== 2 || w[1] !== g.N - 1) problems.push(`time: a drag from step 2 to ${g.N - 1} shows ${w.join(" to ")}`);
+  }
+  await page.locator('[data-window]').first().click(); await drawn(page);
+  const fit = await page.evaluate(() => { const { S, views } = window.__lattice, r = S.runs[0]; return `${views[0].slice}` === `${[r.firstStep[S.spider], r.lastStep[S.spider]]}`; });
+  if (!fit) problems.push("the 3D view does not zoom to the spider's steps");
+  await page.locator('button[data-k="whole"]').first().click(); await drawn(page);
+}
+
+// The export page: each kind of figure is written; without a server it says why there is no PDF.
+async function checkExport(page, problems) {
+  await openTab(page, "export");
+  const has = await page.evaluate(() => !!window.__lattice.S.runs[0].circuit);
+  for (const k of ["diagram", ...(has ? ["circuit"] : []), "board", "steps", "table"]) {
+    await page.click(`[data-kind="${k}"]`);
+    const got = await page.evaluate(() => { const q = (k) => document.querySelector(`#tex [data-t="${k}"]`); return { code: q("code").value, why: q("none").textContent, pdf: !q("pdf").hidden }; });
+    if (!got.code.includes("\\begin{") || got.pdf || !/weave serve/.test(got.why)) problems.push(`export: the ${k} has no code, or does not say why there is no PDF ("${got.why}")`);
+  }
+  for (const k of ["picture", "film"]) {
+    await page.click(`[data-kind="${k}"]`); await drawn(page);
+    if (!(await page.locator('button[data-k="blendsave"]').first().isVisible()) || await page.locator('button[data-k="blendrun"]').first().isVisible() || !(await page.locator('img[data-k="blendimg"]').first().isVisible())) problems.push(`export: a saved page offers no Blender script or preview of the ${k}, or to render it`);
+  }
+  await page.click('[data-kind="file"]');
+  if (!(await page.locator("#export").isVisible())) problems.push("export: no schedule file to save");
+  await openTab(page, "model");
+}
+
+// The 3D view: all blocks whatever the step, a click on a block selects its
+// spider, which stays pickable through its neighbours.
 async function check3d(page, problems) {
   const cv = page.locator('canvas[data-k="v3"]').first();
-  await openTab(page, "v3");
+  await openTab(page, "model");
   await cv.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  const at = (s) => page.evaluate((s) => { const { S, render } = window.__lattice; S.spider = null; S.step = s; render(); }, s);
+  const at = (s) => page.evaluate((s) => { const { S, render } = window.__lattice; S.spider = S.wire = null; S.step = s; render(); }, s);
   await at(1); await drawn(page);
-  const early = await page.evaluate(() => { const g = window.__lattice.views[0].v3geo || []; return { n: g.length, late: g.some((b) => b.z1 > 1) }; });
-  if (early.late) problems.push("3D: built up to step 1 still shows later blocks");
+  const early = await page.evaluate(() => { const g = window.__lattice.views[0].v3geo || []; return g.length; });
   const N = await page.evaluate(() => window.__lattice.S.runs[0].N);
   await at(N); await drawn(page);
   const blocks = await page.evaluate(() => (window.__lattice.views[0].v3geo || []).length);
   if (!blocks) { problems.push("3D: no blocks drawn"); return 0; }
+  if (early !== blocks) problems.push("3D: not the whole volume at step 1");
   // Each Hadamard is two half bands, or one at an input or output, each state
   // a cell joined to its spider, and every piece's sides have a colour.
   problems.push(...await page.evaluate(() => {
@@ -355,15 +427,15 @@ async function check3d(page, problems) {
   // The window of steps: only its steps are drawn, by a handle or a typed number.
   problems.push(...await page.evaluate(() => {
     const { S, views } = window.__lattice, N = S.runs[0].N, v = views[0], bad = [];
-    const put = (k, x, type) => { v[k].value = x; v[k].dispatchEvent(new Event(type)); };
-    const want = (a, b, how) => { if (!v.v3geo.length || v.v3geo.some((q) => q.z0 < a || q.z1 > b) || v.v3head.textContent !== `steps ${a}–${b} of ${N}` || +v.from.value !== a || +v.to.value !== b) bad.push(`3D: ${how} shows ${v.v3head.textContent}, not ${a} to ${b}`); };
+    const put = (k, x, type) => { v[k].value = x; v[k].dispatchEvent(new Event(type)); draw3d(S.runs[0], v); };
+    const want = (a, b, how) => { if (!v.v3geo.length || v.v3geo.some((q) => q.z0 < a || q.z1 > b) || v.v3head.textContent !== (a === 1 && b === N ? `all ${N} steps` : `steps ${a}–${b} of ${N}`) || +v.from.value !== a || +v.to.value !== b) bad.push(`3D: ${how} shows ${v.v3head.textContent}, not ${a} to ${b}`); };
     const a = Math.ceil(N / 3), b = Math.ceil((2 * N) / 3);
     put("from", a, "input"); want(a, N, "the first handle");
     put("tonum", b, "change"); want(a, b, "a typed end");
-    if (b < N && v.follow.checked) bad.push("3D: a chosen end still follows the step");
     put("from", N, "input"); want(N, N, "the first handle past the second");
     put("fromnum", 1, "change"); want(1, N, "a typed start");
-    v.follow.checked = true; v.follow.dispatchEvent(new Event("change")); want(1, N, "following the step");
+    put("to", N, "input"); want(1, N, "the second handle");
+    put("from", a, "input"); v.whole.click(); draw3d(S.runs[0], v); want(1, N, "Whole volume");
     return bad;
   }));
   // The graphics card's picture and the one without it show the same sides,
@@ -404,10 +476,8 @@ async function check3d(page, problems) {
     if (hads !== own) bad.push(`3D: ${hads} half Hadamards stay with spider ${v}, not ${own}`);
     return bad;
   }, target.v));
-  // The Blender script has these pieces, the others faded, and none if they are
-  // hidden; what it was given is read back from the script's text.
-  await page.locator('button[data-k="blend"]').first().click();
-  if (!(await page.locator('button[data-k="blendsave"]').first().isVisible()) || await page.locator('button[data-k="blendrun"]').first().isVisible()) problems.push("3D: a saved page offers no Blender script, or to render it");
+  // The Blender script has these pieces, the others faded; what it was given is
+  // read back from the script's text.
   problems.push(...await page.evaluate((v) => {
     const { S, views, blenderScene, blenderText } = window.__lattice, r = S.runs[0], view = views[0], bad = [], s = blenderScene(r, view), g = view.v3geo;
     const text = blenderText(s), line = text.match(/^SCENE = json\.loads\((.*)\)$/m);
@@ -415,20 +485,25 @@ async function check3d(page, problems) {
     if (s.boxes.length !== g.length || s.boxes.filter((b) => b[10]).length !== g.filter((b) => b.rl === "other").length) bad.push("3D: the Blender scene has other pieces");
     if (s.labels.length !== g.filter((b) => b.label).length || s.tiles.length !== r.W * r.H) bad.push("3D: the Blender scene lacks a state's name or a tile");
     if (s.boxes.some((b) => b.length !== 11 || b.some((x) => !Number.isFinite(x)) || [0, 1, 2].some((i) => b[i] >= b[i + 3])) || !(s.view.width > 0 && s.view.height > 0)) bad.push("3D: a piece of the Blender scene has no size");
-    view.ghost.click();
-    if (blenderScene(r, view).boxes.length !== g.filter((b) => b.rl === "sel").length) bad.push("3D: hidden spiders are in the Blender scene");
-    view.ghost.click();
-    // An animation goes on to the last step wherever the current one is, and leaves the view as it was.
-    const was = S.step, kind = view.blendkind; S.step = 1; draw3d(r, view);
-    kind.value = "film"; kind.dispatchEvent(new Event("change"));
-    const f = blenderScene(r, view), a = f.animation;
-    if (a && (a.boards.length !== r.N + 2 || new Set(a.boards).size < 3 || !(a.at[0] < 0 && a.at[2] > r.W && a.at[3] > r.H))) bad.push("3D: the animation's board is not the Board tab's at each step");
-    if (!a || a.steps !== r.N || a.first !== 1 || f.boxes.length !== g.length || Math.abs(Math.max(...f.boxes.map((b) => b[5])) - a.steps * a.height) > 0.5) bad.push("3D: the animation is not of all steps");
-    if (!view.follow.checked || view.v3shown.t1 !== 1) bad.push("3D: the animation changes the steps shown");
-    kind.value = "picture"; kind.dispatchEvent(new Event("change")); S.step = was; draw3d(r, view);
+    // An animation is of the window's steps, whatever the current one is, and leaves the view as it was.
+    const was = S.step, whole = view.slice, film = (a, b) => {
+      view.slice = [a, b]; view.film = true; const f = blenderScene(r, view), q = f.animation, end = b === r.N ? 1 : 0; view.film = false;
+      if (q && (q.boards.length !== b - a + 2 + end || (b - a > 1 && new Set(q.boards).size < 3) || !(q.at[0] < 0 && q.at[2] > r.W && q.at[3] > r.H))) bad.push("3D: the animation's board is not the Board page's at each step");
+      if (!q || q.steps !== b - a + 1 || q.first !== a || f.boxes.length !== view.v3geo.length || Math.abs(Math.max(...f.boxes.map((b) => b[5])) - q.steps * q.height) > 0.5) bad.push(`3D: the animation is not of steps ${a} to ${b}`);
+      if (`${view.slice}` !== `${[a, b]}` || S.step !== 1) bad.push("3D: the animation changes the steps shown");
+    };
+    S.step = 1; film(1, r.N); film(Math.ceil(r.N / 3), Math.ceil((2 * r.N) / 3)); view.slice = whole; S.step = was; draw3d(r, view);
     if (blenderScene(r, view).animation) bad.push("3D: a picture is an animation");
     return bad;
   }, target.v));
+  // A click on a Hadamard selects its wire, and both its spiders stay.
+  await at(N); await drawn(page);
+  const had = await page.evaluate(() => { const view = window.__lattice.views[0], q = view.v3.getBoundingClientRect(); for (const b of view.v3geo) { if (!b.had || b.to === b.v.spider) continue; const [x, y] = view.v3spot(b); if (pick3d(view, x, y) === b) return { x: q.left + x, y: q.top + y, ends: [b.v.spider, b.to].sort().join() }; } return null; });
+  if (had) {
+    await page.mouse.click(had.x, had.y); await drawn(page);
+    const got = await page.evaluate(() => { const { S, views } = window.__lattice; return S.wire == null ? null : { ends: S.runs[0].wires[S.wire].slice(0, 2).sort().join(), shown: [views[0].v3shown.sel, views[0].v3shown.sel2].sort().join() }; });
+    if (!got || got.ends !== had.ends || got.shown !== had.ends) problems.push(`3D: clicking the Hadamard between ${had.ends} selected ${got && got.ends}, shown ${got && got.shown}`);
+  }
   const box = await cv.boundingBox();
   await page.mouse.move(box.x + 200, box.y + 200); await page.mouse.down(); await page.mouse.move(box.x + 260, box.y + 230); await page.mouse.up();
   await page.mouse.wheel(0, -300);

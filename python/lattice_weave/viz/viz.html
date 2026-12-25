@@ -73,12 +73,8 @@ main { display: grid; min-height: 0; min-width: 0; }
 .ends input::-webkit-slider-runnable-track { background: none; } .ends input::-moz-range-track { background: none; }
 .ends input::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface-1); cursor: ew-resize; }
 .ends input::-moz-range-thumb { pointer-events: auto; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface-1); cursor: ew-resize; }
-#tex { width: min(1100px, 94vw); height: min(760px, 90vh); border: 1px solid var(--control); border-radius: 8px; padding: 12px 14px; color: inherit; font: inherit; }
-#tex[open] { display: flex; flex-direction: column; } #tex::backdrop { background: rgba(20, 24, 32, .35); } #tex input[type=number] { width: 48px; }
-.tex-both { flex: 1; min-height: 0; display: flex; gap: 10px; margin: 4px 0 10px; } .tex-both > * { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 5px; }
-.tex-both textarea { resize: none; padding: 8px; font: 11px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre; } #tex .bad { color: var(--fault); }
 canvas { display: block; touch-action: none; }
-.blend-out:not([hidden]) { margin-bottom: 8px; } .blend-out :is(img, video):not([hidden]) { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto 6px; }
+.blend-out :is(img, video):not([hidden]) { display: block; max-width: 100%; }
 canvas.v3 { cursor: grab; } canvas.v3.dragging { cursor: grabbing; }
 .scroll { overflow: auto; }
 .steps-pane:not([hidden]) { display: flex; flex-direction: column; height: 100%; }
@@ -125,6 +121,37 @@ footer { border-top: 1px solid var(--border); display: flex; gap: 16px; align-it
   header { flex-wrap: wrap; padding: 6px 14px; } .embed header { padding-left: 14px; }
   #step-slider { flex: 1; }
 }
+/* The first page: the ZX diagram beside the volume, with time below. */
+.page[hidden] { display: none !important; }
+.model { flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; }
+.pair { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, var(--split, 50%)) minmax(0, 1fr); position: relative; }
+.pair > .card, .model > .card { display: flex; flex-direction: column; min-height: 0; border: 0; } .pair > .card + .card { border-left: 1px solid var(--border); }
+.model > .card { border-top: 1px solid var(--border); flex: none; } .model > .time { position: relative; } .rows { overflow-y: auto; overflow-x: hidden; } .rows canvas { position: sticky; top: 0; touch-action: none; }
+.timebar { position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: row-resize; touch-action: none; z-index: 3; } .timebar:hover { background: linear-gradient(transparent 3px, var(--accent) 3px, var(--accent) 6px, transparent 6px); }
+.info button { height: 24px; }
+.two .model { height: calc(100vh - 100px); } .two .pair { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr); } .two .pair > .card + .card { border-left: 0; border-top: 1px solid var(--border); } .two .grip { display: none; }
+.fill { flex: 1; min-height: 0; position: relative; overflow: hidden; } .fill > canvas { position: absolute; left: 0; top: 0; }
+.zx-box { flex: 1; min-height: 0; display: flex; overflow: auto; }
+.model canvas:not(.v3) { cursor: pointer; }
+.grip { position: absolute; top: 0; bottom: 0; left: var(--split, 50%); width: 9px; margin-left: -4px; cursor: col-resize; z-index: 3; touch-action: none; } .grip:hover::before { content: ""; position: absolute; left: 3px; width: 3px; top: 0; bottom: 0; background: var(--accent); }
+.info { flex: none; height: 40px; box-sizing: border-box; display: flex; align-items: center; gap: 14px; padding: 0 14px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+.info b { font-size: 13px; } .chips { display: inline-flex; gap: 4px; align-items: center; } .chips button { height: 22px; min-width: 26px; padding: 0 7px; border-radius: 11px; background: #ccffcc; color: #1a1a19; border-color: #7fb98a; }
+.card h2 button { height: 20px; margin: -3px 0; padding: 0 7px; font-size: 11px; font-weight: 400; }
+.run.wide { grid-template-columns: minmax(0, 1fr); } .run.wide > .side { display: none; }
+.lower { display: flex; align-items: center; padding: 10px 14px 4px; border-top: 1px solid var(--border); } .lower + .card { border-top: 0; }
+.steps-pane:not([hidden]) { height: 70vh; }
+/* The export page. */
+#tex { display: grid; grid-template-columns: 230px minmax(0, 1fr); min-height: 0; min-width: 0; } #tex[hidden], main[hidden] { display: none; }
+.kinds { border-right: 1px solid var(--border); overflow-y: auto; padding-bottom: 14px; } .kinds h2 { font-size: 11.5px; font-weight: 600; margin: 0; padding: 12px 14px 4px; }
+.kinds button { display: block; width: calc(100% - 16px); margin: 1px 8px; height: 28px; padding: 0 8px; border: 0; text-align: left; background: none; } .kinds button:hover { background: var(--surface-2); } .kinds button[aria-pressed=true] { background: var(--surface-2); font-weight: 600; }
+.sheet { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 10px 14px; } .sheet[hidden] { display: none; } .sheet .bar3 { min-height: 28px; }
+.sheet .bad { color: var(--fault); } .sheet input[type=number] { width: 48px; }
+.show { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 2px 0 10px; } .show.code { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } .show:not(.code) textarea { display: none; }
+.show textarea { resize: none; padding: 8px; font: 11px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre; border: 1px solid var(--border); border-radius: 5px; }
+.paper { position: relative; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-2); overflow: hidden; display: grid; place-items: center; min-height: 0; } .paper iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; } .paper.busy iframe { opacity: .45; }
+.paper p { margin: 0; padding: 20px; max-width: 440px; text-align: center; color: var(--text-secondary); }
+[data-k="blendbox"]:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.blend-out { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; } .blend-out:not([hidden]) :is(img, video):not([hidden]) { max-height: 100%; min-height: 0; margin: auto; }
 </style>
 </head>
 <body>
@@ -132,35 +159,40 @@ footer { border-top: 1px solid var(--border); display: flex; gap: 16px; align-it
 <header>
   <h1>Lattice Weave</h1>
   <button id="open-btn" title="Open a schedule file">Open</button><input type="file" id="file" accept=".json,application/json" multiple hidden>
-  <button id="export" title="Save the schedule shown" disabled>Export</button>
   <span style="flex:1"></span>
-  <button class="ic" id="first" title="Inputs (Home)" aria-label="Inputs"><svg viewBox="0 0 12 12"><path d="M2 2h1.5v8H2zM10 2v8L4 6z"/></svg></button>
+  <span id="stepper" style="display:contents"><button class="ic" id="first" title="Inputs (Home)" aria-label="Inputs"><svg viewBox="0 0 12 12"><path d="M2 2h1.5v8H2zM10 2v8L4 6z"/></svg></button>
   <button class="ic" id="prev" title="Previous step (←)" aria-label="Previous step"><svg viewBox="0 0 12 12"><path d="M9 2v8L3 6z"/></svg></button>
   <button class="ic" id="play" title="Play or pause (space)" aria-label="Play"><svg viewBox="0 0 12 12"><path id="play-shape" d="M3 1.5v9L10.5 6z"/></svg></button>
   <button class="ic" id="next" title="Next step (→)" aria-label="Next step"><svg viewBox="0 0 12 12"><path d="M3 2v8l6-4z"/></svg></button>
   <button class="ic" id="last" title="End state (End)" aria-label="End state"><svg viewBox="0 0 12 12"><path d="M8.5 2H10v8H8.5zM2 2v8l6-4z"/></svg></button>
   <input type="range" id="step-slider" min="0" max="1" value="0" aria-label="Step">
-  <label class="steps">Step <input type="number" id="step-num" min="0" value="0"> <span id="step-of"></span></label>
-  <span class="seg" id="tabs" role="tablist"><button role="tab" data-tab="board">Board</button><button role="tab" data-tab="v3">3D</button><button role="tab" data-tab="diagram">ZX</button><button role="tab" data-tab="steps">Steps</button><button role="tab" data-tab="circuit">Circuit</button></span>
-  <button id="tex-open" title="This tab as a LaTeX figure" disabled>LaTeX</button>
+  <label class="steps">Step <input type="number" id="step-num" min="0" value="0"> <span id="step-of"></span></label></span>
+  <span class="seg" id="tabs" role="tablist"><button role="tab" data-tab="model">ZX + 3D</button><button role="tab" data-tab="board">Board</button><button role="tab" data-tab="export">Export</button></span>
 </header>
 <main id="main"><div class="empty">No schedule open</div></main>
-<footer><span id="foot-left"></span><span id="sel-info"></span><span style="flex:1"></span><span id="foot-tile"></span></footer>
-<dialog id="tex" aria-label="LaTeX">
-  <div class="bar3">
-    <label>Figure <select data-t="what"><option value="circuit">Circuit</option><option value="diagram">ZX diagram</option><option value="board">Board</option><option value="steps">Steps</option><option value="table">Table of results</option></select></label>
-    <label data-t="runs">of <select data-t="run"></select></label>
-    <label data-for="board steps">Steps <input type="number" data-t="from" min="0" aria-label="From step"> to <input type="number" data-t="to" min="0" aria-label="To step"></label>
-    <label data-for="circuit board"><span data-for="circuit">Columns</span><span data-for="board">Boards</span> a row <input type="number" data-t="per" min="1"></label>
-    <label data-for="steps"><input type="checkbox" data-t="classical"> Classical wires</label>
-    <label data-for="circuit diagram board steps">Width at most <select data-t="width"><option value="1">the line</option><option value="0.75">¾ line</option><option value="0.48">½ line</option><option value="0">any</option></select></label>
-    <label data-for="circuit diagram board steps"><input type="checkbox" data-t="grey"> Grey</label>
-    <label>As <select data-t="whole"><option value="0">a figure for a paper</option><option value="1">a whole document</option></select></label>
-    <span style="flex:1"></span><button data-t="close">Close</button>
+<section id="tex" aria-label="Export" hidden>
+  <nav class="kinds">
+    <h2>LaTeX figure</h2><button data-kind="diagram">ZX diagram</button><button data-kind="circuit">Circuit</button><button data-kind="board">Board</button><button data-kind="steps">Steps</button><button data-kind="table">Table of results</button>
+    <h2>3D volume</h2><button data-kind="picture">Picture</button><button data-kind="film">Animation</button>
+    <h2>Schedule</h2><button data-kind="file">File</button>
+  </nav>
+  <div class="sheet" data-t="latex">
+    <div class="bar3">
+      <label data-t="runs">Of <select data-t="run"></select></label>
+      <label data-for="board steps">Steps <input type="number" data-t="from" min="0" aria-label="From step"> to <input type="number" data-t="to" min="0" aria-label="To step"></label>
+      <label data-for="circuit board"><span data-for="circuit">Columns</span><span data-for="board">Boards</span> a row <input type="number" data-t="per" min="1"></label>
+      <label data-for="steps"><input type="checkbox" data-t="classical"> Classical wires</label>
+      <label data-for="circuit diagram board steps">Width at most <select data-t="width"><option value="1">the line</option><option value="0.75">¾ line</option><option value="0.48">½ line</option><option value="0">any</option></select></label>
+      <label data-for="circuit diagram board steps"><input type="checkbox" data-t="grey"> Grey</label>
+      <label>Code as <select data-t="whole"><option value="0">a figure for a paper</option><option value="1">a whole document</option></select></label>
+    </div>
+    <div class="show code" data-t="show"><div class="paper" data-t="paper"><p data-t="none"></p><iframe data-t="pdf" title="The figure as a PDF" hidden></iframe></div><textarea data-t="code" readonly spellcheck="false" aria-label="LaTeX code"></textarea></div>
+    <div class="bar3"><a data-t="savepdf" hidden>Save PDF</a><button data-t="save">Save .tex</button><button data-t="copy">Copy code</button><button data-t="package" data-for="board" title="The LaTeX package that draws the boards: keep it beside your .tex file">Save latticeboard.sty</button><label><input type="checkbox" data-t="codeon" checked> Show code</label><button data-t="make" hidden>Compile anyway</button><span class="muted" data-t="info" role="status"></span></div>
   </div>
-  <div class="tex-both"><textarea data-t="code" readonly spellcheck="false" aria-label="LaTeX code"></textarea><iframe data-t="pdf" title="The figure as a PDF" hidden></iframe></div>
-  <div class="bar3"><button data-t="copy">Copy</button><button data-t="save">Save .tex</button><button data-t="package" data-for="board" title="The LaTeX package that draws the boards: keep it beside your .tex file">Save latticeboard.sty</button><button data-t="make" hidden>Make PDF</button><a data-t="savepdf" hidden>Save PDF</a><span class="muted" data-t="info" role="status"></span></div>
-</dialog>
+  <div class="sheet" data-t="volume" hidden></div>
+  <div class="sheet" data-t="file" hidden><p data-t="fileinfo"></p><div class="bar3"><button id="export">Save schedule</button></div></div>
+</section>
+<footer><span id="foot-left"></span><span id="sel-info"></span><span style="flex:1"></span></footer>
 <div id="tooltip"></div>
 <div id="drop">Drop schedule files to open them</div>
 </div>
@@ -170,7 +202,7 @@ footer { border-top: 1px solid var(--border); display: flex; gap: 16px; align-it
 <script>
 "use strict";
 // ---------------------------------------------------------------- state
-const S = { tab: "board", runs: [], step: 0, maxStep: 1, spider: null, tile: null /* {run, t} */, fault: null /* {run, index} */, fix: null /* {run, id} */, allFixes: false, playing: null };
+const S = { tab: "model" /* or board, export */, low: "time" /* below the board: or steps, circuit */, split: 0.5, timeH: 230, wire: null, runs: [], step: 0, maxStep: 1, spider: null, tile: null /* {run, t} */, fault: null /* {run, index} */, fix: null /* {run, id} */, allFixes: false, playing: null };
 const $ = (id) => document.getElementById(id);
 const cssSeen = new Map(); // read once per drawing
 const css = (name) => { let v = cssSeen.get(name); if (v == null) cssSeen.set(name, (v = getComputedStyle($("root")).getPropertyValue(name).trim())); return v; };
@@ -562,7 +594,7 @@ function spiderStatus(r, v, step) {
   return "new";
 }
 
-// Where the ZX tab draws each spider: as PyZX does, on the line of the qubit it
+// Where the ZX view draws each spider: as PyZX does, on the line of the qubit it
 // comes from, in the order of the circuit. Columns without a spider are left
 // out, and rows share one while no two of their spiders are on one line. A file
 // without PyZX's places has the spiders in its order, each on the line nearest
@@ -645,14 +677,7 @@ function roundRect(g, x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(
 const tip = $("tooltip");
 function showTip(e, text) { if (!text) return hideTip(); tip.textContent = text; tip.style.display = "block"; const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8); tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px"; }
 function hideTip() { tip.style.display = "none"; }
-function cellLabel(r, t, step) {
-  const c = r.layers[step] && r.layers[step].get(t);
-  if (!c) return "";
-  const parts = [`spider ${c.v}${r.k[c.v] % 8 ? `, phase ${phaseText(r.k[c.v])}` : ""}`];
-  for (const x of r.inj[step] || []) if (x.at === t) parts.push(`${x.kind} state from ${x.kind === "T" ? `T port ${x.source}` : `the S state made at (${x.from % r.W}, ${Math.floor(x.from / r.W)})`}`);
-  for (const p of r.pipes[step] || []) if (p.wire != null && (p.a === t || p.b === t)) parts.push(mergeText(r, p, step));
-  return parts.join("\n");
-}
+
 function faultLoc() { if (!S.fault) return null; const r = S.runs[S.fault.run]; return { r, f: r.findings[S.fault.index] }; }
 
 // ---------------------------------------------------------------- views
@@ -833,21 +858,6 @@ function mergeText(r, p, step) {
   const type = (t) => edgeType(r.layers[step].get(t).kind, Math.abs(p.a - p.b) === 1, true);
   return `${type(p.a)}⊗${type(p.b)} merge, ${p.wire == null ? "one spider" : `wire ${p.wire}${p.had ? " (Hadamard)" : ""}`}`;
 }
-function portTip(view, e) {
-  const rect = view.board.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
-  return (view.ports || []).find((p) => p && x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h)?.tip;
-}
-function boardTip(r, h) {
-  if (h.merge) { const [a, b] = [h.merge.a, h.merge.b].map((t) => r.layers[S.step].get(t).v); return `${mergeText(r, h.merge, S.step)}\n${a === b ? `spider ${a}` : `spiders ${a} and ${b}`}`; }
-  const lines = [];
-  if (S.step === 0 && r.inTile.has(h.t)) lines.push(`input q${r.inTile.get(h.t)}`);
-  if (ended(r) && r.outTile.has(h.t)) lines.push(`output q${r.outTile.get(h.t)}`);
-  for (const x of (ended(r) ? [] : r.inj[S.step]) || []) if (x.from === h.t) lines.push(x.kind === "T" ? `ancilla for the T state from port ${x.source} for spider ${x.spider}` : `|Y⟩ state for spider ${x.spider}`);
-  const c = ended(r) ? "" : cellLabel(r, h.t, S.step);
-  if (c) lines.push(S.step >= 1 && !r.stays(S.step, h.t) ? `ancilla, ${c}` : c);
-  return lines.join("\n");
-}
-const tileName = (r, h) => `Tile ${h.x}, ${h.y} · ${{ S: "slot", ".": "lane", "#": "dead" }[r.tiles[h.t]] || "tile"}`;
 
 // The ZX diagram itself, drawn as PyZX draws one: a line per qubit, inputs on
 // the left and outputs on the right, Hadamard wires blue.
@@ -861,49 +871,50 @@ function zxLayout(r) {
   return r.zx;
 }
 function drawDiagram(r, view) {
-  const cv = view.diagram, box = cv.closest(".zx-box"), room = box.firstElementChild, n = r.n;
-  box.style.maxHeight = Math.max(320, innerHeight - 215) + "px";
-  // At full size it fills the pane, but spiders are never too close to read: then it scrolls.
-  const L = zxLayout(r), zoom = +view.zxzoom.value / 100, mx = 46, my = 30;
-  const cw = Math.max(50, Math.min(100, (box.clientWidth - 2 * mx - 4) / (L.cols + 1))), rh = Math.max(50, Math.min(100, (Math.max(320, innerHeight - 215) - 2 * my - 20) / Math.max(1, L.rows - 1)));
-  const px = (c) => mx + (c + 1) * cw, py = (l) => my + l * rh, wide = (2 * mx + (L.cols + 1) * cw) * zoom, high = (2 * my + (L.rows - 1) * rh) * zoom;
-  // Only what is in view is drawn: a long diagram is wider than a canvas can be.
-  room.style.width = wide + "px"; room.style.height = high + "px";
-  const g = setupCanvas(cv, Math.min(wide, box.clientWidth), Math.min(high, box.clientHeight)), sx = box.scrollLeft, sy = box.scrollTop, rad = 11, ink = css("--text-primary");
-  view.diagPos = { X: (v) => px(L.x[v]) * zoom - sx, Y: (v) => py(L.y[v]) * zoom - sy, rad: rad * zoom };
-  g.translate(-sx, -sy); g.scale(zoom, zoom);
-  // The spider pointed at, or the selected one, with its wires.
-  const on = view.zxover ?? (S.spider != null && S.spider < n ? S.spider : null), near = new Set([on]);
+  const cv = view.diagram, box = cv.closest(".zx-box"), room = box.firstElementChild, n = r.n, L = zxLayout(r), mx = 40, my = 26;
+  const cw = Math.max(30, Math.min(110, (box.clientWidth - 2 * mx - 4) / (L.cols + 1))), rh = Math.max(30, Math.min(100, (box.clientHeight - 2 * my - 4) / Math.max(1, L.rows - 1)));
+  const px = (c) => mx + (c + 1) * cw, py = (l) => my + l * rh, wide = 2 * mx + (L.cols + 1) * cw, high = 2 * my + (L.rows - 1) * rh;
+  room.style.width = wide + "px"; room.style.height = high + "px"; room.style.flex = "none";
+  const g = setupCanvas(cv, Math.min(wide, box.clientWidth), Math.min(high, box.clientHeight)), sx = box.scrollLeft, sy = box.scrollTop, rad = 11, ink = css("--text-primary"), acc = css("--accent");
+  view.diagPos = { X: (v) => px(L.x[v]) - sx, Y: (v) => py(L.y[v]) - sy, bend: (m) => [px(m[0]) - sx, py(m[1]) - sy], rad };
+  g.translate(-sx, -sy);
+  const W = S.wire, on = new Set(W != null && W < r.wires.length ? r.wires[W].slice(0, 2) : S.spider != null && S.spider < n ? [S.spider] : []), near = new Set(on), any = on.size > 0;
+  const isIn = (i, a, b) => (W != null ? i === W : on.has(a) || on.has(b)), spots = wireSpots(r);
   for (const mine of [false, true]) L.wires.forEach(([a, b, had], i) => {
-    if ((on != null && (a === on || b === on)) !== mine) return;
+    if ((any && isIn(i, a, b)) !== mine) return;
     if (mine) near.add(a).add(b);
-    g.strokeStyle = css(had ? "--zx-h" : "--text-primary"); g.lineWidth = mine ? 2.6 : 1.5;
-    g.globalAlpha = mine ? 1 : on != null ? 0.12 : Math.max(0.2, Math.min(0.85, (4 * n) / L.wires.length));
-    g.beginPath(); g.moveTo(px(L.x[a]), py(L.y[a])); const m = L.bend[i];
-    if (m) g.quadraticCurveTo(px(m[0]), py(m[1]), px(L.x[b]), py(L.y[b])); else g.lineTo(px(L.x[b]), py(L.y[b]));
-    g.stroke();
+    const now = i < r.wires.length && spots[i].step === S.step;
+    const path = () => { g.beginPath(); g.moveTo(px(L.x[a]), py(L.y[a])); const m = L.bend[i]; if (m) g.quadraticCurveTo(px(m[0]), py(m[1]), px(L.x[b]), py(L.y[b])); else g.lineTo(px(L.x[b]), py(L.y[b])); g.stroke(); };
+    g.globalAlpha = any && !mine ? 0.18 : 0.85;
+    if (now) { g.save(); g.globalAlpha *= 0.3; g.strokeStyle = acc; g.lineWidth = 9; path(); g.restore(); }
+    g.strokeStyle = css(had ? "--zx-h" : "--text-primary"); g.lineWidth = mine ? (W != null ? 4 : 2.8) : 1.6; path();
   });
   g.textBaseline = "middle";
-  const dim = (v) => { g.globalAlpha = on == null || near.has(v) ? 1 : 0.3; };
-  L.ends.forEach((e, i) => {
-    const v = n + i, x = px(L.x[v]), y = py(L.y[v]); dim(v); g.fillStyle = ink; g.beginPath(); g.arc(x, y, 7, 0, 2 * Math.PI); g.fill();
-    g.font = "11px Inter, system-ui, sans-serif"; g.fillStyle = css("--text-secondary"); g.textAlign = e.out ? "left" : "right"; g.fillText("q" + e.q, x + (e.out ? 12 : -12), y);
-  });
-  g.textAlign = "center"; g.font = "600 11px Inter, system-ui, sans-serif";
+  const dim = (v) => { g.globalAlpha = (!any || near.has(v) ? 1 : 0.32); };
+  L.ends.forEach((e, i) => { const v = n + i, x = px(L.x[v]), y = py(L.y[v]); dim(v); g.fillStyle = ink; g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill(); g.font = "11px Inter, system-ui, sans-serif"; g.fillStyle = css("--text-secondary"); g.textAlign = e.out ? "left" : "right"; g.fillText("q" + e.q, x + (e.out ? 11 : -11), y); });
+  g.textAlign = "center";
   for (let v = 0; v < n; v++) {
-    const x = px(L.x[v]), y = py(L.y[v]), text = phaseText(r.k[v]), half = Math.max(rad, text ? g.measureText(text).width / 2 + 5 : 0);
-    // Solid under a dimmed one, so that no wire shows through.
-    g.globalAlpha = 1; g.fillStyle = css("--surface-1"); roundRect(g, x - half, y - rad, 2 * half, 2 * rad, rad); g.fill(); dim(v);
-    g.fillStyle = "#ccffcc"; g.fill(); g.strokeStyle = v === S.spider ? css("--select") : ink; g.lineWidth = v === S.spider ? 2.5 : 1.2; g.stroke();
+    g.font = "600 11px Inter, system-ui, sans-serif";
+    const x = px(L.x[v]), y = py(L.y[v]), text = phaseText(r.k[v]), half = Math.max(rad, text ? g.measureText(text).width / 2 + 5 : 0), shape = (d) => roundRect(g, x - half - d, y - rad - d, 2 * (half + d), 2 * (rad + d), rad + d);
+    g.globalAlpha = 1; g.fillStyle = css("--surface-1"); shape(0); g.fill(); dim(v);
+    if (r.firstStep[v] <= S.step && S.step <= r.lastStep[v]) { shape(4.5); g.strokeStyle = acc; g.lineWidth = 2; g.stroke(); shape(0); }
+    g.fillStyle = "#ccffcc"; g.fill(); g.strokeStyle = on.has(v) ? css("--select") : ink; g.lineWidth = on.has(v) ? 3 : 1.2; g.stroke();
     if (text) { g.fillStyle = "#1a1a19"; g.fillText(text, x, y + 0.5); }
+    if (near.has(v)) { g.font = `${on.has(v) ? 700 : 500} 11px Inter, system-ui, sans-serif`; const t = String(v), w = g.measureText(t).width; g.fillStyle = css("--surface-1"); g.globalAlpha = 0.85; g.fillRect(x + half + 1, y - rad - 9, w + 4, 13); g.globalAlpha = 1; g.fillStyle = on.has(v) ? css("--select") : css("--text-secondary"); g.fillText(t, x + half + 3 + w / 2, y - rad - 2); }
   }
   g.globalAlpha = 1;
 }
 function diagramHit(r, view, e) {
-  const rect = view.diagram.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top, P = view.diagPos;
+  const q = view.diagram.getBoundingClientRect(), x = e.clientX - q.left, y = e.clientY - q.top, P = view.diagPos, L = r.zx;
   let best = null, bd = Infinity;
   for (let v = 0; v < r.n; v++) { const d = (P.X(v) - x) ** 2 + (P.Y(v) - y) ** 2; if (d < bd) { bd = d; best = v; } }
-  return bd <= (P.rad + 6) ** 2 ? best : null;
+  if (bd <= (P.rad + 5) ** 2) return { v: best, w: null };
+  best = null; bd = 49;
+  for (let i = 0; i < r.wires.length; i++) {
+    const [a, b] = L.wires[i], A = [P.X(a), P.Y(a)], B = [P.X(b), P.Y(b)], m = L.bend[i] ? P.bend(L.bend[i]) : [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+    for (let k = 1; k < 60; k++) { const t = k / 60, u = 1 - t, d = (u * u * A[0] + 2 * u * t * m[0] + t * t * B[0] - x) ** 2 + (u * u * A[1] + 2 * u * t * m[1] + t * t * B[1] - y) ** 2; if (d < bd) { bd = d; best = i; } }
+  }
+  return { v: null, w: best };
 }
 function spiderTip(r, v) {
   const lines = [`spider ${v}: phase ${r.k[v]}π/4 (${spiderStatus(r, v, S.step)})`];
@@ -1233,7 +1244,7 @@ function stepsSvg(D, L) {
     const X = nx[x.node], Y = p.y ?? y[x.node];
     if (p.kind === "node") { p.x = X + 42 + step * p.at; p.y = Y + 30; p.lane = p.at === L.need[x.node].down - 1 ? p.y : laneAt(x.t, Y, 1, 44); }
     else if (p.kind === "state") { [p.x, p.y] = stateAt(chain[p.i], p.at); p.lane = laneAt(x.t, Y, -1, 44); }
-    else if (p.kind === "blue") { 
+    else if (p.kind === "blue") {
       const c = curve[p.i], len = c.yb - c.ya, most = bothEnds(p.i) ? len / 2 - 20 : Math.min(len * 0.75, len - 42); // room for the Hadamard box past it
       let far = 44;
       while (far < most && !(clear(x.t, onCurve(c, Y + p.dir * far), Y + p.dir * far) && free(x.t, Y + p.dir * far))) far += 6;
@@ -1450,6 +1461,8 @@ function drawSelection(r, view) {
     const t = S.tile.t, own = [];
     for (let s = 1; s <= r.N; s++) { const c = r.layers[s].get(t); if (c && (!own.length || own[own.length - 1].v !== c.v || own[own.length - 1].z !== s - 1)) own.push({ v: c.v, a: s, z: s }); else if (c) own[own.length - 1].z = s; }
     lines.push(`<b>Tile (${t % r.W}, ${Math.floor(t / r.W)})</b>: ` + (own.length ? own.map((o) => `spider <a href="#" data-spider="${o.v}">${o.v}</a> in steps <a href="#" data-step="${o.a}">${o.a}</a>–${o.z}`).join("; ") : "never used"));
+    // The merge clicked, at the step it is in.
+    if (S.tile.merge && S.tile.step === S.step) lines.push(mergeText(r, S.tile.merge, S.step));
   }
   if (S.spider != null && S.spider < r.n) {
     const v = S.spider, st = r.stepsOf[v];
@@ -1459,7 +1472,7 @@ function drawSelection(r, view) {
     if (r.turned.has(v) && r.fixOf.has(v)) lines.push(`S fix decided by ${r.turned.get(v).map((m) => `${m.id} (step <a href="#" data-step="${m.step}">${m.step}</a>)`).join(", ")}`);
     lines.push(`Cells in steps: ${st.map((s) => `<a href="#" data-step="${s}">${s}</a>`).join(" ") || "none"}`);
   }
-  view.selection.innerHTML = lines.length ? lines.map((l) => `<p style="margin:4px 0">${l}</p>`).join("") : `<span class="muted">Click a patch</span>`;
+  view.selection.innerHTML = lines.length ? lines.map((l) => `<p style="margin:4px 0">${l}</p>`).join("") : `<span class="muted">Click a patch or a merge</span>`;
 }
 
 function drawFindings(r, view) {
@@ -1582,11 +1595,11 @@ function pieces3d(V, t0, t1, near) {
 const VERT = `#version 300 es
 layout(location=0) in vec3 lo; layout(location=1) in vec3 hi; layout(location=2) in ivec3 info;
 precision highp int;
-uniform mat3 turn; uniform vec3 mid, scale; uniform vec2 zoom; uniform float deep; uniform int sel, mode, near;
+uniform mat3 turn; uniform vec3 mid, scale; uniform vec2 zoom; uniform float deep; uniform int sel, sel2, mode, near;
 flat out ivec3 what; flat out vec2 size; out vec2 uv; out float back;
 const int C[24] = int[24](${FACES.flatMap((f) => f.c)});
 void main() {
-  int q = info.x & 7; bool mine = info.y == sel || info.z == sel;
+  int q = info.x & 7; bool mine = info.y == sel || info.z == sel || info.y == sel2;
   what = ivec3(info.x, mine ? 1 : 0, q); gl_Position = vec4(2.0); uv = vec2(0.0); size = vec2(1.0); back = 0.0;
   if ((near >> q & 1) == 0 || (mode == 1 && !mine)) return;
   int n = gl_VertexID, k = n < 3 ? n : n == 3 ? 0 : n - 2, c = C[4 * q + k];
@@ -1670,28 +1683,28 @@ const rgb3 = (hex) => [1, 3, 5].map((i) => parseInt((hex.length === 4 ? "#" + [.
 
 function draw3d(r, view) {
   const V = build3d(r), cv = view.v3, cam = view.cam;
-  const w = Math.max(240, cv.parentElement.clientWidth - 2), h = Math.max(320, innerHeight - 190);
+  const box3 = cv.parentElement;
+  // Hidden, as on the export page, it is as big as it was.
+  if (box3.clientWidth) view.v3size = [Math.max(120, box3.clientWidth), Math.max(100, box3.clientHeight)];
+  const [w, h] = view.v3size ?? [900, 700];
   const out = setupCanvas(cv, w, h);
   const W = r.W, H = r.H, N = Math.max(1, r.N);
-  const sel = S.spider != null && S.spider < r.n ? S.spider : null;
-  const ghost = view.ghost.checked;
-  // The steps in view: from the first handle to the second, which is at the
-  // current step if it follows it.
-  const cut = view.follow.checked ? Math.max(1, Math.min(N, S.step)) : Math.min(view.slice.to, N);
-  let t0 = Math.min(view.slice.from, cut), t1 = cut;
-  showSlice(r, view, t0, t1);
-  if (sel != null && view.focus.checked) { t0 = Math.max(t0, Math.min(cut, (r.firstStep[sel] ?? 1) - 2)); t1 = Math.min(cut, (r.lastStep[sel] ?? N) + 2); if (t1 < t0) t1 = t0; }
+  // The steps in the window, and the selected spider or the two of the selected wire.
+  const pair = S.wire != null && S.wire < r.wires.length ? r.wires[S.wire] : null, [t0, t1] = view.slice;
+  let sel = pair ? pair[0] : S.spider != null && S.spider < r.n ? S.spider : null, sel2 = pair ? pair[1] : null;
+  if ([sel, sel2].every((v) => v == null || r.firstStep[v] > t1 || r.lastStep[v] < t0)) sel = sel2 = null; // in none of these steps
   const NS = t1 - t0 + 1, hs = Math.max(0.12, Math.min(1, (1.3 * Math.max(W, H)) / NS));
   const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), spn = Math.sin(cam.pitch);
-  // Seen from above it is the Board tab's picture: x to the right, y towards the viewer.
+  // Seen from above it is the Board page's picture: x to the right, y towards the viewer.
   const rot = (X, T, Y) => { const x1 = X * cy + Y * sy, z1 = X * sy - Y * cy; return [x1, T * cp - z1 * spn, T * spn + z1 * cp]; };
   const cx0 = W / 2, ct0 = (NS * hs) / 2, cy0 = H / 2, box = [];
   for (let i = 0; i < 8; i++) box.push(rot((i & 4 ? W : 0) - cx0, (i & 2 ? NS * hs : 0) - ct0, (i & 1 ? H : 0) - cy0));
   const ext = Math.max(...box.map((p) => Math.abs(p[0]))) * 2, exty = Math.max(...box.map((p) => Math.abs(p[1]))) * 2;
-  const sc = Math.min((w - 40) / ext, (h - 40) / exty) * cam.zoom, ox = w / 2, oy = h / 2;
+  const sc = Math.min((w - 150) / ext, (h - 40) / exty) * cam.zoom, ox = w / 2, oy = h / 2;
   const proj = (X, T, Y) => { const p = rot(X - cx0, T - ct0, Y - cy0); return [ox + p[0] * sc, oy - p[1] * sc, p[2]]; };
-  view.v3head.textContent = `steps ${t0}–${t1} of ${r.N}`;
-  const key = [w, h, window.devicePixelRatio, view.coarse, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, ghost, !!S.flat, css("--surface-0")].join("|");
+  view.v3head.textContent = t0 === 1 && t1 === N ? `all ${N} steps` : `steps ${t0}–${t1} of ${N}`;
+  showSlice(r, view, t0, t1);
+  const key = [w, h, window.devicePixelRatio, view.coarse, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, sel2, !!S.flat, css("--surface-0")].join("|");
   let C = view.v3cache && view.v3cache.key === key ? view.v3cache : null;
   if (!C) {
     const off = document.createElement("canvas"), dpr = view.coarse ? 1 : window.devicePixelRatio || 1;
@@ -1710,7 +1723,7 @@ function draw3d(r, view) {
     const G = card(), side = G ? [false, true, false, true, false, true] : near, made = [t0, t1, side].join("|");
     if (!view.v3made || view.v3made.key !== made) view.v3made = { key: made, boxes: pieces3d(V, t0, t1, side) };
     const boxes = view.v3made.boxes;
-    for (const b of boxes) b.rl = sel == null ? "all" : b.v.spider === sel || b.to === sel ? "sel" : "other";
+    for (const b of boxes) b.rl = sel == null ? "all" : b.v.spider === sel || b.to === sel || b.v.spider === sel2 ? "sel" : "other";
     // One scale for all, so a corner is a sum of three steps on the canvas.
     const O = proj(0, 0, 0), ex = proj(1, 0, 0), ey = proj(0, 0, 1), et = proj(0, hs, 0);
     for (const e of [ex, ey, et]) { e[0] -= O[0]; e[1] -= O[1]; }
@@ -1782,23 +1795,25 @@ function draw3d(r, view) {
       q.viewport(0, 0, c.width, c.height); q.bindVertexArray(view.v3sides.vao);
       q.uniformMatrix3fv(u.turn, false, [cy, -sy * spn, sy * cp, 0, cp, spn, sy, cy * spn, -cy * cp]);
       q.uniform3f(u.mid, cx0, ct0, cy0); q.uniform3f(u.scale, 1, hs, 1); q.uniform2f(u.zoom, (2 * sc) / w, (2 * sc) / h); q.uniform1f(u.deep, Math.hypot(W + 2, NS * hs, H + 2) / 2);
-      q.uniform1i(u.near, near.reduce((n, on, k) => n | (on ? 1 << k : 0), 0)); q.uniform1i(u.sel, sel ?? -1); q.uniform2f(u.right, ...right);
+      q.uniform1i(u.near, near.reduce((n, on, k) => n | (on ? 1 << k : 0), 0)); q.uniform1i(u.sel, sel ?? -1); q.uniform1i(u.sel2, sel2 ?? -1); q.uniform2f(u.right, ...right);
       q.uniform3fv(u.paint, [side3.Z, side3.X, yellow, tan].flatMap(rgb3)); q.uniform3fv(u.ink, rgb3(line)); q.uniform3fv(u.paper, rgb3(css("--surface-1"))); q.uniform1f(u.line, dpr * Math.max(0.7, Math.min(1.3, sc * 0.024)));
       // 0 all, 1 the selected spider only, 2 all with it cut out.
       const pass = (mode) => { q.uniform1i(u.mode, mode); q.clearColor(0, 0, 0, 0); q.clear(q.COLOR_BUFFER_BIT | q.DEPTH_BUFFER_BIT); q.drawArraysInstanced(q.TRIANGLES, 0, 6, view.v3sides.n); return c; };
       if (sel == null) g.drawImage(pass(0), 0, 0, w, h);
-      else { g.drawImage(pass(1), 0, 0, w, h); if (ghost) fade(pass(2)); }
+      else { g.drawImage(pass(1), 0, 0, w, h); fade(pass(2)); }
     } else if (sel == null) paint(g, boxes);
-    else { paint(g, boxes.filter((b) => b.rl === "sel")); if (ghost) layer(boxes); }
+    else { paint(g, boxes.filter((b) => b.rl === "sel")); layer(boxes); }
     const sw = (c, t) => `<span><i class="sw" style="background:${c}"></i>${t}</span>`;
-    const leg = sw("var(--v-z)", "Z edge") + sw("var(--v-x)", "X edge") + sw("var(--h-box)", "Hadamard") + sw("var(--b-patch)", "state |m⟩ or |Y⟩") + (sel == null ? "<span>click a spider to fade the others</span>" : `<span>spider ${sel}${boxes.some((b) => b.rl === "sel") ? "" : " is not in these steps"}; click beside it to see all</span>`);
+    const leg = sw("var(--v-z)", "Z edge") + sw("var(--v-x)", "X edge") + sw("var(--h-box)", "Hadamard") + sw("var(--b-patch)", "state |m⟩ or |Y⟩") + (sel == null ? "<span>click a spider to fade the others</span>" : `<span>${sel2 != null ? `spiders ${sel} and ${sel2}` : `spider ${sel}`}${boxes.some((b) => b.rl === "sel") ? "" : " is not in these steps"}; click beside to see all</span>`);
     // Where a point of the canvas is on the pieces: a line through the volume.
     const ray = (x, y) => { const a = (x - ox) / sc, b = (oy - y) / sc; return { from: [a * cy - b * sy * spn + cx0, a * sy + b * cy * spn + cy0, (b * cp + ct0) / hs], dir: [sy * cp, -cy * cp, spn / hs] }; };
     const spot = (b) => { const c = corners(b); return [0, 1].map((k) => c.reduce((n, p) => n + p[k], 0) / 8); };
-    Object.assign(C, { shown: { t0, t1, hs, sel, ghost, right, boxes, yaw: cam.yaw, pitch: cam.pitch, wide: w / sc, high: h / sc, middle: [cx0, cy0, ct0] }, solid: ghost ? boxes : boxes.filter((b) => b.rl !== "other"), ray, spot, leg });
+    Object.assign(C, { shown: { t0, t1, hs, sel, sel2, right, boxes, yaw: cam.yaw, pitch: cam.pitch, wide: w / sc, high: h / sc, middle: [cx0, cy0, ct0] }, solid: boxes, ray, spot, leg, proj });
     view.v3cache = C;
   }
   out.drawImage(C.img, 0, 0, w, h);
+  // A ring where the selected wire's merge is.
+  if (pair) { const { a, b, step } = wireSpots(r)[S.wire]; if (step >= t0 && step <= t1) { const p = C.proj((a[0] + b[0] + 1) / 2, ((a[2] + b[2]) / 2 - t0 + 0.5) * hs, (a[1] + b[1] + 1) / 2); out.beginPath(); out.arc(p[0], p[1], 15, 0, 2 * Math.PI); out.strokeStyle = css("--select"); out.lineWidth = 3; out.stroke(); } }
   view.v3geo = C.solid; view.v3ray = C.ray; view.v3spot = C.spot; view.v3shown = C.shown;
   if (view.v3legend.innerHTML !== C.leg) view.v3legend.innerHTML = C.leg;
 }
@@ -1826,14 +1841,7 @@ function pick3d(view, x, y) {
   }
   return best;
 }
-function tip3d(r, b) {
-  if (b.had) return `Hadamard on a wire of spider ${b.v.spider}\nstep ${b.z0}`;
-  if (b.label) return `${b.v.state} state for spider ${b.v.spider}\nstep ${b.z0}`;
-  const steps = b.z0 === b.z1 ? `step ${b.z0}` : `steps ${b.z0}–${b.z1}`;
-  const roles = { T: "T injected here", S: "S injected here", input: "input", output: "output", wire: "end of a wire pipe" };
-  const kind = b.v.kind ? `\nblock ${b.v.kind} (x, y, t boundaries; ${b.v.kind.split("Z").length === 3 ? "Z" : "X"} type)` : "";
-  return `spider ${b.v.spider}\ntile (${b.x}, ${b.y}), ${steps}` + kind + (b.v.role ? "\n" + roles[b.v.role] : "");
-}
+
 // The two handles, the bar between them and the two numbers.
 function showSlice(r, view, a, b) {
   const N = Math.max(1, r.N), at = (t) => (N > 1 ? (t - 1) / (N - 1) : 0);
@@ -1841,26 +1849,30 @@ function showSlice(r, view, a, b) {
   // The handles' middles are 7 px inside the ends.
   view.span.style.left = `calc(7px + (100% - 14px) * ${at(a)})`; view.span.style.width = `calc((100% - 14px) * ${at(b) - at(a)})`;
 }
+// Which steps the volume is drawn of, from a to b.
+function setSlice(r, view, a, b) {
+  const N = Math.max(1, r.N), at = (v) => Math.max(1, Math.min(N, Math.round(v)));
+  view.slice = [at(Math.min(a, b)), at(Math.max(a, b))]; render();
+}
 function wireSlice(r, view) {
-  const N = Math.max(1, r.N), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), end = () => (view.follow.checked ? clamp(S.step, 1, N) : view.slice.to);
-  view.slice = { from: 1, to: N };
-  // A handle pushes the other one along. Moving the end lets go of the current step.
-  const set = (from, to) => { if (to !== end()) view.follow.checked = false; view.slice = { from: clamp(from, 1, N), to: clamp(to, 1, N) }; draw3d(r, view); };
-  const first = (v) => set(v, Math.max(end(), clamp(v, 1, N))), last = (v) => set(Math.min(view.slice.from, clamp(v, 1, N)), v);
+  const N = Math.max(1, r.N), set = (a, b) => setSlice(r, view, a, b);
+  view.slice = [1, N];
+  // A handle pushes the other one along.
+  const first = (v) => set(v, Math.max(view.slice[1], v)), last = (v) => set(Math.min(view.slice[0], v), v);
   for (const [k, f] of [["from", first], ["to", last]]) {
     view[k].addEventListener("input", () => f(+view[k].value));
-    view[k + "num"].addEventListener("change", () => { const v = Math.round(+view[k + "num"].value); if (v) f(v); draw3d(r, view); });
+    view[k + "num"].addEventListener("change", () => { const v = Math.round(+view[k + "num"].value); if (v) f(v); else render(); });
   }
+  view.whole.addEventListener("click", () => set(1, N));
   // The bar moves both.
   let grab = null;
-  view.span.addEventListener("pointerdown", (e) => { grab = { x: e.clientX, a: Math.min(view.slice.from, end()), b: end() }; view.span.setPointerCapture(e.pointerId); });
+  view.span.addEventListener("pointerdown", (e) => { grab = { x: e.clientX, at: view.slice }; view.span.setPointerCapture(e.pointerId); });
   view.span.addEventListener("pointermove", (e) => {
     if (!grab) return;
-    const d = clamp(Math.round(((e.clientX - grab.x) / (view.from.clientWidth - 14)) * (N - 1)), 1 - grab.a, N - grab.b);
-    if (grab.b + d !== end()) set(grab.a + d, grab.b + d);
+    const [a, b] = grab.at, d = Math.max(1 - a, Math.min(N - b, Math.round(((e.clientX - grab.x) / (view.from.clientWidth - 14)) * (N - 1))));
+    if (a + d !== view.slice[0]) set(a + d, b + d);
   });
-  view.span.addEventListener("pointerup", () => { grab = null; });
-  view.follow.addEventListener("change", () => { if (!view.follow.checked) view.slice.to = clamp(S.step, 1, N); draw3d(r, view); });
+  for (const t of ["pointerup", "pointercancel"]) view.span.addEventListener(t, () => { grab = null; });
 }
 function wire3d(r, view) {
   wireSlice(r, view);
@@ -1873,27 +1885,25 @@ function wire3d(r, view) {
     if (drag) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; cv.classList.add("dragging"); }
-      if (drag.moved) { view.cam.yaw = drag.yaw + dx * 0.01; view.cam.pitch = Math.max(-1.5, Math.min(-0.05, drag.pitch - dy * 0.01)); hideTip(); soon(); return; }
+      if (drag.moved) { view.cam.yaw = drag.yaw + dx * 0.01; view.cam.pitch = Math.max(-1.5, Math.min(-0.05, drag.pitch - dy * 0.01)); soon(); }
     }
-    const b = hit3d(view, e);
-    showTip(e, b && tip3d(r, b));
   });
-  cv.addEventListener("pointerup", (e) => { const d = drag; drag = null; cv.classList.remove("dragging"); if (d && d.moved) soon(); if (!d || d.moved) return; const b = hit3d(view, e); S.spider = b ? b.v.spider : null; S.tile = null; render(); });
-  cv.addEventListener("mouseleave", hideTip);
+  cv.addEventListener("pointerup", (e) => { const d = drag; drag = null; cv.classList.remove("dragging"); if (d && d.moved) soon(); if (!d || d.moved) return; const b = hit3d(view, e);
+    // A Hadamard is on a wire, anything else is a spider's.
+    const i = b && b.had && b.to !== b.v.spider ? r.wires.findIndex(([p, q]) => (p === b.v.spider && q === b.to) || (q === b.v.spider && p === b.to)) : -1;
+    choose(r, b && i < 0 ? b.v.spider : null, i < 0 ? null : i);
+  });
   cv.addEventListener("wheel", (e) => { e.preventDefault(); view.cam.zoom = Math.max(0.3, Math.min(8, view.cam.zoom * Math.exp(-e.deltaY * 0.0015))); soon(); }, { passive: false });
-  for (const k of ["ghost", "focus"]) view[k].addEventListener("change", () => draw3d(r, view));
   view.reset.addEventListener("click", () => { view.cam = { yaw: 0.65, pitch: -0.55, zoom: 1 }; draw3d(r, view); });
 }
 
 // ---------------------------------------------------------------- Blender
-// What the 3D tab shows, for viz/blender_volume.py: the same pieces from the
+// What the 3D view shows, for viz/blender_volume.py: the same pieces from the
 // same side, cut to the pieces and to what is on the screen. In cells, with a
 // step as high as it is drawn. The axis is left out. An
-// animation goes on to the last step where the end follows the current one, and
-// has the whole volume in the picture.
+// animation has all of the volume in those steps in the picture.
 function blenderScene(r, view) {
-  const film = view.blendkind.value === "film", follow = film && view.follow.checked, to = view.slice.to;
-  if (follow) { view.follow.checked = false; view.slice.to = Math.max(1, r.N); }
+  const film = view.film;
   draw3d(r, view);
   const V = view.v3shown, { hs, sel } = V, f4 = (v) => Math.round(v * 1e4) / 1e4, boxes = [], labels = [], tiles = [];
   const cy = Math.cos(V.yaw), sy = Math.sin(V.yaw), cp = Math.cos(V.pitch), sp = Math.sin(V.pitch), [mx, my, mt] = V.middle;
@@ -1906,15 +1916,13 @@ function blenderScene(r, view) {
   r.tiles.forEach((k, t) => tiles.push([t % r.W, Math.floor(t / r.W), r.tPort.has(t) ? css("--b-magic") : tile[k] || tile["#"]]));
   see([0, 0, -0.06], [r.W, r.H, 0]);
   for (const b of V.boxes) {
-    const faded = sel != null && b.v.spider !== sel && b.to !== sel;
-    if (faded && !V.ghost) continue;
+    const faded = b.rl === "other";
     const at = [b.x + 0.5, b.y + 0.5], lo = [at[0] + b.lo[0], at[1] + b.lo[1], b.T0 * hs].map(f4), hi = [at[0] + b.hi[0], at[1] + b.hi[1], b.T1 * hs].map(f4);
     const paint = [0, 1, 2].map((i) => (b.had ? 2 : b.label || !b.v.kind[i] ? 3 : b.v.kind[i] === "Z" ? 0 : 1));
     boxes.push([...lo, ...hi, b.open.reduce((n, on, q) => n | (on ? 1 << q : 0), 0), ...paint, faded ? 1 : 0]);
     if (b.label) labels.push([at[0], at[1], hi[2], f4(Math.atan2(-V.right[1], V.right[0])), b.label[1], faded ? 1 : 0]);
     see(lo, hi);
   }
-  if (follow) { view.follow.checked = true; view.slice.to = to; draw3d(r, view); }
   const m = 0.25, steps = V.t1 - V.t0 + 1; // room round it
   let animation;
   if (film) { // the step's number is left of the board's corner that is most to the left
@@ -1930,7 +1938,7 @@ function blenderScene(r, view) {
     tiles, boxes, labels, animation,
   };
 }
-// The Board tab at each step from t0 - 1, the state before, to t1, and at the
+// The Board page at each step from t0 - 1, the state before, to t1, and at the
 // end the outputs: pictures for the board that rises in an animation, and where
 // their corners are and the board's with its T ports, in tiles.
 function boardSheets(r, t0, t1) {
@@ -1945,20 +1953,21 @@ function wireBlender(r, view) {
   const api = host && host.latticeApi, say = (text) => { view.blendinfo.textContent = text; };
   let asked = false, now = null, film = null;
   const SIZES = { picture: [1200, 2400, 4000], film: [1080, 1440, 2160] };
-  const kind = () => { const f = view.blendkind.value; view.blendsize.innerHTML = SIZES[f].map((n, i) => `<option value="${n}"${i === 1 ? " selected" : ""}>${n} px</option>`).join(""); view.blendpace.hidden = f !== "film"; };
-  view.blendkind.addEventListener("change", kind); kind();
+  const snap = () => { draw3d(r, view); view.blendimg.src = view.v3.toDataURL(); view.blendimg.hidden = false; view.blendvid.hidden = true; view.blendvid.pause(); view.blendpng.hidden = view.blendfile.hidden = true; };
   const running = (on) => { view.blendrun.disabled = on; view.blendstop.hidden = !on; };
-  view.blend.addEventListener("click", async () => {
-    view.blendbox.hidden = !view.blendbox.hidden; view.blend.setAttribute("aria-expanded", !view.blendbox.hidden);
+  // On the export page: a picture or a film, with how it looks now until it is made.
+  view.askBlender = async (f) => {
+    view.film = f; view.blendsize.innerHTML = SIZES[f ? "film" : "picture"].map((n, i) => `<option value="${n}"${i === 1 ? " selected" : ""}>${n} px</option>`).join(""); view.blendpace.hidden = !f;
+    if (now == null) snap();
     if (asked) return;
     asked = true;
     if (!api) { say("Save the script and run it with Blender on your computer."); return; }
     try {
       const { program } = await api("blender");
       view.blendrun.hidden = !program;
-      say(program ? "The view as it is now, without the axis." : "Blender is not installed here: save the script to run it elsewhere, or start with weave serve --blender PATH.");
+      say(program ? "The steps and the side shown on the ZX + 3D page: change them there. The axis is left out." : "Blender is not installed here: save the script to run it elsewhere, or start with weave serve --blender PATH.");
     } catch (e) { asked = false; say(e.message); }
-  });
+  };
   view.blendsave.addEventListener("click", () => {
     const a = document.createElement("a"), s = blenderScene(r, view);
     a.href = URL.createObjectURL(new Blob([blenderText(s)], { type: "text/x-python" }));
@@ -1979,8 +1988,8 @@ function wireBlender(r, view) {
             view.blendimg.hidden = ext !== "png"; view.blendvid.hidden = ext !== "mp4"; view.blendvid.pause();
             // Some browsers play a film only from a server that gives out parts of it, or from memory.
             if (ext === "png") view.blendimg.src = at; else { const data = await (await fetch(at)).blob(); if (film) URL.revokeObjectURL(film); view.blendvid.src = film = URL.createObjectURL(data); }
-            view.blendpng.textContent = ext === "png" ? "Save picture" : "Save animation"; view.blendpng.href = at + "?save"; view.blendfile.href = `/render/${render}.blend?save`;
-            view.blendout.hidden = false; say(`Done in ${Math.round(p.seconds)} s`);
+            view.blendpng.textContent = ext === "png" ? "Save picture" : "Save animation"; view.blendpng.hidden = view.blendfile.hidden = false; view.blendpng.href = at + "?save"; view.blendfile.href = `/render/${render}.blend?save`;
+            say(`Done in ${Math.round(p.seconds)} s`);
           } else say(p.state === "stopped" ? "Cancelled" : `Blender failed: ${p.detail}`);
           break;
         }
@@ -2012,42 +2021,33 @@ function buildViews() {
     const dot = (c, more = "") => `<i class="sw" style="border-radius:50%;background:${c};${more}"></i>`;
     col.innerHTML = `<p class="run-title">${escapeHtml(r.name)}</p>
       <div class="centre">
-      <div data-pane="board">
+      <div class="page model" data-page="model"><div class="info" data-k="info"></div><div class="pair" data-k="pair">
+      <div class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires</span></h2>
+                <div class="zx-box" ><div style="margin:auto"><canvas data-k="diagram" style="display:block;position:sticky;left:0;top:0" aria-label="ZX diagram"></canvas></div></div>
+        <div class="legend"><span>${dot("#ccffcc", "border:1px solid var(--text-primary)")}Z spider, with its phase</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span>${dot("var(--text-primary)")}input on the left, output on the right</span></div></div>
+      <div class="card"><h2>3D volume <span class="muted"><span data-k="v3head"></span> <button data-k="reset">Reset view</button></span></h2>
+        <div class="bar3"><span class="slice">Steps <input type="number" data-k="fromnum" min="1" max="${r.N}" aria-label="From step">
+          <span class="ends"><i class="span" data-k="span" title="Drag to move the window"></i><input type="range" data-k="from" min="1" max="${Math.max(1, r.N)}" value="1" aria-label="From step"><input type="range" data-k="to" min="1" max="${Math.max(1, r.N)}" value="${r.N}" aria-label="To step"></span>
+          <input type="number" data-k="tonum" min="1" max="${r.N}" aria-label="To step"></span><button data-k="whole">Whole volume</button></div>
+        <div class="fill"><canvas class="v3" data-k="v3" aria-label="The volume in 3D"></canvas></div><div class="legend" data-k="v3legend"></div></div>
+      <div class="grip" data-k="grip" title="Drag to resize"></div></div>
+      <div class="card time"><div class="timebar" data-k="timebar" title="Drag to resize"></div><h2>Time <span class="muted">click a step's number to go to it, drag along them to zoom the 3D view</span></h2><div class="rows"><div><canvas data-k="time" aria-label="When each spider is on the board"></canvas></div></div></div></div>
+      <div class="page" data-page="board">
         <div class="card"><h2>Board <span class="muted"><span data-k="bstep"></span></span></h2><div class="scroll"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
           <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch, labelled with its spider</span><span><i class="sw" style="background:var(--b-brief);border:1px solid var(--b-ink)"></i>ancilla, this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge: each ancilla measures one product of the edges it is merged with</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>T port in use, with its state |m⟩: every edge lane tile has one ready each step</span></div></div>
+        <div class="lower"><span class="seg" data-k="low" role="group" aria-label="Below the board"><button data-low-tab="time">Tiles over time</button><button data-low-tab="steps">Step by step</button><button data-low-tab="circuit">Circuit</button></span></div>
+        <div data-low="time">
         <div class="card"><h2>Spacetime <span class="muted" data-k="sthead"></span></h2><div><canvas data-k="st" aria-label="Tile use over time"></canvas></div></div>
         <div class="card"><h2>Tiles in use <span class="muted" data-k="usehead"></span></h2><div><canvas data-k="use" aria-label="Number of tiles in use in each step"></canvas></div></div>
-      </div>
-      <div data-pane="v3" class="card"><h2>3D volume <span class="muted" data-k="v3head"></span></h2>
-        <div class="bar3"><span class="slice">Steps <input type="number" data-k="fromnum" min="1" max="${r.N}" aria-label="From step">
-          <span class="ends"><i class="span" data-k="span" title="Drag to move both ends"></i><input type="range" data-k="from" min="1" max="${Math.max(1, r.N)}" value="1" aria-label="From step"><input type="range" data-k="to" min="1" max="${Math.max(1, r.N)}" value="${r.N}" aria-label="To step"></span>
-          to <input type="number" data-k="tonum" min="1" max="${r.N}" aria-label="To step"></span>
-        <label title="The end moves with the step above"><input type="checkbox" data-k="follow" checked> end at this step</label>
-        <label><input type="checkbox" data-k="focus"> selected spider's steps</label>
-        <label><input type="checkbox" data-k="ghost" checked> other spiders faintly</label>
-        <button data-k="reset">Reset view</button>
-        <button data-k="blend" aria-expanded="false" title="A picture or an animation of this view with light and shadow, made with Blender">Blender</button></div>
-        <div data-k="blendbox" hidden><div class="bar3">
-          <label>Make <select data-k="blendkind"><option value="picture">Picture</option><option value="film" title="The volume built up step by step, the board rising with it">Animation</option></select></label>
-          <label>Size <select data-k="blendsize"></select></label>
-          <label data-k="blendpace" hidden>Each step <select data-k="blendspeed"><option value="0.5">½ s</option><option value="1" selected>1 s</option><option value="2">2 s</option></select></label>
-          <label>Quality <select data-k="blendquality"><option value="16">Draft</option><option value="64" selected>Good</option><option value="256">Best</option></select></label>
-          <button data-k="blendrun" hidden>Render</button><button data-k="blendstop" hidden>Cancel</button>
-          <button data-k="blendsave" title="A Python script that makes this: blender --background --python FILE">Save script</button>
-          <span class="muted" data-k="blendinfo" role="status"></span></div>
-          <div data-k="blendout" class="blend-out" hidden><img data-k="blendimg" alt="The volume rendered with Blender" hidden><video data-k="blendvid" aria-label="The volume built up step by step" controls loop muted playsinline hidden></video><div class="bar3"><a data-k="blendpng">Save picture</a><a data-k="blendfile">Save .blend</a></div></div></div>
-        <div><canvas class="v3" data-k="v3" aria-label="The volume in 3D"></canvas></div><div class="legend" data-k="v3legend"></div></div>
-      <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires</span></h2>
-        <div class="bar3"><label>Size <input type="range" data-k="zxzoom" min="25" max="150" step="5" value="100"></label><span class="muted">Point at a spider to see its wires, click it to keep them.</span></div>
-        <div class="zx-box" style="overflow:auto"><div style="margin:auto"><canvas data-k="diagram" style="display:block;position:sticky;left:0;top:0" aria-label="ZX diagram"></canvas></div></div>
-        <div class="legend"><span>${dot("#ccffcc", "border:1px solid var(--text-primary)")}Z spider, with its phase</span><span><i class="sw line" style="background:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span><span>${dot("var(--text-primary)")}input on the left, output on the right</span></div></div>
-      <div data-pane="steps" class="card steps-pane"><h2>Step by step <span class="muted">each step, then its corrections</span></h2>
+        </div>
+      <div data-low="steps" class="card steps-pane"><h2>Step by step <span class="muted">each step, then its corrections</span></h2>
         <div class="bar3"><label>Size <input type="range" data-k="stepszoom" min="25" max="150" step="5" value="100"></label><label title="Off: only those of the result you click"><input type="checkbox" data-k="stepswires"> All classical wires</label><span class="muted" data-k="stepsinfo"></span></div>
         <div class="steps-box" data-k="steps"></div>
         <div class="legend"><span><i class="sw line" style="background:var(--text-primary)"></i>same spider, or a state joined to it</span><span><i class="sw" style="background:var(--h-box);border:1px solid var(--text-primary)"></i>Hadamard: one spider ends and the next begins</span><span><i class="sw" style="width:16px;height:5px;border:solid var(--corr);border-width:1.4px 0"></i>classical wire</span><span>${dot("var(--zx-z)", "border:1px solid var(--text-primary)")}Z spider</span><span>${dot("var(--zx-x)", "border:1px solid var(--text-primary)")}X spider</span><span>number: the spider</span><span title="Read after the corrections of its step so far that are not drawn">a, b, …: a measurement result, 0 for +1 and 1 for −1</span><span>not drawn: other results corrected on their own spider</span></div></div>
-      <div data-pane="circuit" class="card"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div class="bar3" data-k="circbar"><label>Size <input type="range" data-k="circzoom" min="25" max="150" step="5" value="100"></label></div>
+      <div data-low="circuit" class="card"><h2>Circuit <span class="muted" data-k="circhead"></span></h2><div class="bar3" data-k="circbar"><label>Size <input type="range" data-k="circzoom" min="25" max="150" step="5" value="100"></label></div>
         <div class="scroll"><div><canvas data-k="circuit" style="display:block;position:sticky;left:0" aria-label="Input circuit"></canvas></div></div>
         <div class="legend" data-k="circlegend"></div></div>
+      </div>
       </div>
       <div class="side">
         <div class="card" data-k="findings"></div>
@@ -2058,9 +2058,18 @@ function buildViews() {
         <div class="card"><h2>Instructions <span class="muted" data-k="instrhead"></span></h2><div data-k="instr"></div></div>
       </div>`;
     main.appendChild(col);
-    const q = (k) => col.querySelector(`[data-k="${k}"]`);
+    const box = document.createElement("div"); box.innerHTML = `<div data-k="blendbox"><div class="bar3">
+
+          <label>Size <select data-k="blendsize"></select></label>
+          <label data-k="blendpace" hidden>Each step <select data-k="blendspeed"><option value="0.5">½ s</option><option value="1" selected>1 s</option><option value="2">2 s</option></select></label>
+          <label>Quality <select data-k="blendquality"><option value="16">Draft</option><option value="64" selected>Good</option><option value="256">Best</option></select></label>
+          <button data-k="blendrun" hidden>Render</button><button data-k="blendstop" hidden>Cancel</button>
+          <button data-k="blendsave" title="A Python script that makes this: blender --background --python FILE">Save script</button>
+          <span class="muted" data-k="blendinfo" role="status"></span></div>
+          <div data-k="blendout" class="blend-out"><img data-k="blendimg" alt="The volume rendered with Blender" hidden><video data-k="blendvid" aria-label="The volume built up step by step" controls loop muted playsinline hidden></video><div class="bar3"><a data-k="blendpng">Save picture</a><a data-k="blendfile">Save .blend</a></div></div></div>`;
+    const q = (k) => col.querySelector(`[data-k="${k}"]`) ?? box.querySelector(`[data-k="${k}"]`);
     const view = { ri, col, stepTable: q("steptable"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
-    for (const k of ["circuit", "circbar", "circzoom", "circhead", "circlegend", "sthead", "board", "diagram", "zxzoom", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "steps", "stepszoom", "stepswires", "stepsinfo", "v3", "v3head", "v3legend", "fromnum", "tonum", "from", "to", "span", "follow", "focus", "ghost", "reset", "blend", "blendbox", "blendkind", "blendpace", "blendspeed", "blendvid", "blendsize", "blendquality", "blendrun", "blendstop", "blendsave", "blendinfo", "blendout", "blendimg", "blendpng", "blendfile"]) view[k] = q(k);
+    for (const k of ["fromnum", "tonum", "from", "to", "span", "whole", "timebar", "info", "pair", "time", "grip", "low", "circuit", "circbar", "circzoom", "circhead", "circlegend", "sthead", "board", "diagram", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "steps", "stepszoom", "stepswires", "stepsinfo", "v3", "v3head", "v3legend", "reset", "blendbox", "blendpace", "blendspeed", "blendvid", "blendsize", "blendquality", "blendrun", "blendstop", "blendsave", "blendinfo", "blendout", "blendimg", "blendpng", "blendfile"]) view[k] = q(k);
     views.push(view);
     wireView(r, view);
     wire3d(r, view);
@@ -2069,27 +2078,34 @@ function buildViews() {
 }
 
 function wireView(r, view) {
-  const pick = (t, spider) => { S.tile = t != null ? { run: view.ri, t } : null; S.spider = spider; render(); };
-  view.board.addEventListener("mousemove", (e) => { const h = boardHit(r, view, e); showTip(e, h ? boardTip(r, h) : portTip(view, e)); $("foot-tile").textContent = h ? tileName(r, h) : ""; });
-  view.board.addEventListener("mouseleave", () => { hideTip(); $("foot-tile").textContent = ""; });
-  view.board.addEventListener("click", (e) => { const h = boardHit(r, view, e); if (h) pick(h.t, h.spider); });
-  view.zxzoom.addEventListener("input", render);
-  view.diagram.closest(".zx-box").addEventListener("scroll", () => { if (S.tab === "diagram" && r.zx) drawDiagram(r, view); });
-  const over = (v) => { if (v !== view.zxover) { view.zxover = v; drawDiagram(r, view); } };
-  view.diagram.addEventListener("mousemove", (e) => { const v = diagramHit(r, view, e); over(v); showTip(e, v != null ? spiderTip(r, v) : null); });
-  view.diagram.addEventListener("mouseleave", () => { hideTip(); over(null); });
-  view.diagram.addEventListener("click", (e) => { S.tile = null; S.spider = diagramHit(r, view, e); render(); });
+  const pick = (t, spider, merge = null) => { S.tile = t != null ? { run: view.ri, t, merge, step: S.step } : null; S.spider = spider; S.wire = null; render(); };
+  view.board.addEventListener("click", (e) => { const h = boardHit(r, view, e); if (h) pick(h.t, h.spider, h.merge); });
+  view.diagram.closest(".zx-box").addEventListener("scroll", () => { if (r.zx) drawDiagram(r, view); });
+  view.diagram.addEventListener("click", (e) => { const h = diagramHit(r, view, e); choose(r, h.v, h.w); });
+  // A click on a step's number goes to it; a drag along them is the 3D window.
+  let from = null;
+  view.time.addEventListener("pointerdown", (e) => { const { s } = timeHit(r, view, e); if (s) { from = { s, moved: false }; view.time.setPointerCapture(e.pointerId); } });
+  view.time.addEventListener("pointermove", (e) => { if (!from) return; const q = view.time.getBoundingClientRect(), s = timeHit(r, view, { clientX: e.clientX, clientY: q.bottom - 2 }).s; if (s !== from.s) from.moved = true; if (from.moved) setSlice(r, view, from.s, s); });
+  view.time.addEventListener("pointercancel", () => { from = null; });
+  view.time.addEventListener("pointerup", (e) => { const was = from; from = null; if (was) { if (!was.moved) { S.step = was.s; render(); } } else choose(r, timeHit(r, view, e).v); });
+  view.time.parentElement.parentElement.addEventListener("scroll", () => drawTime(r, view));
+  view.info.addEventListener("click", (e) => { const b = e.target.closest("[data-window]"); if (b) setSlice(r, view, ...b.dataset.window.split(",").map(Number)); });
+  view.timebar.addEventListener("pointerdown", (e) => { view.timebar.setPointerCapture(e.pointerId); view.pull = { y: e.clientY, h: view.time.clientHeight }; });
+  view.timebar.addEventListener("pointermove", (e) => { if (!view.pull) return; S.timeH = Math.max(70, Math.min(innerHeight * 0.65, view.pull.h + view.pull.y - e.clientY)); render(); });
+  for (const t of ["pointerup", "pointercancel"]) view.timebar.addEventListener(t, () => { view.pull = null; });
+  view.low.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { b.blur(); S.low = b.dataset.lowTab; render(); } });
+  view.grip.addEventListener("pointerdown", (e) => { view.grip.setPointerCapture(e.pointerId); view.sizing = true; });
+  view.grip.addEventListener("pointermove", (e) => { if (!view.sizing) return; const c = view.pair.getBoundingClientRect(); S.split = Math.max(0.2, Math.min(0.8, (e.clientX - c.left) / c.width)); render(); });
+  for (const t of ["pointerup", "pointercancel"]) view.grip.addEventListener(t, () => { view.sizing = false; });
   view.stepswires.addEventListener("change", render);
   view.stepszoom.addEventListener("input", render);
   view.steps.addEventListener("mousemove", (e) => { const h = stepsHit(e); showTip(e, h && (h.v ? h.v.map((id) => resultText(r, r.steps.L.byId.get(id))).join("\n") : spiderTip(r, h.s))); });
   view.steps.addEventListener("mouseleave", hideTip);
-  view.steps.addEventListener("click", (e) => { const h = stepsHit(e); S.tile = null; S.spider = h && h.s != null ? h.s : null; S.fix = h && h.v ? { run: view.ri, id: h.v[0] } : null; render(); });
+  view.steps.addEventListener("click", (e) => { const h = stepsHit(e); S.tile = null; S.wire = null; S.spider = h && h.s != null ? h.s : null; S.fix = h && h.v ? { run: view.ri, id: h.v[0] } : null; render(); });
   view.circuit.addEventListener("mousemove", (e) => { const gt = circuitHit(r, view, e); showTip(e, gt && `${gt.name}${gt.param ? "(" + gt.param + ")" : ""} on ${gt.qubits.map((q) => "q" + q).join(", ")}`); });
   view.circuit.addEventListener("mouseleave", hideTip);
   view.circzoom.addEventListener("input", render);
-  view.circuit.closest(".scroll").addEventListener("scroll", () => { if (S.tab === "circuit") drawCircuit(r, view); });
-  view.st.addEventListener("mousemove", (e) => { const h = spacetimeHit(r, view, e); showTip(e, h && (h.t != null && h.spider != null ? `step ${h.step}\n` + cellLabel(r, h.t, h.step) : `step ${h.step}`)); });
-  view.st.addEventListener("mouseleave", hideTip);
+  view.circuit.closest(".scroll").addEventListener("scroll", () => { if (S.low === "circuit") drawCircuit(r, view); });
   view.st.addEventListener("click", (e) => { const h = spacetimeHit(r, view, e); if (!h) return; S.step = h.step; if (h.t != null) pick(h.t, h.spider); else render(); });
   view.use.addEventListener("mousemove", (e) => { const s = useHit(view, e); showTip(e, s && `step ${s}\n${r.use[s]} of ${r.W * r.H} tiles`); });
   view.use.addEventListener("mouseleave", hideTip);
@@ -2102,7 +2118,7 @@ function wireView(r, view) {
     if (a.dataset.allfixes != null) S.allFixes = !S.allFixes;
     if (a.dataset.fix != null) S.fix = S.fix && S.fix.run === view.ri && S.fix.id === a.dataset.fix ? null : { run: view.ri, id: a.dataset.fix };
     if (a.dataset.step != null) S.step = +a.dataset.step;
-    if (a.dataset.spider != null) { S.spider = +a.dataset.spider; S.tile = null; }
+    if (a.dataset.spider != null) return choose(r, +a.dataset.spider);
     render();
   });
 }
@@ -2110,6 +2126,7 @@ function wireView(r, view) {
 function gotoFinding(ri, i) {
   const r = S.runs[ri], f = r.findings[i];
   S.fault = { run: ri, index: i };
+  S.tab = "board"; S.wire = null;
   if (f.at.spider != null) { S.spider = f.at.spider; S.step = Math.max(1, r.firstStep[f.at.spider] ?? 1); }
   render();
 }
@@ -2122,32 +2139,106 @@ function render() {
 function renderNow() {
   S.step = Math.max(0, Math.min(S.maxStep, S.step | 0));
   $("step-slider").max = S.maxStep; $("step-slider").value = S.step;
-  $("step-num").max = S.maxStep; $("step-num").value = S.step;
   cssSeen.clear();
-  $("step-num").value = Math.min(S.step, S.maxStep - 1);
+  $("step-num").max = S.maxStep; $("step-num").value = Math.min(S.step, S.maxStep - 1);
   $("step-of").textContent = !S.runs.length ? "" : `of ${S.maxStep - 1}${S.step === 0 ? ", start" : S.step === S.maxStep ? ", end" : ""}`;
-  $("sel-info").textContent = S.spider != null ? `Spider ${S.spider} selected` : "";
+  $("sel-info").textContent = S.wire != null ? "Wire selected" : S.spider != null ? `Spider ${S.spider} selected` : "";
   document.querySelectorAll("#tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === S.tab); b.setAttribute("aria-selected", b.dataset.tab === S.tab); });
+  const out = S.tab === "export" && S.runs.length > 0;
+  $("main").hidden = out; $("tex").hidden = !out; $("stepper").style.display = out ? "none" : "contents";
+  if (out) return;
   S.runs.forEach((r, i) => {
     const v = views[i];
     if (!v) return;
-    v.col.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== S.tab; });
+    v.col.querySelectorAll("[data-page]").forEach((p) => { p.hidden = p.dataset.page !== S.tab; });
+    v.col.classList.toggle("wide", S.tab === "model");
+    // Only the open page is drawn.
+    if (S.tab === "model") { v.pair.style.setProperty("--split", S.split * 100 + "%"); drawInfo(r, v); drawTime(r, v); drawDiagram(r, v); draw3d(r, v); return; }
     v.bstep.textContent = `${S.step === 0 ? "Inputs · " : ended(r) ? "End state · " : ""}${r.W} × ${r.H} tiles`;
-    drawFindings(r, v); drawStepTable(r, v); drawInstructions(r, v); drawCorrections(r, v); drawSelection(r, v);
-    // Only the open tab is drawn.
-    if (S.tab === "board") { drawBoard(r, v); drawSpacetime(r, v); drawUse(r, v); }
-    if (S.tab === "v3") draw3d(r, v);
-    if (S.tab === "diagram") drawDiagram(r, v);
-    if (S.tab === "steps") drawSteps(r, v);
-    if (S.tab === "circuit") drawCircuit(r, v);
+    drawFindings(r, v); drawStepTable(r, v); drawInstructions(r, v); drawCorrections(r, v); drawSelection(r, v); drawBoard(r, v);
+    v.col.querySelectorAll("[data-low]").forEach((p) => { p.hidden = p.dataset.low !== S.low; });
+    v.low.querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.lowTab === S.low); b.setAttribute("aria-pressed", b.dataset.lowTab === S.low); });
+    if (S.low === "time") { drawSpacetime(r, v); drawUse(r, v); }
+    if (S.low === "steps") drawSteps(r, v);
+    if (S.low === "circuit") drawCircuit(r, v);
   });
+}
+// Select a spider or a wire, or neither.
+function choose(r, v, w) {
+  S.spider = v ?? null; S.wire = w ?? null; S.tile = null;
+  render();
+}
+// Where each wire's merge is: its two cells and its step.
+function wireSpots(r) {
+  if (!r.spots) { r.spots = []; for (const e of r.sch.wires) r.spots[e.wire] = { a: e.a, b: e.b, step: Math.max(e.a[2], e.b[2]) }; }
+  return r.spots;
+}
+// The spiders a spider has a wire to, each with that wire.
+const kinOf = (r, v) => r.wires.map(([a, b], i) => (a === v ? { v: b, i } : b === v ? { v: a, i } : null)).filter(Boolean);
+function drawInfo(r, view) {
+  const chip = (n) => `<button data-spider="${n.v}">${n.v}</button>`;
+  let t;
+  if (S.wire != null) {
+    const [a, b, had] = r.wires[S.wire], at = wireSpots(r)[S.wire];
+    t = `<b>${had ? "Hadamard wire" : "Wire"}</b><span class="chips">${chip({ v: a })}${chip({ v: b })}</span><span>merged at step ${at.step}</span><span class="muted">between tiles (${at.a[0]}, ${at.a[1]}) and (${at.b[0]}, ${at.b[1]})</span>`;
+  } else if (S.spider != null && S.spider < r.n) {
+    const v = S.spider, a = r.firstStep[v], z = r.lastStep[v], ph = phaseText(r.k[v]);
+    t = `<b>Spider ${v}</b><span>${ph ? "phase " + ph : "no phase"}</span><span>${a === z ? "step " + a : `steps ${a}–${z}`}</span><span>${r.cellsOf[v]} blocks</span><span class="chips"><span class="muted">merges with</span> ${kinOf(r, v).map(chip).join("")}</span>`;
+  } else t = `<b>${escapeHtml(r.name)}</b><span>${r.n} spiders</span><span>${r.N} steps</span><span>volume ${r.sch.volume}</span><span class="muted">Click a spider, a wire or a block to see it in every view.</span>`;
+  const at = selectedSteps(r);
+  if (at) t += `<button data-window="${at.join()}">Zoom 3D to ${at[0] === at[1] ? `step ${at[0]}` : `steps ${at.join("–")}`}</button>`;
+  if (view.info.innerHTML !== t) view.info.innerHTML = t;
+}
+// The steps of what is selected.
+function selectedSteps(r) {
+  const on = S.wire != null ? r.wires[S.wire].slice(0, 2) : S.spider != null && S.spider < r.n ? [S.spider] : [];
+  return on.length ? [Math.min(...on.map((v) => r.firstStep[v])), Math.max(...on.map((v) => r.lastStep[v]))] : null;
+}
+// A row for each spider, by its first step. The steps' numbers stay in sight
+// below, and what the 3D window leaves out is grey.
+function drawTime(r, view) {
+  r.lines ??= [...Array(r.n).keys()].filter((v) => r.firstStep[v] != null).sort((a, b) => r.firstStep[a] - r.firstStep[b] || r.lastStep[a] - r.lastStep[b] || a - b);
+  r.lineOf ??= new Map(r.lines.map((v, i) => [v, i]));
+  const cv = view.time, room = cv.parentElement, box = room.parentElement, rowH = 16, foot = 20, all = r.lines.length * rowH;
+  box.style.height = Math.min(all + foot, S.timeH) + "px"; room.style.height = all + foot + "px";
+  const W = S.wire != null ? r.wires[S.wire] : null, on = W ? W.slice(0, 2) : S.spider != null && S.spider < r.n ? [S.spider] : [];
+  // What was just selected is brought into sight.
+  const pick = on.join();
+  if (pick !== view.timePick) { view.timePick = pick; if (on.length) { const ys = on.map((v) => r.lineOf.get(v) * rowH), lo = Math.min(...ys), hi = Math.max(...ys) + rowH, high = box.clientHeight - foot; if (lo < box.scrollTop || hi > box.scrollTop + high) box.scrollTop = hi - lo > high ? lo : (lo + hi - high) / 2; } }
+  const w = box.clientWidth, h = box.clientHeight, sy = box.scrollTop, end = h - foot, left = 40, sx = (w - left - 8) / r.N, g = setupCanvas(cv, w, h);
+  const X = (s) => left + (s - 1) * sx, Y = (v) => r.lineOf.get(v) * rowH - sy, links = W ? [{ i: S.wire }] : on.length ? kinOf(r, on[0]) : [], kin = new Set(links.map((k) => k.v)), text = css("--text-primary"), muted = css("--text-secondary"), rule = css("--border");
+  view.timeGeo = { rowH, sx, left, end, sy };
+  g.save(); g.beginPath(); g.rect(0, 0, w, end); g.clip();
+  g.textBaseline = "middle"; g.textAlign = "right"; g.fillStyle = rule;
+  for (let s = 1; s <= r.N + 1; s++) g.fillRect(Math.round(X(s)), 0, 1, end);
+  if (S.step >= 1 && !ended(r)) { g.fillStyle = css("--accent"); g.globalAlpha = 0.12; g.fillRect(X(S.step), 0, sx, end); g.globalAlpha = 1; }
+  for (const v of r.lines) {
+    const y = Y(v), mine = on.includes(v); if (y > end || y < -rowH) continue;
+    g.fillStyle = rule; g.fillRect(left, y + rowH - 0.5, w - left - 8, 0.5);
+    g.globalAlpha = !on.length || mine || kin.has(v) ? 1 : 0.35;
+    g.font = `${mine ? "700" : "500"} 11px Inter, system-ui, sans-serif`; g.fillStyle = mine ? css("--select") : text; g.fillText(v, left - 8, y + rowH / 2);
+    roundRect(g, X(r.firstStep[v]) + 1.5, y + 2.5, (r.lastStep[v] - r.firstStep[v] + 1) * sx - 3, rowH - 5, 4); g.fillStyle = "#ccffcc"; g.fill(); g.strokeStyle = mine ? css("--select") : "#7fb98a"; g.lineWidth = mine ? 2.2 : 1; g.stroke();
+  }
+  // The merges of what is selected.
+  g.globalAlpha = 1; g.strokeStyle = g.fillStyle = css("--zx-h"); g.lineWidth = 2;
+  links.forEach(({ i }, k) => { const [a, b] = r.wires[i], x = X(wireSpots(r)[i].step) + sx * (0.2 + 0.6 * ((k + 0.5) / links.length)), y0 = Y(a) + rowH / 2, y1 = Y(b) + rowH / 2; g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke(); for (const y of [y0, y1]) { g.beginPath(); g.arc(x, y, 3, 0, 2 * Math.PI); g.fill(); } });
+  const [t0, t1] = view.slice; g.fillStyle = css("--surface-0"); g.globalAlpha = 0.55; g.fillRect(left, 0, X(t0) - left, end); g.fillRect(X(t1 + 1), 0, w - X(t1 + 1), end);
+  g.restore();
+  g.fillStyle = rule; g.fillRect(0, end, w, 1); g.font = "10px Inter, system-ui, sans-serif"; g.textBaseline = "middle"; g.fillStyle = muted; g.textAlign = "right"; g.fillText("step", left - 8, end + 11); g.textAlign = "center";
+  const each = [1, 2, 5, 10, 20, 50].find((k) => k * sx > 22) || 100;
+  for (let s = 1; s <= r.N; s++) if (s === 1 || s % each === 0) { g.globalAlpha = s < t0 || s > t1 ? 0.4 : 1; g.fillText(s, X(s) + sx / 2, end + 11); }
+  g.globalAlpha = 1; g.fillStyle = css("--accent"); if (t0 > 1 || t1 < r.N) g.fillRect(X(t0), end, X(t1 + 1) - X(t0), 2.5);
+}
+// A spider's row, or a step's number under them.
+function timeHit(r, view, e) {
+  const q = view.time.getBoundingClientRect(), y = e.clientY - q.top, G = view.timeGeo, s = Math.max(1, Math.min(r.N, Math.floor((e.clientX - q.left - G.left) / G.sx) + 1));
+  return y >= G.end ? { s, v: null } : { s: null, v: r.lines[Math.floor((y + G.sy) / G.rowH)] ?? null };
 }
 
 function setRuns(list) {
   S.runs = list.map((x) => buildRun(x.name, x.schedule, x.findings ?? null));
   S.maxStep = Math.max(1, ...S.runs.map((r) => r.N)) + 1;
-  S.step = 0; S.spider = null; S.tile = null; S.fault = null; S.fix = null;
-  $("export").disabled = $("tex-open").disabled = false;
+  S.step = S.maxStep - 1; S.spider = null; S.wire = null; S.tile = null; S.fault = null; S.fix = null; // the whole volume
   $("foot-left").textContent = S.runs.map((r) => r.name).join("  vs  ");
   buildViews();
   const ri = S.runs.findIndex((r) => r.findings && r.findings.length);
@@ -2189,7 +2280,7 @@ try { if (parent !== window && parent.latticeOpen) host = parent; } catch { /* a
 document.documentElement.classList.toggle("embed", !!host);
 const keep = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* not kept */ } } };
 const tabs = [...document.querySelectorAll("#tabs button")].map((b) => b.dataset.tab);
-const showTab = (t) => { S.tab = t; if (host) keep.set("lattice-tab", t); render(); };
+const showTab = (t) => { S.tab = t; if (host) keep.set("lattice-tab", t); if (t === "export") openExport(); render(); };
 if (host && tabs.includes(keep.get("lattice-tab"))) S.tab = keep.get("lattice-tab");
 $("tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) { b.blur(); showTab(b.dataset.tab); } };
 $("open-btn").onclick = () => (host ? host.latticeOpen() : $("file").click());
@@ -2203,12 +2294,12 @@ $("export").onclick = () => {
 };
 $("file").onchange = (e) => loadFiles(e.target.files);
 document.addEventListener("keydown", (e) => {
-  if ($("tex").open) return;
+  if (S.tab === "export") return;
   if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
   const k = e.key;
   if (k === "ArrowRight") S.step++; else if (k === "ArrowLeft") S.step--;
   else if (k === "Home") S.step = 0; else if (k === "End") S.step = S.maxStep;
-  else if (k === "Escape") { S.fix = null; S.spider = null; S.tile = null; S.fault = null; }
+  else if (k === "Escape") { S.fix = null; S.spider = null; S.wire = null; S.tile = null; S.fault = null; }
   else if (k === " ") { togglePlay(); } else return;
   e.preventDefault(); render();
 });
@@ -2221,7 +2312,7 @@ addEventListener("drop", (e) => { e.preventDefault(); $("drop").style.display = 
 // The circuit, the ZX diagram, the board, the steps and the results as LaTeX
 // figures, laid out as on the screen. The circuit is quantikz, the ZX diagram
 // nodes and wires by name and the board the words of latticeboard.sty, to change
-// by hand; the steps are what their tab draws, as TikZ paths. Colours are by
+// by hand; the steps are what their view draws, as TikZ paths. Colours are by
 // name, and the document's own \definecolor of a name comes before the figure's.
 const TEX_NAMES = {
   "--zx-h": "zxhadamard", "--zx-z": "zxgreen", "--zx-x": "zxred", "--h-box": "zxyellow", "--corr": "zxclassical", "--text-primary": "latticetext", "--text-secondary": "latticemuted",
@@ -2397,7 +2488,7 @@ function texPaths(tiles, joined, W) {
   return pieces;
 }
 
-// Steps: the picture of the Steps tab from step `from` to step `to`.
+// Steps: the picture of the Steps view from step `from` to step `to`.
 function texSteps(F, r, from, to, classical) {
   const { D, L, svg, error } = stepsOf(r);
   if (error) throw new Error(`This schedule cannot be drawn step by step: ${error}.`);
@@ -2476,74 +2567,93 @@ function texOf(what, runs, o) {
   return { text: text.join("\n") + "\n", paths: F.paths, plain: !!F.plain };
 }
 
-// The panel. Past this many shapes a figure is slow to compile and to read.
+// The export page. A figure is compiled as soon as it is chosen or changed.
+// Past this many shapes it is slow to compile and to read, and waits to be asked.
 const TEX_MANY = 4000;
+let openExport = () => {};
 {
   const box = $("tex"), q = (k) => box.querySelector(`[data-t="${k}"]`), num = (k, lo, hi) => { const v = Math.max(lo, Math.min(hi, Math.round(+q(k).value) || lo)); q(k).value = v; return v; };
-  const KINDS = ["circuit", "diagram", "board", "steps", "table"];
-  let program = null, asked = false, made = null;
+  let kind = "diagram", program = null, asked = false, made = null, due = 0, going = false, again = false;
   const api = () => host && host.latticeApi, say = (t, bad = false) => { q("info").textContent = t; q("info").classList.toggle("bad", bad); };
   const options = (whole) => {
-    const what = q("what").value, run = +q("run").value || 0, r = S.runs[run], low = what === "steps" ? 1 : 0, high = what === "steps" ? r.N : r.N + 1;
+    const what = kind, run = +q("run").value || 0, r = S.runs[run], low = what === "steps" ? 1 : 0, high = what === "steps" ? r.N : r.N + 1;
     const from = num("from", low, high), to = num("to", from, high);
     return [what, S.runs, { run, whole, grey: q("grey").checked, width: +q("width").value, from, to, per: num("per", 1, 200), classical: q("classical").checked }];
   };
+  // Without a PDF, why there is none.
+  const none = (t) => { q("none").textContent = t; q("pdf").hidden = q("savepdf").hidden = true; q("paper").classList.remove("busy"); };
   const make = () => {
-    q("pdf").hidden = true; q("savepdf").hidden = true; made = null;
+    clearTimeout(due); made = null; q("make").hidden = true;
+    let paths = 0;
     try {
-      const { text, paths, plain } = texOf(...options(q("whole").value === "1")); q("code").value = text;
-      say(paths > TEX_MANY ? `${paths.toLocaleString()} shapes: slow to compile, and it may be too much for LaTeX. ${["board", "steps"].includes(q("what").value) ? "Choose fewer steps." : ""}` : plain ? "A large circuit: plain TikZ, as quantikz would take minutes." : q("what").value === "board" ? "Needs latticeboard.sty beside your .tex file." : "", paths > TEX_MANY);
-    } catch (e) { q("code").value = ""; say(e.message, true); }
-    for (const k of ["copy", "save", "make"]) q(k).disabled = !q("code").value;
+      const x = texOf(...options(q("whole").value === "1")); paths = x.paths; q("code").value = x.text;
+      say(x.plain ? "A large circuit: plain TikZ, as quantikz would take minutes." : "");
+    } catch (e) { q("code").value = ""; say(""); none(e.message); }
+    for (const k of ["copy", "save"]) q(k).disabled = !q("code").value;
+    if (!q("code").value) return;
+    if (!program) return none(api() ? "LaTeX is not installed on this computer, so there is no preview. The code is ready to copy or save." : "The preview needs weave serve on a computer with LaTeX. The code is ready to copy or save.");
+    if (paths > TEX_MANY) { q("make").hidden = false; return none(`${paths.toLocaleString()} shapes: slow to compile, and it may be too much for LaTeX.${["board", "steps"].includes(kind) ? " Choose fewer steps." : ""}`); }
+    q("paper").classList.add("busy"); if (q("pdf").hidden) q("none").textContent = "Compiling…";
+    due = setTimeout(compile, 250);
   };
-  // The settings that this kind of figure has, as they start.
-  const kind = () => {
-    const what = q("what").value, r = S.runs[+q("run").value || 0];
-    for (const el of box.querySelectorAll("[data-for]")) el.hidden = !el.dataset.for.split(" ").includes(what);
-    q("runs").hidden = S.runs.length < 2 || what === "table";
-    if (what === "board") { q("from").value = q("to").value = Math.min(S.step, r.N + 1); q("per").value = 3; }
-    if (what === "steps") { const a = Math.max(1, Math.min(S.step || 1, r.N - 2)); q("from").value = r.N <= 4 ? 1 : a; q("to").value = r.N <= 4 ? r.N : a + 2; }
-    if (what === "circuit") q("per").value = 24;
-    make();
+  // One at a time: a change while it compiles is compiled after it.
+  const compile = async () => {
+    if (going) { again = true; return; }
+    going = true; again = false; q("make").hidden = true; q("paper").classList.add("busy"); say("Compiling…"); if (q("pdf").hidden) q("none").textContent = "Compiling…";
+    const mine = (made = {}), name = file("pdf");
+    try {
+      const { pdf, seconds } = await api()("tex", { text: texOf(...options(true)).text });
+      if (made === mine) {
+        q("pdf").src = `/tex/${pdf}.pdf#toolbar=0&navpanes=0&view=Fit`; q("pdf").hidden = false; q("none").textContent = ""; q("paper").classList.remove("busy");
+        q("savepdf").href = `/tex/${pdf}.pdf?save`; q("savepdf").download = name; q("savepdf").hidden = false; say(`Compiled in ${seconds.toFixed(1)} s`);
+      }
+    } catch (e) { if (made === mine) { say(""); none(e.message); } }
+    finally { going = false; if (again) compile(); }
   };
-  $("tex-open").onclick = async () => {
+  // The settings that this kind has, as they start.
+  const pick = (k) => {
+    kind = k; clearTimeout(due); made = null;
+    const r = S.runs[+q("run").value || 0], tex = ["diagram", "circuit", "board", "steps", "table"].includes(k), volume = k === "picture" || k === "film";
+    for (const b of box.querySelectorAll("[data-kind]")) b.setAttribute("aria-pressed", b.dataset.kind === k);
+    q("latex").hidden = !tex; q("volume").hidden = !volume; q("file").hidden = k !== "file";
+    if (k === "file") q("fileinfo").textContent = `${S.runs.map((r) => r.name).join(" and ")}: the schedule as a file that Open reads again.`;
+    if (volume) { q("volume").replaceChildren(...views.map((v) => v.blendbox)); S.runs.forEach((r, i) => views[i].askBlender(k === "film")); }
+    if (!tex) return;
+    for (const el of box.querySelectorAll("[data-for]")) el.hidden = !el.dataset.for.split(" ").includes(k);
+    q("runs").hidden = S.runs.length < 2 || k === "table";
+    if (k === "board") { q("from").value = q("to").value = Math.min(S.step, r.N + 1); q("per").value = 3; }
+    if (k === "steps") { const a = Math.max(1, Math.min(S.step || 1, r.N - 2)); q("from").value = r.N <= 4 ? 1 : a; q("to").value = r.N <= 4 ? r.N : a + 2; }
+    if (k === "circuit") q("per").value = 24;
+    q("pdf").hidden = true; make();
+  };
+  openExport = async () => {
     if (!S.runs.length) return;
-    q("run").innerHTML = S.runs.map((r, i) => `<option value="${i}">${escapeHtml(r.name)}</option>`).join("");
-    q("what").value = KINDS.includes(S.tab) ? S.tab : "table";
     if (S.playing) togglePlay();
-    box.showModal(); kind();
+    q("run").innerHTML = S.runs.map((r, i) => `<option value="${i}">${escapeHtml(r.name)}</option>`).join("");
     if (!asked && api()) { asked = true; try { program = (await api()("latex")).program; } catch { asked = false; } }
-    q("make").hidden = !program;
+    pick(kind);
   };
-  q("close").onclick = () => box.close();
-  q("what").onchange = q("run").onchange = kind;
+  box.querySelector(".kinds").onclick = (e) => { const b = e.target.closest("[data-kind]"); if (b) pick(b.dataset.kind); };
+  q("run").onchange = () => pick(kind);
   for (const k of ["from", "to", "per", "width", "whole", "grey", "classical"]) q(k).onchange = make;
+  q("codeon").onchange = () => q("show").classList.toggle("code", q("codeon").checked);
+  q("make").onclick = compile;
   q("copy").onclick = async () => {
     try { await navigator.clipboard.writeText(q("code").value); } catch { q("code").select(); document.execCommand("copy"); }
     say("Copied");
   };
-  const file = (ext) => `${S.runs[+q("run").value || 0].name.replace(/[^\w.-]+/g, "_")}.${{ diagram: "zx", table: "results" }[q("what").value] ?? q("what").value}.${ext}`;
+  const file = (ext) => `${S.runs[+q("run").value || 0].name.replace(/[^\w.-]+/g, "_")}.${{ diagram: "zx", table: "results" }[kind] ?? kind}.${ext}`;
   const save = (text, type, name) => {
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   };
   q("save").onclick = () => save(q("code").value, "application/x-tex", file("tex"));
   q("package").onclick = () => save($("board-package").textContent, "application/x-tex", "latticeboard.sty");
-  // The document made by itself, whichever of the two is shown.
-  q("make").onclick = async () => {
-    q("make").disabled = true; say("Compiling…"); const mine = (made = {});
-    try {
-      const { pdf, seconds } = await api()("tex", { text: texOf(...options(true)).text });
-      if (made !== mine) return;
-      q("pdf").src = `/tex/${pdf}.pdf`; q("pdf").hidden = false; q("savepdf").href = `/tex/${pdf}.pdf?save`; q("savepdf").download = file("pdf"); q("savepdf").hidden = false; say(`Compiled in ${seconds.toFixed(1)} s`);
-    } catch (e) { if (made === mine) say(e.message, true); }
-    finally { q("make").disabled = !q("code").value; }
-  };
 }
 
 // Embedded data from `weave viz`.
 const embedded = JSON.parse($("lattice-data").textContent);
-if (embedded && embedded.runs && embedded.runs.length) setRuns(embedded.runs); else render();
+if (embedded && embedded.runs && embedded.runs.length) { setRuns(embedded.runs); if (S.tab === "export") openExport(); } else render();
 window.__lattice = { S, views, render: renderNow, gotoFinding, showTab, blenderScene, blenderText, texOf };
 </script>
 </body>

@@ -1,4 +1,4 @@
-"""Pictures of a volume made with Blender, for the GUI's 3D tab: finds the
+"""Pictures of a volume made with Blender, for the GUI's 3D view: finds the
 program, and runs the scene script (``viz/blender_volume.py``) in it."""
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def checked(scene: object) -> dict:
         film = scene.get("animation")  # type: ignore[attr-defined]
         steps, seconds = (int(film["steps"]), float(film["seconds"])) if film else (1, 1.0)
     except (KeyError, TypeError, ValueError):
-        raise ValueError("not a scene of the 3D tab") from None
+        raise ValueError("not a scene of the 3D view") from None
     if not 16 <= pixels <= MOST_PIXELS or not 1 <= samples <= MOST_SAMPLES:
         raise ValueError(f"a picture has 16 to {MOST_PIXELS} pixels and 1 to {MOST_SAMPLES} samples")
     if not 1 <= steps <= MOST_STEPS or not 0.1 <= seconds <= 10:

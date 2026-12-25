@@ -336,7 +336,7 @@ class App:
         return {"program": self.renders.program}
 
     def render(self, a: dict) -> dict:
-        """Start a picture of the 3D tab's ``scene``; ``rendering`` follows it
+        """Start a picture of the 3D view's ``scene``; ``rendering`` follows it
         and ``stop_render`` stops it."""
         return {"render": self.renders.start(a.get("scene"))}
 
