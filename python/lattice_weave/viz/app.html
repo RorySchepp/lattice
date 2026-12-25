@@ -158,6 +158,8 @@ const host = window.weaveHost ?? {
   paths: true,
 };
 const api = (what, args = {}) => host.api(what, args);
+// The viewer asks the local server to render with Blender; the web page has none.
+window.latticeApi = host.paths ? api : null;
 let statusTimer = 0;
 function status(msg, err = false, sticky = false) {
   const el = $("status");

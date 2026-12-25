@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from . import blender, latex
 from . import models as model_files
 from .pages import layers_page, page
 
@@ -78,7 +79,8 @@ class _NoJob(Job):
 
 
 class App:
-    def __init__(self, fixtures: Path | None, model: str | None = None, models: str | Path | None = None):
+    def __init__(self, fixtures: Path | None, model: str | None = None, models: str | Path | None = None,
+                 blender_path: str | None = None):
         self.fixtures = fixtures
         self.models = Path(models).expanduser().resolve() if models else model_files.FOLDER
         self.model = model_files.default(model, self.models)
@@ -87,6 +89,8 @@ class App:
         self.diagrams: list[dict] = []   # {id, name, text, json}
         self.runs: list[dict] = []       # {id, name, file, check, circuit, info}
         self.jobs: dict[int, Job] = {}
+        self.renders = blender.Renders(blender.find(blender_path))
+        self.figures = latex.Figures()
 
     # ------------------------------------------------------------ state
     @staticmethod
@@ -326,6 +330,33 @@ class App:
             self.runs = [r for r in self.runs if r["id"] != int(a["run"])]
         return self.state(a)
 
+    # ------------------------------------------------------------ Blender
+    def blender(self, a: dict) -> dict:
+        """The Blender program that ``render`` runs, if there is one."""
+        return {"program": self.renders.program}
+
+    def render(self, a: dict) -> dict:
+        """Start a picture of the 3D tab's ``scene``; ``rendering`` follows it
+        and ``stop_render`` stops it."""
+        return {"render": self.renders.start(a.get("scene"))}
+
+    def rendering(self, a: dict) -> dict:
+        return self.renders.get(a.get("render")).view()
+
+    def stop_render(self, a: dict) -> dict:
+        r = self.renders.get(a.get("render"))
+        r.stop()
+        return r.view()
+
+    # ------------------------------------------------------------ LaTeX
+    def latex(self, a: dict) -> dict:
+        """The LaTeX program that ``tex`` runs, if there is one."""
+        return {"program": self.figures.program}
+
+    def tex(self, a: dict) -> dict:
+        """The PDF of a whole LaTeX document, the viewer's ``text``."""
+        return self.figures.make(a.get("text"))
+
     # ------------------------------------------------------------ pages
     def view(self, q: dict) -> str:
         ids = [int(x) for x in q.get("runs", [""])[0].split(",") if x.strip().isdigit()]
@@ -351,7 +382,8 @@ class App:
         raise ApiError("bad download")
 
 
-API = {"state", "fixture", "diagram", "compile", "run", "open", "check", "delete", "start", "progress"}
+API = {"state", "fixture", "diagram", "compile", "run", "open", "check", "delete", "start", "progress",
+       "blender", "render", "rendering", "stop_render", "latex", "tex"}
 
 
 def answer(app: App, what: str, args: dict) -> dict:
@@ -379,8 +411,8 @@ def handler(app: App):
         def log_message(self, *args: Any) -> None:
             pass
 
-        def send(self, code: int, body: str, mime: str, extra: dict | None = None) -> None:
-            data = body.encode()
+        def send(self, code: int, body: str | bytes, mime: str, extra: dict | None = None) -> None:
+            data = body if isinstance(body, bytes) else body.encode()
             self.send_response(code)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(data)))
@@ -408,6 +440,14 @@ def handler(app: App):
                 elif u.path.startswith("/download/"):
                     name, text, mime = app.download(u.path[len("/download/"):])
                     self.send(200, text, mime, {"Content-Disposition": f'attachment; filename="{name}"'})
+                elif u.path.startswith("/render/"):
+                    name, data, mime = app.renders.file(u.path[len("/render/"):])
+                    how = "attachment" if u.query == "save" else "inline"
+                    self.send(200, data, mime, {"Content-Disposition": f'{how}; filename="{name}"'})
+                elif u.path.startswith("/tex/"):
+                    how = "attachment" if u.query == "save" else "inline"
+                    self.send(200, app.figures.file(u.path[len("/tex/"):]), "application/pdf",
+                              {"Content-Disposition": f'{how}; filename="figure.pdf"'})
                 elif u.path.startswith("/api/"):
                     self.api(u.path[5:], {})
                 else:
@@ -439,9 +479,9 @@ def handler(app: App):
 
 
 def serve(port: int = 8765, examples: str | None = None, open_browser: bool = False,
-          model: str | None = None, models: str | None = None) -> None:
+          model: str | None = None, models: str | None = None, blender_path: str | None = None) -> None:
     fixtures = Path(examples) if examples else (REPO_FIXTURES if REPO_FIXTURES.is_dir() else None)
-    app = App(fixtures, model, models)
+    app = App(fixtures, model, models, blender_path)
     srv = ThreadingHTTPServer(("127.0.0.1", port), handler(app))
     url = f"http://127.0.0.1:{port}/"
     print(f"GUI at {url}  (Ctrl-C to stop)")
@@ -450,6 +490,7 @@ def serve(port: int = 8765, examples: str | None = None, open_browser: bool = Fa
     print(f"  models folder: {app.models}")
     if app.model:
         print(f"  board network: {app.model}" + ("" if Path(app.model).is_file() else "  (not found)"))
+    print(f"  Blender: {app.renders.program or 'not found (--blender PATH)'}")
     if open_browser:
         webbrowser.open(url)
     try:

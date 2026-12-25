@@ -18,7 +18,6 @@
   --b-board: #eef0f1; --b-grid: #cfd3d6; --b-patch: #e6cf8f; --b-brief: #eadfcf; --b-merge: #6fa9cf;
   --b-magic: #fdf0cc; --b-ink: #16161a; --b-dead: #a9adb3;
   /* roles in 3D */
-  --r-t: #dd7a40; --r-s: #1fab8e;
   --zx-h: #2f80ed; --h-box: #ffd84d; --v-z: #8fb8e8; --v-x: #ee9a90; --zx-z: #c5e8c3; --zx-x: #f6bdb8; --use: #8fa9cc;
   --select: #c62f2f; --fault: #c2410c; --corr: #b0207a; --closed: #a7abb2; --open: #2459a6; --good: #2e9e6b;
 }
@@ -74,7 +73,12 @@ main { display: grid; min-height: 0; min-width: 0; }
 .ends input::-webkit-slider-runnable-track { background: none; } .ends input::-moz-range-track { background: none; }
 .ends input::-webkit-slider-thumb { -webkit-appearance: none; pointer-events: auto; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface-1); cursor: ew-resize; }
 .ends input::-moz-range-thumb { pointer-events: auto; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface-1); cursor: ew-resize; }
+#tex { width: min(1100px, 94vw); height: min(760px, 90vh); border: 1px solid var(--control); border-radius: 8px; padding: 12px 14px; color: inherit; font: inherit; }
+#tex[open] { display: flex; flex-direction: column; } #tex::backdrop { background: rgba(20, 24, 32, .35); } #tex input[type=number] { width: 48px; }
+.tex-both { flex: 1; min-height: 0; display: flex; gap: 10px; margin: 4px 0 10px; } .tex-both > * { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 5px; }
+.tex-both textarea { resize: none; padding: 8px; font: 11px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre; } #tex .bad { color: var(--fault); }
 canvas { display: block; touch-action: none; }
+.blend-out:not([hidden]) { margin-bottom: 8px; } .blend-out :is(img, video):not([hidden]) { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto 6px; }
 canvas.v3 { cursor: grab; } canvas.v3.dragging { cursor: grabbing; }
 .scroll { overflow: auto; }
 .steps-pane:not([hidden]) { display: flex; flex-direction: column; height: 100%; }
@@ -138,13 +142,31 @@ footer { border-top: 1px solid var(--border); display: flex; gap: 16px; align-it
   <input type="range" id="step-slider" min="0" max="1" value="0" aria-label="Step">
   <label class="steps">Step <input type="number" id="step-num" min="0" value="0"> <span id="step-of"></span></label>
   <span class="seg" id="tabs" role="tablist"><button role="tab" data-tab="board">Board</button><button role="tab" data-tab="v3">3D</button><button role="tab" data-tab="diagram">ZX</button><button role="tab" data-tab="steps">Steps</button><button role="tab" data-tab="circuit">Circuit</button></span>
+  <button id="tex-open" title="This tab as a LaTeX figure" disabled>LaTeX</button>
 </header>
 <main id="main"><div class="empty">No schedule open</div></main>
 <footer><span id="foot-left"></span><span id="sel-info"></span><span style="flex:1"></span><span id="foot-tile"></span></footer>
+<dialog id="tex" aria-label="LaTeX">
+  <div class="bar3">
+    <label>Figure <select data-t="what"><option value="circuit">Circuit</option><option value="diagram">ZX diagram</option><option value="board">Board</option><option value="steps">Steps</option><option value="table">Table of results</option></select></label>
+    <label data-t="runs">of <select data-t="run"></select></label>
+    <label data-for="board steps">Steps <input type="number" data-t="from" min="0" aria-label="From step"> to <input type="number" data-t="to" min="0" aria-label="To step"></label>
+    <label data-for="circuit board"><span data-for="circuit">Columns</span><span data-for="board">Boards</span> a row <input type="number" data-t="per" min="1"></label>
+    <label data-for="steps"><input type="checkbox" data-t="classical"> Classical wires</label>
+    <label data-for="circuit diagram board steps">Width at most <select data-t="width"><option value="1">the line</option><option value="0.75">¾ line</option><option value="0.48">½ line</option><option value="0">any</option></select></label>
+    <label data-for="circuit diagram board steps"><input type="checkbox" data-t="grey"> Grey</label>
+    <label>As <select data-t="whole"><option value="0">a figure for a paper</option><option value="1">a whole document</option></select></label>
+    <span style="flex:1"></span><button data-t="close">Close</button>
+  </div>
+  <div class="tex-both"><textarea data-t="code" readonly spellcheck="false" aria-label="LaTeX code"></textarea><iframe data-t="pdf" title="The figure as a PDF" hidden></iframe></div>
+  <div class="bar3"><button data-t="copy">Copy</button><button data-t="save">Save .tex</button><button data-t="package" data-for="board" title="The LaTeX package that draws the boards: keep it beside your .tex file">Save latticeboard.sty</button><button data-t="make" hidden>Make PDF</button><a data-t="savepdf" hidden>Save PDF</a><span class="muted" data-t="info" role="status"></span></div>
+</dialog>
 <div id="tooltip"></div>
 <div id="drop">Drop schedule files to open them</div>
 </div>
 <script id="lattice-data" type="application/json">null</script>
+<script id="blender-script" type="text/plain"></script>
+<script id="board-package" type="text/plain"></script>
 <script>
 "use strict";
 // ---------------------------------------------------------------- state
@@ -641,6 +663,23 @@ function faultLoc() { if (!S.fault) return null; const r = S.runs[S.fault.run]; 
 // edge to a dashed one.
 const flip = (k) => (k === "Z" ? "X" : "Z");
 const edgeType = (kind, upright, open) => (open ? flip((kind || "ZX")[upright ? 1 : 0]) : (kind || "ZX")[upright ? 0 : 1]);
+// The side of the board that a T port is on: 0 right, 1 left, 2 bottom, 3 top.
+const outerSide = (r, t) => (t % r.W === 0 ? 1 : t % r.W === r.W - 1 ? 0 : t < r.W ? 3 : 2);
+// What is on the board at a step: its cells, the states put in, the tiles of the
+// ancillas with the spider of each, the side of those that go to a T port, the
+// pairs of tiles that are merged, and by `key` those joined in one ancilla.
+function boardOf(r, step) {
+  // The cells: at the start the inputs, at the end the outputs, else the step's own.
+  const ends = step === 0 ? r.inTile : step > r.N ? r.outTile : null;
+  const cells = ends ? new Map([...ends.keys()].map((t) => [t, r.layers[step === 0 ? 1 : r.N].get(t) || { v: null, kind: "ZXZ" }])) : r.layers[step];
+  const pipes = ends ? [] : r.pipes[step], inj = ends ? [] : r.inj[step];
+  const key = (a, b) => (a < b ? `${a},${b}` : `${b},${a}`), joined = new Set();
+  const stays = (t) => ends || r.stays(step, t);
+  const ancilla = new Map([...cells].filter(([t]) => !stays(t)).map(([t, c]) => [t, c.v])), way = new Map(), merged = [];
+  for (const x of inj) if (x.kind === "T") { ancilla.set(x.from, x.spider); way.set(x.from, outerSide(r, x.from)); }
+  for (const [a, b] of [...pipes.map((p) => [p.a, p.b]), ...inj.map((x) => [x.from, x.at])]) ancilla.has(a) && ancilla.has(b) ? joined.add(key(a, b)) : merged.push([a, b]);
+  return { ends, cells, inj, ancilla, way, merged, joined, stays, key };
+}
 function drawBoard(r, view) {
   // Patches with solid (Z)
   // and dashed (X) edges, a blue rectangle where two are merged. A cell
@@ -651,39 +690,31 @@ function drawBoard(r, view) {
   const cv = view.board, W = r.W, H = r.H, below = 18;
   // Tiles and insets fall on whole screen pixels, or joined tiles show a hairline.
   const dpr = window.devicePixelRatio || 1, snap = (x, f = Math.round) => Math.max(1, f(x * dpr)) / dpr;
-  // The side of the board a port is on, and room for a tile there outside it.
-  const outer = (t) => (t % W === 0 ? 1 : t % W === W - 1 ? 0 : t < W ? 3 : 2), has = [0, 1, 2, 3].map((s) => +r.ports.some((f) => outer(f.pos) === s));
-  const fitW = (cv.parentElement.clientWidth - 36) / (W + has[0] + has[1]), fitH = Math.max(240, innerHeight * 0.5) / (H + has[2] + has[3]);
+  // Room for the tiles of the T ports outside it.
+  const outer = (t) => outerSide(r, t), has = [0, 1, 2, 3].map((s) => +r.ports.some((f) => outer(f.pos) === s));
+  // `view.sheet`: for an animation or LaTeX, of tiles this big and without axes; `clear` is how solid the free board is.
+  const fitW = view.sheet || (cv.parentElement.clientWidth - 36) / (W + has[0] + has[1]), fitH = view.sheet || Math.max(240, innerHeight * 0.5) / (H + has[2] + has[3]);
   const ts = snap(Math.max(6, Math.min(104, fitW, Math.max(fitH, 15))), Math.floor), o = snap(Math.max(ts * 0.07, Math.min(2, ts * 0.14))); // small tiles too leave room for a merge's colour
   const pad = has.map((h) => h * ts), ox = snap(26) + pad[1], oy = snap(2) + pad[3];
   const step = S.step, g = setupCanvas(cv, ox + ts * W + pad[0] + 4, oy + ts * H + pad[2] + below);
-  Object.assign(view, { ts, ox, oy });
+  Object.assign(view, { ts, ox, oy, pad });
   const ink = css("--b-ink"), patch = css("--b-patch"), brief = css("--b-brief"), merge = css("--b-merge"), muted = css("--text-secondary"), sel = css("--select");
   const X = (t) => (t % W) * ts, Y = (t) => Math.floor(t / W) * ts, lw = Math.max(1, Math.min(3, ts * 0.034));
   // Axes: x along the bottom, y down the side.
   g.font = "10px Inter, system-ui, sans-serif"; g.fillStyle = muted; g.textBaseline = "middle";
   const every = ts >= 18 ? 1 : ts >= 9 ? 2 : 5;
-  g.textAlign = "center"; for (let x = 0; x < W; x += every) g.fillText(x, ox + (x + 0.5) * ts, oy + H * ts + pad[2] + 11);
-  g.textAlign = "right"; for (let y = 0; y < H; y += every) g.fillText(y, ox - pad[1] - 7, oy + (y + 0.5) * ts);
+  if (!view.sheet) { g.textAlign = "center"; for (let x = 0; x < W; x += every) g.fillText(x, ox + (x + 0.5) * ts, oy + H * ts + pad[2] + 11);
+  g.textAlign = "right"; for (let y = 0; y < H; y += every) g.fillText(y, ox - pad[1] - 7, oy + (y + 0.5) * ts); }
   g.translate(ox, oy);
   g.save();
-  roundRect(g, 0, 0, W * ts, H * ts, Math.min(6, ts * 0.2)); g.clip();
-  g.fillStyle = css("--b-board"); g.fillRect(0, 0, W * ts, H * ts);
+  g.beginPath(); g.rect(0, 0, W * ts, H * ts); g.clip();
+  g.globalAlpha = view.clear ?? 1; g.fillStyle = css("--b-board"); g.fillRect(0, 0, W * ts, H * ts); g.globalAlpha = 1;
   g.fillStyle = css("--b-dead"); r.tiles.forEach((k, t) => { if (k === "#") g.fillRect(X(t), Y(t), ts, ts); });
   g.strokeStyle = css("--b-grid"); g.lineWidth = 1; g.beginPath();
   for (let x = 1; x < W; x++) { g.moveTo(x * ts, 0); g.lineTo(x * ts, H * ts); }
   for (let y = 1; y < H; y++) { g.moveTo(0, y * ts); g.lineTo(W * ts, y * ts); }
   g.stroke();
-  // The cells: at the start the inputs, at the end the outputs, else the step's own.
-  const ends = step === 0 ? r.inTile : ended(r) ? r.outTile : null;
-  const cells = ends ? new Map([...ends.keys()].map((t) => [t, r.layers[step === 0 ? 1 : r.N].get(t) || { v: null, kind: "ZXZ" }])) : r.layers[step];
-  const pipes = ends ? [] : r.pipes[step], inj = ends ? [] : r.inj[step];
-  const key = (a, b) => (a < b ? `${a},${b}` : `${b},${a}`), joined = new Set();
-  const stays = (t) => ends || r.stays(step, t);
-  // The ancillas' tiles, with the spider of each, and those to a T port: the side it is on.
-  const ancilla = new Map([...cells].filter(([t]) => !stays(t)).map(([t, c]) => [t, c.v])), way = new Map(), merged = [];
-  for (const x of inj) if (x.kind === "T") { ancilla.set(x.from, x.spider); way.set(x.from, outer(x.from)); }
-  for (const [a, b] of [...pipes.map((p) => [p.a, p.b]), ...inj.map((x) => [x.from, x.at])]) ancilla.has(a) && ancilla.has(b) ? joined.add(key(a, b)) : merged.push([a, b]);
+  const { ends, cells, inj, ancilla, way, merged, joined, stays, key } = boardOf(r, step);
   // Sides: 0 right, 1 left, 2 bottom, 3 top.
   const DX = [1, -1, 0, 0], DY = [0, 0, 1, -1];
   const J = (t, s) => { const x = (t % W) + DX[s], y = Math.floor(t / W) + DY[s]; return x >= 0 && y >= 0 && x < W && y < H && joined.has(key(t, y * W + x)); };
@@ -765,22 +796,23 @@ function drawBoard(r, view) {
   }
   if (S.tile && S.tile.run === view.ri) { g.strokeStyle = sel; g.lineWidth = 1; g.strokeRect(X(S.tile.t) + 0.5, Y(S.tile.t) + 0.5, ts - 1, ts - 1); }
   g.restore();
-  g.strokeStyle = ink; g.lineWidth = Math.max(1.5, lw * 0.8); roundRect(g, 0, 0, W * ts, H * ts, Math.min(6, ts * 0.2)); g.stroke();
-  // The T ports, each a tile in a box outside: its state is a cell like any
+  g.strokeStyle = ink; g.lineWidth = Math.max(1.5, lw * 0.8); g.strokeRect(0, 0, W * ts, H * ts);
+  // The T ports that are in use, each a tile in a box outside: its state is a cell like any
   // other, with a Z edge to the board, and is merged with the ancilla that takes
   // it. The S fix is made there too, on the same leg as the T.
   const taker = (t) => inj.find((x) => x.kind === "T" && x.from === t).spider;
   view.ports = r.ports.map((f, i) => {
-    const s = outer(f.pos), taken = way.has(f.pos), x = X(f.pos) + DX[s] * ts, y = Y(f.pos) + DY[s] * ts, a = ts - 2 * o;
+    if (!way.has(f.pos)) return null;
+    const s = outer(f.pos), x = X(f.pos) + DX[s] * ts, y = Y(f.pos) + DY[s] * ts, a = ts - 2 * o;
     g.fillStyle = css("--b-magic"); g.fillRect(x, y, ts, ts);
     g.strokeStyle = ink; g.lineWidth = Math.max(1, lw * 0.6); g.strokeRect(x, y, ts, ts);
     g.fillStyle = patch; g.fillRect(x + o, y + o, a, a);
-    if (taken) { const k = Math.max(o * 1.6, 1.5), ex = s === 1 ? 0 : W * ts, ey = s === 3 ? 0 : H * ts; g.fillStyle = merge; s < 2 ? g.fillRect(ex - k, y + o, 2 * k, a) : g.fillRect(x + o, ey - k, a, 2 * k); }
+    { const k = Math.max(o * 1.6, 1.5), ex = s === 1 ? 0 : W * ts, ey = s === 3 ? 0 : H * ts; g.fillStyle = merge; s < 2 ? g.fillRect(ex - k, y + o, 2 * k, a) : g.fillRect(x + o, ey - k, a, 2 * k); }
     drawEdges([0, 1, 2, 3].map((e) => ({ k: e < 2 === s < 2 ? "Z" : "X", up: e < 2, at: (e < 2 ? x : y) + (e % 2 ? o : ts - o), runs: [e < 2 ? [y + o, y + ts - o] : [x + o, x + ts - o]] })), ink, lw);
-    const both = taken && ts >= 30;
+    const both = ts >= 30;
     if (ts >= 13) text("|m⟩", x + ts / 2, y + ts * (both ? 0.4 : 0.5), ts < 28 ? 0.42 : 0.27, true);
     if (both) text("+ S fix", x + ts / 2, y + ts * 0.68, 0.17);
-    return { i, x: x + ox, y: y + oy, w: ts, h: ts, tip: `T port ${i}: ${taken ? `joined by spider ${taker(f.pos)}; its S fix, if it needs one, is made here, off the board` : "ready"}` };
+    return { i, x: x + ox, y: y + oy, w: ts, h: ts, tip: `T port ${i}: joined by spider ${taker(f.pos)}; its S fix, if it needs one, is made here, off the board` };
   });
 }
 
@@ -803,7 +835,7 @@ function mergeText(r, p, step) {
 }
 function portTip(view, e) {
   const rect = view.board.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
-  return (view.ports || []).find((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h)?.tip;
+  return (view.ports || []).find((p) => p && x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h)?.tip;
 }
 function boardTip(r, h) {
   if (h.merge) { const [a, b] = [h.merge.a, h.merge.b].map((t) => r.layers[S.step].get(t).v); return `${mergeText(r, h.merge, S.step)}\n${a === b ? `spider ${a}` : `spiders ${a} and ${b}`}`; }
@@ -819,16 +851,20 @@ const tileName = (r, h) => `Tile ${h.x}, ${h.y} · ${{ S: "slot", ".": "lane", "
 
 // The ZX diagram itself, drawn as PyZX draws one: a line per qubit, inputs on
 // the left and outputs on the right, Hadamard wires blue.
-function drawDiagram(r, view) {
-  const cv = view.diagram, box = cv.closest(".zx-box"), room = box.firstElementChild, d = r.sch.diagram, n = r.n;
-  box.style.maxHeight = Math.max(320, innerHeight - 215) + "px";
+function zxLayout(r) {
+  const d = r.sch.diagram, n = r.n;
   if (!r.zx) {
     const wires = r.wires.map(([a, b, had]) => [a, b, had]), ends = [];
     for (const [list, out] of [[d.inputs, false], [d.outputs, true]]) for (const b of list) { wires.push([n + ends.length, b.spider, b.hadamard]); ends.push({ q: b.qubit, out }); }
     r.zx = { wires, ends, ...placeZx(d.spiders, wires, ends, Math.max(1, d.inputs.length, d.outputs.length)) };
   }
+  return r.zx;
+}
+function drawDiagram(r, view) {
+  const cv = view.diagram, box = cv.closest(".zx-box"), room = box.firstElementChild, n = r.n;
+  box.style.maxHeight = Math.max(320, innerHeight - 215) + "px";
   // At full size it fills the pane, but spiders are never too close to read: then it scrolls.
-  const L = r.zx, zoom = +view.zxzoom.value / 100, mx = 46, my = 30;
+  const L = zxLayout(r), zoom = +view.zxzoom.value / 100, mx = 46, my = 30;
   const cw = Math.max(50, Math.min(100, (box.clientWidth - 2 * mx - 4) / (L.cols + 1))), rh = Math.max(50, Math.min(100, (Math.max(320, innerHeight - 215) - 2 * my - 20) / Math.max(1, L.rows - 1)));
   const px = (c) => mx + (c + 1) * cw, py = (l) => my + l * rh, wide = (2 * mx + (L.cols + 1) * cw) * zoom, high = (2 * my + (L.rows - 1) * rh) * zoom;
   // Only what is in view is drawn: a long diagram is wider than a canvas can be.
@@ -1116,6 +1152,10 @@ function layoutSteps(D) {
   for (const x of vars) column(x.t, [x.id]);
   for (const x of D.to) { const c = column(x.t, x.m), k = x.e.join(); if (!c.to.has(k)) c.to.set(k, { n: x.n, e: x.e, x: false, z: false }); c.to.get(k)[x.pauli.toLowerCase()] = true; }
   chain.forEach((s, i) => { for (const m of s.by || []) for (const id of m) cols.get(id).fix.push(i); });
+  // One that only decides the S beside it, on the state it is measured on, has no
+  // column: its wire goes straight over to it.
+  const every = [...cols.values()];
+  for (const c of every) { const x = byId.get(c.m[0]); c.own = c.m.length === 1 && !c.to.size && c.fix.length > 0 && c.fix.every((i) => chain[i].n === x.node) && x.pills.length === 1 && x.pills[0].kind === "state" && !every.some((o) => o.m.length > 1 && o.m.includes(x.id)); }
   // The wires of a step, Hadamard ones and those between the dots of a node, run
   // up in lanes left of the nodes, the shortest nearest, and two in one lane
   // only if one is above the other.
@@ -1135,9 +1175,10 @@ function layoutSteps(D) {
     nodes.forEach((n, i) => { if (n.t === t) nx[i] = X; });
     X += big[t] ? Math.max(24, most((i) => (need[i].up ? 26 + need[i].up : 0)), most((i) => (need[i].down ? 30 + slot * need[i].down : 0)), most((i) => 20 + slot * need[i].out)) : 22;
     x1[t] = X;
-    if (slots[t].length) {
+    const beyond = slots[t].filter((c) => !c.own);
+    if (beyond.length) {
       X += 10;
-      for (const c of slots[t]) { const w = pillWidth(c.text), two = [...c.to.values()].some((q) => q.x && q.z); c.w = w; c.x = X + (two ? w + 4 : w / 2); X += (two ? 2 * w + 8 : w) + 12; }
+      for (const c of beyond) { const w = pillWidth(c.text), two = [...c.to.values()].some((q) => q.x && q.z); c.w = w; c.x = X + (two ? w + 4 : w / 2); X += (two ? 2 * w + 8 : w) + 12; }
     }
   }
   x0[N + 1] = X;
@@ -1234,8 +1275,15 @@ function stepsSvg(D, L) {
     if (d) g("w bitwire", attr, twin(d) + dots);
     return [lo, hi];
   };
+  const across = (c, [X, Y, l], attr) => { // from the start, over and down to each S that it decides
+    const uses = c.fix.map((i) => stateEnd(chain[i])).sort((a, b) => Math.abs(b[0] - X) - Math.abs(a[0] - X)), way = uses[0][0] > X ? 1 : -1, r = Math.min(12, Math.abs(uses[0][0] - X) / 2);
+    let d = `M${f1(X)} ${f1(Y)}V${f1(l + 12)}Q${f1(X)} ${f1(l)} ${f1(X + way * r)} ${f1(l)}`;
+    uses.forEach(([U, V], k) => { d += `${k ? `M${f1(U - way * r)} ${f1(l)}` : `H${f1(U - way * r)}`}Q${f1(U)} ${f1(l)} ${f1(U)} ${f1(l + 12)}V${f1(V - 8)}`; });
+    g("w bitwire", attr, twin(d));
+  };
   const ranges = new Map(), columns = L.slots.flat();
-  for (const c of columns) if (c.m.length === 1) {
+  for (const c of columns) if (c.own) { const [p] = L.byId.get(c.m[0]).pills; across(c, [p.x, p.y, p.lane], `data-v="${c.m[0]}"`); }
+  for (const c of columns) if (c.m.length === 1 && !c.own) {
     const x = L.byId.get(c.m[0]), aims = [...c.to.values()].map((q) => L.rowEnd(q.e)), near = aims.length ? aims[0] : y[x.node];
     const starts = x.pills.map((p) => [p.x, p.y, p.lane ?? laneAt(x.t, y[x.node] === p.y ? p.y : Math.round(p.y), near < p.y ? -1 : 1, 44)]);
     if (c.to.size || c.fix.length || columns.some((o) => o.m.length > 1 && o.m.includes(x.id))) ranges.set(x.id, [c, bus(c, starts, `data-v="${x.id}"`)]);
@@ -1259,18 +1307,23 @@ function stepsSvg(D, L) {
   // Joined states.
   for (const s of chain) { const [a, b] = stateAt(s, 0), [ex] = stateEnd(s); const ids = [...new Set([...s.on.map((x) => x.id), ...(s.by || []).flat()])], who = ids.length ? `data-v="${ids.join(" ")}"` : `data-s="${nodes[s.n].v}"`; g("w", who, line("plain", s.from ? `M${f1(nx[s.n])} ${y[s.n]}l26 -12H${f1(ex - 10)}L${f1(ex)} ${b}` : `M${f1(nx[s.n])} ${y[s.n]}L${f1(a)} ${b}H${f1(ex)}`)); const label = pill(ex, b, s.text, true); if (!s.by) g("w", who, label); else over.push(`<g class="w v" data-v="${[...new Set(s.by.flat())].join(" ")}">${label}</g>`); }
   nodes.forEach((n, i) => { if (!L.idle[i]) ys[i].forEach((Y) => { const b = L.big[n.t]; g("w n", `data-s="${n.v}" data-n="${i}"`, `<circle class="z" cx="${f1(nx[i])}" cy="${Y}" r="${b ? 9 : 6}"/>` + (b ? `<text class="id" x="${f1(nx[i] + 1)}" y="${Y - 14}">${n.v ?? ""}</text>` : "")); }); });
-  for (const x of D.vars) g("w v", `data-v="${x.id}"`, x.pills.map((p) => (p.kind === "node" ? line("plain", `M${f1(nx[x.node] + 6)} ${y[x.node] + 7}L${f1(p.x)} ${p.y}`) : "") + pill(p.x, p.y, L.pi(x), p.kind === "node")).join(""));
+  // Results on a node hang on one wire from it, behind them all.
+  for (const x of D.vars) for (const p of x.pills) if (p.kind === "node") g("w v", `data-v="${x.id}"`, line("plain", `M${f1(nx[x.node] + 6)} ${y[x.node] + 7}L${f1(nx[x.node] + 42)} ${p.y}H${f1(p.x)}`));
+  for (const x of D.vars) g("w v", `data-v="${x.id}"`, x.pills.map((p) => pill(p.x, p.y, L.pi(x), p.kind === "node")).join(""));
   for (const c of columns) if (c.to.size) g("w v", `data-v="${c.m.join(" ")}"`, [...c.to.values()].map((q) => { const Y = L.rowEnd(q.e), h = c.w / 2 + 3; return q.x && q.z ? pill(c.x - h, Y, c.text, false) + pill(c.x + h, Y, c.text, true) : pill(c.x, Y, c.text, q.z); }).join(""));
   out.push(...over);
   return { body: `<rect class="now" y="0" height="${L.H}"/>${strips.join("")}${out.join("")}`, head: `<rect class="now" y="0" height="26"/>${heads.join("")}` };
 }
 
-function drawSteps(r, view) {
+function stepsOf(r) {
   if (r.steps === undefined) {
     try { const D = buildSteps(r.sch); if (!D.nodes.length) throw new Error("this file has no instructions"); const L = layoutSteps(D); r.steps = { D, L, svg: stepsSvg(D, L) }; }
     catch (e) { r.steps = { error: e.message }; }
   }
-  const { D, L, svg, error } = r.steps, box = view.steps;
+  return r.steps;
+}
+function drawSteps(r, view) {
+  const { D, L, svg, error } = stepsOf(r), box = view.steps;
   if (error) { box.textContent = `This schedule cannot be drawn step by step: ${error}.`; view.stepszoom.disabled = true; return; }
   if (!box.firstChild) {
     box.innerHTML = `<svg class="steps-head" aria-hidden="true">${svg.head}</svg><svg class="steps-body" role="img" aria-label="The schedule as a ZX diagram, step by step">${svg.body}</svg>`;
@@ -1431,8 +1484,6 @@ function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&am
 function build3d(r) {
   if (r.v3) return r.v3;
   const f = r.sch, d = f.diagram, N = r.N;
-  const nbrs = d.spiders.map(() => new Set());
-  for (const w of d.wires) { nbrs[w.a].add(w.b); nbrs[w.b].add(w.a); }
   const key = (c) => c.join(","), role = new Map();
   for (const e of f.injections) role.set(key(e.cell), e.kind);
   d.inputs.forEach((e, q) => { const p = f.board.inputs[q]; role.set(`${p[0]},${p[1]},1`, "input"); });
@@ -1441,17 +1492,6 @@ function build3d(r) {
   for (const e of f.wires) { wireEnd.add(key(e.a)); wireEnd.add(key(e.b)); }
   const vox = [];
   f.spiders.forEach((sp, v) => sp.cells.forEach((c, i) => vox.push({ x: c[0], y: c[1], z: c[2], spider: v, kind: (sp.kinds || [])[i] || "", role: role.get(key(c)) || (wireEnd.has(key(c)) ? "wire" : "") })));
-  // The ZX diagram in the volume: each spider a node at its cell with the
-  // most links (ties: the middle one in time), its pipes as lines.
-  const links = new Map(), add = (c) => links.set(key(c), (links.get(key(c)) || 0) + 1);
-  for (const sp of f.spiders) for (const [a, c] of sp.pipes) { add(a); add(c); }
-  for (const e of f.wires) { add(e.a); add(e.b); }
-  for (const e of f.injections) add(e.cell);
-  const hub = f.spiders.map((sp) => {
-    const most = Math.max(...sp.cells.map((c) => links.get(key(c)) || 0));
-    const at = sp.cells.filter((c) => (links.get(key(c)) || 0) === most).sort((a, c) => a[2] - c[2]);
-    return at[at.length >> 1];
-  });
   // Each cell's legs: a direction (x-, x+, y-, y+, t-, t+), whether a Hadamard
   // is on its end, and the step and the spider of the cell it goes to.
   const at = new Map(vox.map((v) => [key([v.x, v.y, v.z]), v]));
@@ -1475,73 +1515,9 @@ function build3d(r) {
     leg(from, o, false);
     leg(cell(x + [-1, 1, 0, 0][o], y + [0, 0, -1, 1][o], kind, "|m⟩"), o ^ 1, false);
   }
-  return (r.v3 = { nbrs, vox, hub });
+  return (r.v3 = { vox });
 }
 const phaseText = (k) => ["", "π/4", "π/2", "3π/4", "π", "5π/4", "3π/2", "7π/4"][((k % 8) + 8) % 8];
-// The diagram drawn in the volume, over see-through blocks: lines through
-// the cells each spider owns, each wire where its two spiders touch, the
-// states taken, the ends of the qubits. Returns the nodes, for picking.
-function drawZx(g, r, V, o) {
-  const f = r.sch, d = f.diagram, { t0, t1, sel, ghost, at, sc } = o;
-  const near = (v) => sel == null || v === sel || V.nbrs[sel].has(v), on = (c) => c[2] >= t0 && c[2] <= t1;
-  const alpha = (v) => (near(v) ? 1 : ghost ? 0.15 : 0);
-  const thick = Math.max(2, Math.min(5, sc * 0.09)), ink = css("--text-primary"), paper = css("--surface-1");
-  const lines = (list, col, width, a, dash) => {
-    if (!a || !list.length) return;
-    g.globalAlpha = a; g.lineCap = "round";
-    g.beginPath(); for (const [p, q] of list) { g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); }
-    g.strokeStyle = paper; g.lineWidth = width + 2; g.stroke();
-    if (dash) { g.lineCap = "butt"; g.setLineDash([6, 3]); }
-    g.strokeStyle = col; g.lineWidth = width; g.stroke(); g.setLineDash([]);
-  };
-  // A Hadamard wire is blue, and dashed to stand apart from blue spiders.
-  const line = (p, q, col, width, a) => lines([[p, q]], col, width, a, col === css("--zx-h"));
-  const text = (p, t, size, col) => { g.font = `600 ${size}px Inter, system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 3; g.strokeStyle = paper; g.strokeText(t, p[0], p[1]); g.fillStyle = col; g.fillText(t, p[0], p[1]); };
-  const badge = (p, size, col, a) => { if (!a) return; g.globalAlpha = a; g.fillStyle = col; g.strokeStyle = paper; g.lineWidth = 1; g.beginPath(); g.rect(p[0] - size / 2, p[1] - size / 2, size, size); g.fill(); g.stroke(); };
-  const box = Math.max(6, Math.min(13, sc * 0.22)), count = { wires: 0, states: 0 };
-  f.spiders.forEach((sp, v) => lines(sp.pipes.filter(([a, c]) => on(a) && on(c)).map(([a, c]) => [at(a), at(c)]), css(colourOf(v)), thick, alpha(v)));
-  for (const e of f.wires) {
-    if (!on(e.a)) continue;
-    const [a, b, had] = r.wires[e.wire], p = at(e.a), q = at(e.b);
-    const al = sel == null || a === sel || b === sel ? 1 : ghost ? 0.15 : 0;
-    line(p, q, had ? css("--zx-h") : ink, thick, al);
-    count.wires++;
-  }
-  for (const e of f.injections) {
-    if (!on(e.cell)) continue;
-    const p = at(e.cell), q = at([e.from[0], e.from[1], e.cell[2]]), al = alpha(e.spider);
-    line(p, q, ink, Math.max(1.5, thick * 0.6), al);
-    badge(q, box * 1.35, css(e.kind === "T" ? "--r-t" : "--r-s"), al);
-    if (al) text(q, e.kind === "T" ? "T" : "S", Math.max(8, box), ink);
-    count.states++;
-  }
-  for (const [list, tiles, z, out] of [[d.inputs, f.board.inputs, 1, 0], [d.outputs, f.board.outputs, r.N, 1]]) list.forEach((e, q) => {
-    const c = [...tiles[q], z], al = alpha(e.spider);
-    if (!on(c) || !al) return;
-    const p = at(c), end = at(c, out ? 1.15 : -0.65);
-    line(p, end, e.hadamard ? css("--zx-h") : ink, thick, al);
-    g.globalAlpha = al; text([end[0], end[1] + (out ? -8 : 8)], `q${q}`, 11, ink);
-  });
-  const rad = Math.max(5, Math.min(12, sc * 0.2)), nodes = [];
-  f.spiders.forEach((sp, v) => {
-    if (!alpha(v)) return;
-    // Until the step of its node, the spider's latest cell stands in.
-    const c = on(V.hub[v]) ? V.hub[v] : sp.cells.filter(on).sort((a, b) => b[2] - a[2])[0];
-    if (!c) return;
-    const p = at(c);
-    nodes.push({ v: { spider: v, kind: "", role: "" }, node: true, x: c[0], y: c[1], z0: r.firstStep[v], z1: r.lastStep[v], p, rad, a: alpha(v) });
-  });
-  nodes.sort((a, b) => b.p[2] - a.p[2]);
-  for (const n of nodes) {
-    const v = n.v.spider;
-    g.globalAlpha = n.a; g.beginPath(); g.arc(n.p[0], n.p[1], rad, 0, 2 * Math.PI);
-    g.fillStyle = paper; g.fill(); g.strokeStyle = v === sel ? css("--select") : css(colourOf(v)); g.lineWidth = v === sel ? 4 : 2.5; g.stroke();
-    if (rad >= 7) { g.fillStyle = ink; g.font = `600 ${Math.round(rad * (v > 99 ? 0.75 : 1))}px Inter, system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(v, n.p[0], n.p[1]); }
-    if (r.k[v] % 8 && rad >= 7) text([n.p[0] + rad + 12, n.p[1] - rad], phaseText(r.k[v]), 11, ink);
-  }
-  g.globalAlpha = 1;
-  return { nodes: nodes.filter((n) => n.a === 1), count };
-}
 const SHADE = new Map();
 function shade(hex, f) {
   const k = hex + f; let v = SHADE.get(k);
@@ -1715,8 +1691,7 @@ function draw3d(r, view) {
   const sc = Math.min((w - 40) / ext, (h - 40) / exty) * cam.zoom, ox = w / 2, oy = h / 2;
   const proj = (X, T, Y) => { const p = rot(X - cx0, T - ct0, Y - cy0); return [ox + p[0] * sc, oy - p[1] * sc, p[2]]; };
   view.v3head.textContent = `steps ${t0}–${t1} of ${r.N}`;
-  const zx = view.zx.checked;
-  const key = [w, h, window.devicePixelRatio, view.coarse, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, ghost, zx, !!S.flat, css("--surface-0")].join("|");
+  const key = [w, h, window.devicePixelRatio, view.coarse, cam.yaw, cam.pitch, cam.zoom, t0, t1, sel, ghost, !!S.flat, css("--surface-0")].join("|");
   let C = view.v3cache && view.v3cache.key === key ? view.v3cache : null;
   if (!C) {
     const off = document.createElement("canvas"), dpr = view.coarse ? 1 : window.devicePixelRatio || 1;
@@ -1724,7 +1699,7 @@ function draw3d(r, view) {
     const g = off.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
     C = { key, img: off };
     const quad = (pts, fill) => { g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.closePath(); g.fillStyle = fill; g.fill(); };
-    g.globalAlpha = sel != null && !zx ? 0.5 : 1; // a faded spider shows it through
+    g.globalAlpha = sel != null ? 0.5 : 1; // a faded spider shows it through
     const tileCol = { S: css("--slot"), ".": css("--lane"), "#": css("--dead") };
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const t = y * W + x;
@@ -1794,8 +1769,8 @@ function draw3d(r, view) {
       const c = document.createElement("canvas"); c.width = off.width; c.height = off.height;
       const q = c.getContext("2d"); q.setTransform(dpr, 0, 0, dpr, 0, 0);
       for (let i = 0, j; i < list.length; i = j) {
-        const cut = !zx && list[i].rl === "sel";
-        for (j = i; j < list.length && (!zx && list[j].rl === "sel") === cut;) j++;
+        const cut = list[i].rl === "sel";
+        for (j = i; j < list.length && (list[j].rl === "sel") === cut;) j++;
         q.globalCompositeOperation = cut ? "destination-out" : "source-over"; paint(q, list.slice(i, j));
       }
       fade(c);
@@ -1811,31 +1786,25 @@ function draw3d(r, view) {
       q.uniform3fv(u.paint, [side3.Z, side3.X, yellow, tan].flatMap(rgb3)); q.uniform3fv(u.ink, rgb3(line)); q.uniform3fv(u.paper, rgb3(css("--surface-1"))); q.uniform1f(u.line, dpr * Math.max(0.7, Math.min(1.3, sc * 0.024)));
       // 0 all, 1 the selected spider only, 2 all with it cut out.
       const pass = (mode) => { q.uniform1i(u.mode, mode); q.clearColor(0, 0, 0, 0); q.clear(q.COLOR_BUFFER_BIT | q.DEPTH_BUFFER_BIT); q.drawArraysInstanced(q.TRIANGLES, 0, 6, view.v3sides.n); return c; };
-      if (zx) fade(pass(sel == null ? 0 : 1));
-      else if (sel == null) g.drawImage(pass(0), 0, 0, w, h);
+      if (sel == null) g.drawImage(pass(0), 0, 0, w, h);
       else { g.drawImage(pass(1), 0, 0, w, h); if (ghost) fade(pass(2)); }
-    } else if (zx) layer(sel == null ? boxes : boxes.filter((b) => b.rl === "sel"));
-    else if (sel == null) paint(g, boxes);
+    } else if (sel == null) paint(g, boxes);
     else { paint(g, boxes.filter((b) => b.rl === "sel")); if (ghost) layer(boxes); }
-    const at = (c, up = 0.5) => proj(c[0] + 0.5, (c[2] - t0 + up) * hs, c[1] + 0.5);
-    const dia = zx ? drawZx(g, r, V, { t0, t1, sel, ghost, at, sc }) : { nodes: [], count: null };
     const sw = (c, t) => `<span><i class="sw" style="background:${c}"></i>${t}</span>`;
-    let leg = sw("var(--v-z)", "Z edge") + sw("var(--v-x)", "X edge") + sw("var(--h-box)", "Hadamard") + sw("var(--b-patch)", "state |m⟩ or |Y⟩") + (sel == null ? "<span>click a spider to fade the others</span>" : `<span>spider ${sel}${boxes.some((b) => b.rl === "sel") ? "" : " is not in these steps"}; click beside it to see all</span>`);
-    if (zx) leg = `<span><i class="sw" style="border:2px solid var(--series-1);border-radius:50%"></i>spider</span><span><i class="sw line" style="background:var(--series-1)"></i>its cells</span><span><i class="edge x" style="border-color:var(--zx-h)"></i>Hadamard wire</span><span><i class="sw line" style="background:var(--text-primary)"></i>plain wire</span>` + sw("var(--r-t)", "T state") + sw("var(--r-s)", "S state");
+    const leg = sw("var(--v-z)", "Z edge") + sw("var(--v-x)", "X edge") + sw("var(--h-box)", "Hadamard") + sw("var(--b-patch)", "state |m⟩ or |Y⟩") + (sel == null ? "<span>click a spider to fade the others</span>" : `<span>spider ${sel}${boxes.some((b) => b.rl === "sel") ? "" : " is not in these steps"}; click beside it to see all</span>`);
     // Where a point of the canvas is on the pieces: a line through the volume.
     const ray = (x, y) => { const a = (x - ox) / sc, b = (oy - y) / sc; return { from: [a * cy - b * sy * spn + cx0, a * sy + b * cy * spn + cy0, (b * cp + ct0) / hs], dir: [sy * cp, -cy * cp, spn / hs] }; };
     const spot = (b) => { const c = corners(b); return [0, 1].map((k) => c.reduce((n, p) => n + p[k], 0) / 8); };
-    Object.assign(C, { solid: ghost ? boxes : boxes.filter((b) => b.rl !== "other"), ray, spot, leg, dia });
+    Object.assign(C, { shown: { t0, t1, hs, sel, ghost, right, boxes, yaw: cam.yaw, pitch: cam.pitch, wide: w / sc, high: h / sc, middle: [cx0, cy0, ct0] }, solid: ghost ? boxes : boxes.filter((b) => b.rl !== "other"), ray, spot, leg });
     view.v3cache = C;
   }
   out.drawImage(C.img, 0, 0, w, h);
-  view.v3geo = C.solid; view.v3dia = C.dia; view.v3ray = C.ray; view.v3spot = C.spot;
+  view.v3geo = C.solid; view.v3ray = C.ray; view.v3spot = C.spot; view.v3shown = C.shown;
   if (view.v3legend.innerHTML !== C.leg) view.v3legend.innerHTML = C.leg;
 }
 function hit3d(view, e) {
   if (!view.v3geo) return null;
   const rect = view.v3.getBoundingClientRect(), x = e.clientX - rect.left, y = e.clientY - rect.top;
-  for (const n of [...view.v3dia.nodes].reverse()) if (Math.hypot(n.p[0] - x, n.p[1] - y) <= n.rad + 2) return n;
   return pick3d(view, x, y);
 }
 // The nearest piece at a point of the canvas; the selected spider's first, so
@@ -1858,7 +1827,6 @@ function pick3d(view, x, y) {
   return best;
 }
 function tip3d(r, b) {
-  if (b.node) return spiderTip(r, b.v.spider);
   if (b.had) return `Hadamard on a wire of spider ${b.v.spider}\nstep ${b.z0}`;
   if (b.label) return `${b.v.state} state for spider ${b.v.spider}\nstep ${b.z0}`;
   const steps = b.z0 === b.z1 ? `step ${b.z0}` : `steps ${b.z0}–${b.z1}`;
@@ -1913,8 +1881,115 @@ function wire3d(r, view) {
   cv.addEventListener("pointerup", (e) => { const d = drag; drag = null; cv.classList.remove("dragging"); if (d && d.moved) soon(); if (!d || d.moved) return; const b = hit3d(view, e); S.spider = b ? b.v.spider : null; S.tile = null; render(); });
   cv.addEventListener("mouseleave", hideTip);
   cv.addEventListener("wheel", (e) => { e.preventDefault(); view.cam.zoom = Math.max(0.3, Math.min(8, view.cam.zoom * Math.exp(-e.deltaY * 0.0015))); soon(); }, { passive: false });
-  for (const k of ["ghost", "focus", "zx"]) view[k].addEventListener("change", () => draw3d(r, view));
+  for (const k of ["ghost", "focus"]) view[k].addEventListener("change", () => draw3d(r, view));
   view.reset.addEventListener("click", () => { view.cam = { yaw: 0.65, pitch: -0.55, zoom: 1 }; draw3d(r, view); });
+}
+
+// ---------------------------------------------------------------- Blender
+// What the 3D tab shows, for viz/blender_volume.py: the same pieces from the
+// same side, cut to the pieces and to what is on the screen. In cells, with a
+// step as high as it is drawn. The axis is left out. An
+// animation goes on to the last step where the end follows the current one, and
+// has the whole volume in the picture.
+function blenderScene(r, view) {
+  const film = view.blendkind.value === "film", follow = film && view.follow.checked, to = view.slice.to;
+  if (follow) { view.follow.checked = false; view.slice.to = Math.max(1, r.N); }
+  draw3d(r, view);
+  const V = view.v3shown, { hs, sel } = V, f4 = (v) => Math.round(v * 1e4) / 1e4, boxes = [], labels = [], tiles = [];
+  const cy = Math.cos(V.yaw), sy = Math.sin(V.yaw), cp = Math.cos(V.pitch), sp = Math.sin(V.pitch), [mx, my, mt] = V.middle;
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  const see = (lo, hi) => { for (let i = 0; i < 8; i++) {
+    const X = (i & 4 ? hi : lo)[0] - mx, Y = (i & 1 ? hi : lo)[1] - my, T = (i & 2 ? hi : lo)[2] - mt, u = X * cy + Y * sy, v = T * cp - (X * sy - Y * cy) * sp;
+    u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+  } };
+  const tile = { S: css("--slot"), ".": css("--lane"), "#": css("--dead") };
+  r.tiles.forEach((k, t) => tiles.push([t % r.W, Math.floor(t / r.W), r.tPort.has(t) ? css("--b-magic") : tile[k] || tile["#"]]));
+  see([0, 0, -0.06], [r.W, r.H, 0]);
+  for (const b of V.boxes) {
+    const faded = sel != null && b.v.spider !== sel && b.to !== sel;
+    if (faded && !V.ghost) continue;
+    const at = [b.x + 0.5, b.y + 0.5], lo = [at[0] + b.lo[0], at[1] + b.lo[1], b.T0 * hs].map(f4), hi = [at[0] + b.hi[0], at[1] + b.hi[1], b.T1 * hs].map(f4);
+    const paint = [0, 1, 2].map((i) => (b.had ? 2 : b.label || !b.v.kind[i] ? 3 : b.v.kind[i] === "Z" ? 0 : 1));
+    boxes.push([...lo, ...hi, b.open.reduce((n, on, q) => n | (on ? 1 << q : 0), 0), ...paint, faded ? 1 : 0]);
+    if (b.label) labels.push([at[0], at[1], hi[2], f4(Math.atan2(-V.right[1], V.right[0])), b.label[1], faded ? 1 : 0]);
+    see(lo, hi);
+  }
+  if (follow) { view.follow.checked = true; view.slice.to = to; draw3d(r, view); }
+  const m = 0.25, steps = V.t1 - V.t0 + 1; // room round it
+  let animation;
+  if (film) { // the step's number is left of the board's corner that is most to the left
+    const left = ([x, y]) => (x - mx) * cy + (y - my) * sy, { edge: [x0, y0, x1, y1], ...sheets } = boardSheets(r, V.t0, V.t1), corner = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].sort((p, q) => left(p) - left(q))[0], label = 0.2 + 0.03 * Math.max(r.W, r.H);
+    animation = { steps, first: V.t0, height: hs, seconds: +view.blendspeed.value, corner, label, ...sheets };
+    see([x0, y0, 0], [x1, y1, steps * hs]);
+    u0 = Math.min(u0, left(corner) - 0.25 - 3.6 * label) - m; u1 += m; v0 -= m; v1 += m;
+  } else { u0 = Math.max(u0 - m, -V.wide / 2); u1 = Math.min(u1 + m, V.wide / 2); v0 = Math.max(v0 - m, -V.high / 2); v1 = Math.min(v1 + m, V.high / 2); }
+  return {
+    steps: [V.t0, V.t1], pixels: +view.blendsize.value, settings: { samples: +view.blendquality.value }, ink: css("--b-ink"),
+    colours: [["Z edge", css("--v-z")], ["X edge", css("--v-x")], ["Hadamard", css("--h-box")], ["state", css("--b-patch")]],
+    view: { yaw: V.yaw, pitch: V.pitch, middle: V.middle, u: (u0 + u1) / 2, v: (v0 + v1) / 2, width: u1 - u0, height: v1 - v0, size: Math.hypot(r.W, r.H, (V.t1 - V.t0 + 1) * hs) },
+    tiles, boxes, labels, animation,
+  };
+}
+// The Board tab at each step from t0 - 1, the state before, to t1, and at the
+// end the outputs: pictures for the board that rises in an animation, and where
+// their corners are and the board's with its T ports, in tiles.
+function boardSheets(r, t0, t1) {
+  const sheet = { board: document.createElement("canvas"), sheet: Math.max(28, Math.min(104, Math.floor(1500 / (Math.max(r.W, r.H) + 2)))), clear: 0.7, ri: -1 }, was = S.step, boards = [], ends = t1 === r.N;
+  try { for (S.step = t0 - 1; S.step <= t1 + (ends ? 1 : 0); S.step++) { drawBoard(r, sheet); boards.push(sheet.board.toDataURL("image/png").split(",")[1]); } } finally { S.step = was; }
+  const { ts, ox, oy, pad } = sheet, dpr = window.devicePixelRatio || 1, at = [-ox / ts, -oy / ts, (sheet.board.width / dpr - ox) / ts, (sheet.board.height / dpr - oy) / ts];
+  return { boards, ends, at, edge: [-pad[1] / ts, -pad[3] / ts, r.W + pad[0] / ts, r.H + pad[2] / ts] };
+}
+// The script with its scene, a string to read as JSON (as in blender.py).
+const blenderText = (scene) => $("blender-script").textContent.replace("SCENE = None  # the viewer's data goes here", () => `SCENE = json.loads(${JSON.stringify(JSON.stringify(scene))})`);
+function wireBlender(r, view) {
+  const api = host && host.latticeApi, say = (text) => { view.blendinfo.textContent = text; };
+  let asked = false, now = null, film = null;
+  const SIZES = { picture: [1200, 2400, 4000], film: [1080, 1440, 2160] };
+  const kind = () => { const f = view.blendkind.value; view.blendsize.innerHTML = SIZES[f].map((n, i) => `<option value="${n}"${i === 1 ? " selected" : ""}>${n} px</option>`).join(""); view.blendpace.hidden = f !== "film"; };
+  view.blendkind.addEventListener("change", kind); kind();
+  const running = (on) => { view.blendrun.disabled = on; view.blendstop.hidden = !on; };
+  view.blend.addEventListener("click", async () => {
+    view.blendbox.hidden = !view.blendbox.hidden; view.blend.setAttribute("aria-expanded", !view.blendbox.hidden);
+    if (asked) return;
+    asked = true;
+    if (!api) { say("Save the script and run it with Blender on your computer."); return; }
+    try {
+      const { program } = await api("blender");
+      view.blendrun.hidden = !program;
+      say(program ? "The view as it is now, without the axis." : "Blender is not installed here: save the script to run it elsewhere, or start with weave serve --blender PATH.");
+    } catch (e) { asked = false; say(e.message); }
+  });
+  view.blendsave.addEventListener("click", () => {
+    const a = document.createElement("a"), s = blenderScene(r, view);
+    a.href = URL.createObjectURL(new Blob([blenderText(s)], { type: "text/x-python" }));
+    a.download = `${r.name.replace(/[^\w.-]+/g, "_")}.${s.animation ? "animation" : "steps"}-${s.steps.join("-")}.py`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  });
+  view.blendrun.addEventListener("click", async () => {
+    running(true); say("Starting Blender…");
+    try {
+      const scene = blenderScene(r, view), ext = scene.animation ? "mp4" : "png", { render } = await api("render", { scene });
+      now = render;
+      for (;;) {
+        const p = await api("rendering", { render });
+        if (p.state === "running") say(`Rendering: ${p.detail}, ${Math.round(p.seconds)} s`);
+        else {
+          if (p.state === "done") {
+            const at = `/render/${render}.${ext}`;
+            view.blendimg.hidden = ext !== "png"; view.blendvid.hidden = ext !== "mp4"; view.blendvid.pause();
+            // Some browsers play a film only from a server that gives out parts of it, or from memory.
+            if (ext === "png") view.blendimg.src = at; else { const data = await (await fetch(at)).blob(); if (film) URL.revokeObjectURL(film); view.blendvid.src = film = URL.createObjectURL(data); }
+            view.blendpng.textContent = ext === "png" ? "Save picture" : "Save animation"; view.blendpng.href = at + "?save"; view.blendfile.href = `/render/${render}.blend?save`;
+            view.blendout.hidden = false; say(`Done in ${Math.round(p.seconds)} s`);
+          } else say(p.state === "stopped" ? "Cancelled" : `Blender failed: ${p.detail}`);
+          break;
+        }
+        await new Promise((ok) => setTimeout(ok, 400));
+      }
+    } catch (e) { say(e.message); }
+    now = null; running(false);
+  });
+  view.blendstop.addEventListener("click", () => { if (now != null) api("stop_render", { render: now }).catch((e) => say(e.message)); });
 }
 
 // ---------------------------------------------------------------- page
@@ -1939,7 +2014,7 @@ function buildViews() {
       <div class="centre">
       <div data-pane="board">
         <div class="card"><h2>Board <span class="muted"><span data-k="bstep"></span></span></h2><div class="scroll"><canvas data-k="board" aria-label="Board at the current step"></canvas></div>
-          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch, labelled with its spider</span><span><i class="sw" style="background:var(--b-brief);border:1px solid var(--b-ink)"></i>ancilla, this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge: each ancilla measures one product of the edges it is merged with</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>T port: its state |m⟩, ready every step</span></div></div>
+          <div class="legend board"><span><i class="edge"></i>Z edge</span><span><i class="edge x"></i>X edge</span><span><i class="sw" style="background:var(--b-patch)"></i>patch, labelled with its spider</span><span><i class="sw" style="background:var(--b-brief);border:1px solid var(--b-ink)"></i>ancilla, this step only</span><span><i class="sw" style="background:var(--b-merge)"></i>merge: each ancilla measures one product of the edges it is merged with</span><span><i class="sw" style="background:var(--b-magic);border:1px solid var(--b-grid)"></i>T port in use, with its state |m⟩: every edge lane tile has one ready each step</span></div></div>
         <div class="card"><h2>Spacetime <span class="muted" data-k="sthead"></span></h2><div><canvas data-k="st" aria-label="Tile use over time"></canvas></div></div>
         <div class="card"><h2>Tiles in use <span class="muted" data-k="usehead"></span></h2><div><canvas data-k="use" aria-label="Number of tiles in use in each step"></canvas></div></div>
       </div>
@@ -1948,10 +2023,19 @@ function buildViews() {
           <span class="ends"><i class="span" data-k="span" title="Drag to move both ends"></i><input type="range" data-k="from" min="1" max="${Math.max(1, r.N)}" value="1" aria-label="From step"><input type="range" data-k="to" min="1" max="${Math.max(1, r.N)}" value="${r.N}" aria-label="To step"></span>
           to <input type="number" data-k="tonum" min="1" max="${r.N}" aria-label="To step"></span>
         <label title="The end moves with the step above"><input type="checkbox" data-k="follow" checked> end at this step</label>
-        <label><input type="checkbox" data-k="zx"> ZX diagram</label>
         <label><input type="checkbox" data-k="focus"> selected spider's steps</label>
         <label><input type="checkbox" data-k="ghost" checked> other spiders faintly</label>
-        <button data-k="reset">Reset view</button></div>
+        <button data-k="reset">Reset view</button>
+        <button data-k="blend" aria-expanded="false" title="A picture or an animation of this view with light and shadow, made with Blender">Blender</button></div>
+        <div data-k="blendbox" hidden><div class="bar3">
+          <label>Make <select data-k="blendkind"><option value="picture">Picture</option><option value="film" title="The volume built up step by step, the board rising with it">Animation</option></select></label>
+          <label>Size <select data-k="blendsize"></select></label>
+          <label data-k="blendpace" hidden>Each step <select data-k="blendspeed"><option value="0.5">½ s</option><option value="1" selected>1 s</option><option value="2">2 s</option></select></label>
+          <label>Quality <select data-k="blendquality"><option value="16">Draft</option><option value="64" selected>Good</option><option value="256">Best</option></select></label>
+          <button data-k="blendrun" hidden>Render</button><button data-k="blendstop" hidden>Cancel</button>
+          <button data-k="blendsave" title="A Python script that makes this: blender --background --python FILE">Save script</button>
+          <span class="muted" data-k="blendinfo" role="status"></span></div>
+          <div data-k="blendout" class="blend-out" hidden><img data-k="blendimg" alt="The volume rendered with Blender" hidden><video data-k="blendvid" aria-label="The volume built up step by step" controls loop muted playsinline hidden></video><div class="bar3"><a data-k="blendpng">Save picture</a><a data-k="blendfile">Save .blend</a></div></div></div>
         <div><canvas class="v3" data-k="v3" aria-label="The volume in 3D"></canvas></div><div class="legend" data-k="v3legend"></div></div>
       <div data-pane="diagram" class="card"><h2>ZX diagram <span class="muted">${r.n} spiders, ${r.wires.length} wires</span></h2>
         <div class="bar3"><label>Size <input type="range" data-k="zxzoom" min="25" max="150" step="5" value="100"></label><span class="muted">Point at a spider to see its wires, click it to keep them.</span></div>
@@ -1976,10 +2060,11 @@ function buildViews() {
     main.appendChild(col);
     const q = (k) => col.querySelector(`[data-k="${k}"]`);
     const view = { ri, col, stepTable: q("steptable"), cam: { yaw: 0.65, pitch: -0.55, zoom: 1 } };
-    for (const k of ["circuit", "circbar", "circzoom", "circhead", "circlegend", "sthead", "board", "diagram", "zxzoom", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "steps", "stepszoom", "stepswires", "stepsinfo", "v3", "v3head", "v3legend", "fromnum", "tonum", "from", "to", "span", "follow", "focus", "zx", "ghost", "reset"]) view[k] = q(k);
+    for (const k of ["circuit", "circbar", "circzoom", "circhead", "circlegend", "sthead", "board", "diagram", "zxzoom", "st", "use", "usehead", "selection", "findings", "bstep", "spstep", "instr", "instrhead", "corr", "corrhead", "corrcard", "steps", "stepszoom", "stepswires", "stepsinfo", "v3", "v3head", "v3legend", "fromnum", "tonum", "from", "to", "span", "follow", "focus", "ghost", "reset", "blend", "blendbox", "blendkind", "blendpace", "blendspeed", "blendvid", "blendsize", "blendquality", "blendrun", "blendstop", "blendsave", "blendinfo", "blendout", "blendimg", "blendpng", "blendfile"]) view[k] = q(k);
     views.push(view);
     wireView(r, view);
     wire3d(r, view);
+    wireBlender(r, view);
   });
 }
 
@@ -2062,7 +2147,7 @@ function setRuns(list) {
   S.runs = list.map((x) => buildRun(x.name, x.schedule, x.findings ?? null));
   S.maxStep = Math.max(1, ...S.runs.map((r) => r.N)) + 1;
   S.step = 0; S.spider = null; S.tile = null; S.fault = null; S.fix = null;
-  $("export").disabled = false;
+  $("export").disabled = $("tex-open").disabled = false;
   $("foot-left").textContent = S.runs.map((r) => r.name).join("  vs  ");
   buildViews();
   const ri = S.runs.findIndex((r) => r.findings && r.findings.length);
@@ -2118,6 +2203,7 @@ $("export").onclick = () => {
 };
 $("file").onchange = (e) => loadFiles(e.target.files);
 document.addEventListener("keydown", (e) => {
+  if ($("tex").open) return;
   if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
   const k = e.key;
   if (k === "ArrowRight") S.step++; else if (k === "ArrowLeft") S.step--;
@@ -2131,10 +2217,334 @@ addEventListener("dragover", (e) => { e.preventDefault(); $("drop").style.displa
 addEventListener("dragleave", (e) => { if (e.target === $("drop")) $("drop").style.display = "none"; });
 addEventListener("drop", (e) => { e.preventDefault(); $("drop").style.display = "none"; loadFiles(e.dataTransfer.files); });
 
+// ---------------------------------------------------------------- LaTeX
+// The circuit, the ZX diagram, the board, the steps and the results as LaTeX
+// figures, laid out as on the screen. The circuit is quantikz, the ZX diagram
+// nodes and wires by name and the board the words of latticeboard.sty, to change
+// by hand; the steps are what their tab draws, as TikZ paths. Colours are by
+// name, and the document's own \definecolor of a name comes before the figure's.
+const TEX_NAMES = {
+  "--zx-h": "zxhadamard", "--zx-z": "zxgreen", "--zx-x": "zxred", "--h-box": "zxyellow", "--corr": "zxclassical", "--text-primary": "latticetext", "--text-secondary": "latticemuted",
+};
+const texNum = (v) => String(Math.round(v * 1000) / 1000 || 0);
+const texAt = (x, y) => `(${texNum(x)},${texNum(y)})`;
+const TEX_CHARS = { "π": "\\pi ", "⊗": "\\otimes ", "⊕": "\\oplus ", "·": "\\cdot ", "⟩": "\\rangle ", "⟨": "\\langle ", "†": "^\\dagger ", "−": "-", "±": "\\pm ", "×": "\\times ", "…": "\\dots " };
+// A label of the viewer's in math: 5π/4, |q₁₂⟩, a₃π.
+const texMath = (s) => `$${String(s).replace(/[₀-₉]+/g, (d) => `_{${[...d].map((c) => c.codePointAt(0) - 0x2080).join("")}}`).replace(/[^\x00-\x7f]/g, (c) => TEX_CHARS[c] ?? "?").trim()}$`;
+const texText = (s) => String(s).replace(/[\\{}$&#%_^~]|[^\x20-\x7e]/g, (c) => ({ "\\": "\\textbackslash{}", "^": "\\textasciicircum{}", "~": "\\textasciitilde{}", "·": "$\\cdot$", "×": "$\\times$", "π": "$\\pi$" })[c] ?? (c < "\x7f" && c > " " ? "\\" + c : "?"));
+
+// What a figure needs besides its own lines: packages, colours and styles.
+function texFigure(grey) {
+  const F = { packages: [], colours: new Map(), styles: [], lines: [], paths: 0 };
+  F.need = (...l) => { for (const p of l) if (!F.packages.includes(p)) F.packages.push(p); };
+  F.colour = (value, name) => {
+    if (value.startsWith("--")) { name = TEX_NAMES[value]; value = css(value); }
+    let hex = value.replace("#", "").toUpperCase(); if (hex.length === 3) hex = [...hex].map((c) => c + c).join("");
+    if (hex === "FFFFFF") return "white";
+    name ??= Object.entries(TEX_NAMES).find(([k]) => css(k).toUpperCase() === "#" + hex)?.[1] ?? "lattice" + hex.toLowerCase();
+    if (grey) { const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)); hex = Math.round(0.299 * r + 0.587 * g + 0.114 * b).toString(16).padStart(2, "0").repeat(3).toUpperCase(); }
+    F.colours.set(name, hex);
+    return name;
+  };
+  F.style = (name, text) => F.styles.push(`  ${name}/.style={${text}},`);
+  F.add = (...l) => F.lines.push(...l);
+  return F;
+}
+
+// Circuit: quantikz, cut into rows of `per` columns. That takes minutes for a
+// large one, which is plain TikZ, looking the same.
+const TEX_CELLS = 600;
+const TEX_GATES = { h: "H", s: "S", sdg: "S^\\dagger", t: "T", tdg: "T^\\dagger", x: "X", y: "Y", z: "Z", rx: "R_x", ry: "R_y", rz: "R_z", u1: "U_1", sx: "\\sqrt{X}" };
+function texGate(name, param) {
+  const angle = /^[\d.\s*/+\-pi]+$/.test(param) ? `(${param.replace(/\s+/g, "").replace(/\*?pi/g, "\\pi ").replace(/\*/g, "\\cdot ").trim()})` : "";
+  return `${TEX_GATES[name] ?? `\\mathrm{${name.replace(/_/g, "\\_")}}`}${angle}`;
+}
+function texCircuitPlain(F, C, per) {
+  F.need("tikz"); F.plain = true;
+  const ink = F.colour("--text-primary"), rows = Math.max(1, Math.ceil(C.cols / per)), at = (q, c) => texAt(((c % per) + 1) * 0.8, (Math.floor(c / per) * (C.nq + 1) + q) * 0.75);
+  F.style("circuitwire", `draw=${ink}, line width=0.4pt`);
+  F.style("circuitgate", `draw=${ink}, fill=white, line width=0.4pt, minimum size=5.5mm, inner sep=1.5pt, font=\\small`);
+  F.style("circuitdot", `fill=${ink}`); F.style("circuitplus", `draw=${ink}, fill=white, line width=0.4pt`);
+  F.add("\\begin{tikzpicture}[y=-1cm]");
+  const put = (l) => { F.lines.push("  " + l); F.paths++; };
+  for (let k = 0; k < rows; k++) for (let q = 0; q < C.nq; q++) { const y = (k * (C.nq + 1) + q) * 0.75; put(`\\draw[circuitwire] ${texAt(0.2, y)} node[left] {$q_{${q}}$} -- ${texAt((Math.min(per, C.cols - k * per) + 1) * 0.8 - 0.2, y)};`); }
+  for (const { name, param, qubits: q, col } of C.gates) {
+    if (q.length > 1) put(`\\draw[circuitwire] ${at(Math.min(...q), col)} -- ${at(Math.max(...q), col)};`);
+    const dots = (l) => l.forEach((i) => put(`\\path[circuitdot] ${at(i, col)} circle[radius=0.7mm];`)), last = q[q.length - 1];
+    if (["cx", "cnot", "ccx", "tof"].includes(name)) { dots(q.slice(0, -1)); put(`\\path[circuitplus] ${at(last, col)} circle[radius=1.8mm] +(-1.8mm,0mm) -- +(1.8mm,0mm) +(0mm,-1.8mm) -- +(0mm,1.8mm);`); }
+    else if (name === "cz" || name === "ccz") dots(q);
+    else if (name === "swap") for (const i of q) put(`\\path[circuitwire] ${at(i, col)} +(-1.2mm,-1.2mm) -- +(1.2mm,1.2mm) +(-1.2mm,1.2mm) -- +(1.2mm,-1.2mm);`);
+    else for (const i of q) put(`\\node[circuitgate] at ${at(i, col)} {$${texGate(name, param)}$};`);
+  }
+  F.add("\\end{tikzpicture}");
+}
+function texCircuit(F, r, per) {
+  const C = r.circuit;
+  if (!C) throw new Error("This diagram file does not include its circuit.");
+  if (C.nq * C.cols > TEX_CELLS) return texCircuitPlain(F, C, per);
+  F.need("quantikz", "varwidth");
+  const cells = Array.from({ length: C.nq }, () => new Array(C.cols).fill("\\qw"));
+  for (const { name, param, qubits: q, col } of C.gates) {
+    const put = (i, s) => { cells[i][col] = s; }, last = q[q.length - 1];
+    if (name === "cx" || name === "cnot" || name === "ccx" || name === "tof") { for (const c of q.slice(0, -1)) put(c, `\\ctrl{${last - c}}`); put(last, "\\targ{}"); }
+    else if (name === "cz" || name === "ccz") { for (const c of q.slice(0, -1)) put(c, `\\ctrl{${last - c}}`); put(last, "\\control{}\\qw"); }
+    else if (name === "swap") { put(q[0], `\\swap{${q[1] - q[0]}}`); put(q[1], "\\targX{}\\qw"); }
+    else {
+      const label = texGate(name, param);
+      q.forEach((i, k) => put(i, `\\gate{${label}}${k ? "" : q.slice(1).map((j) => `\\vqw{${j - i}}`).join("")}`));
+    }
+    F.paths++;
+  }
+  const rows = Math.max(1, Math.ceil(C.cols / per));
+  F.add("\\begin{varwidth}{500cm}");
+  for (let k = 0; k < rows; k++) {
+    if (k) F.add("\\par\\bigskip");
+    F.add("\\begin{quantikz}[row sep=0.25cm, column sep=0.25cm]");
+    cells.forEach((line, q) => F.add(`  \\lstick{$q_{${q}}$} & ${line.slice(k * per, (k + 1) * per).join(" & ")} & \\qw${q < C.nq - 1 ? " \\\\" : ""}`));
+    F.add("\\end{quantikz}");
+  }
+  F.add("\\end{varwidth}");
+}
+
+// ZX diagram: a node by name for each spider, input and output.
+function texZx(F, r, grey) {
+  const L = zxLayout(r), n = r.n, name = (v) => (v < n ? `s${v}` : `${L.ends[v - n].out ? "out" : "in"}${L.ends[v - n].q}`), X = (x) => (x + 1) * 1.15;
+  F.need("tikz"); F.library = ["backgrounds", "shapes.misc"];
+  F.style("zxspider", `draw=${F.colour("--text-primary")}, fill=${F.colour("#ccffcc", "zxspidergreen")}, rounded rectangle, line width=0.5pt, minimum size=5.5mm, inner sep=2pt, font=\\footnotesize`);
+  F.style("zxend", `circle, fill=${F.colour("--text-primary")}, inner sep=0pt, minimum size=2mm`);
+  F.style("zxplain", `draw=${F.colour("--text-primary")}, line width=0.7pt`);
+  F.style("zxhad", `draw=${F.colour("--zx-h")}, line width=0.7pt${grey ? ", dashed" : ""}`);
+  F.add("\\begin{tikzpicture}[y=-1cm]");
+  for (let v = 0; v < n; v++) F.add(`  \\node[zxspider] (s${v}) at ${texAt(X(L.x[v]), L.y[v])} {${r.k[v] % 8 ? texMath(phaseText(r.k[v])) : ""}};`);
+  L.ends.forEach((e, i) => F.add(`  \\node[zxend, label=${e.out ? "right" : "left"}:{$q_{${e.q}}$}] (${name(n + i)}) at ${texAt(X(L.x[n + i]), L.y[n + i])} {};`));
+  F.add("  \\begin{scope}[on background layer]");
+  L.wires.forEach(([a, b, had], i) => {
+    const m = L.bend[i], c = (v) => texAt(X((L.x[v] + 2 * (m?.[0] ?? 0)) / 3), (L.y[v] + 2 * (m?.[1] ?? 0)) / 3);
+    F.add(`    \\draw[${had ? "zxhad" : "zxplain"}] (${name(a)}) ${m ? `.. controls ${c(a)} and ${c(b)} ..` : "--"} (${name(b)});`);
+  });
+  F.add("  \\end{scope}", "\\end{tikzpicture}");
+  F.paths = n + L.ends.length + L.wires.length;
+}
+
+// Board: what is on it, in the words of latticeboard.sty, which draws it as
+// `drawBoard` does.
+function texBoard(F, r, from, to, per, grey) {
+  F.need("latticeboard");
+  const W = r.W, many = to > from, title = (t) => (t > r.N ? "outputs" : t ? "step " + t : "inputs"), at = (t) => `(${t % W},${Math.floor(t / W)})`;
+  const DX = [1, -1, 0, 0], DY = [0, 0, 1, -1], port = (t) => { const s = outerSide(r, t); return [(t % W) + DX[s], Math.floor(t / W) + DY[s]]; };
+  const boards = [];
+  for (let t = from; t <= to; t++) {
+    const { ends, cells, inj, ancilla, way, merged, joined, key } = boardOf(r, t), lines = [], put = (l) => lines.push(...texWrap(l));
+    // The patches of a spider together, and before them the inputs or outputs.
+    const qubit = ends || (t === 1 ? r.inTile : new Map()), patches = new Map(), edges = (c) => c.kind.slice(0, 2);
+    for (const [u, c] of [...cells].sort((a, b) => a[0] - b[0])) {
+      if (ancilla.has(u)) continue;
+      if (qubit.has(u)) { put(`\\qubit${c.v != null ? `[${c.v}]` : ""}{${qubit.get(u)}}{${edges(c)}}{${at(u)}}`); continue; }
+      const id = `\\patch{${c.v}}{${edges(c)}}`; patches.set(id, [...(patches.get(id) || []), at(u)]);
+    }
+    for (const [id, l] of patches) put(`${id}{${l.join(" ")}}`);
+    for (const x of inj) if (x.kind !== "T") {
+      const up = Math.abs(x.from - x.at) === 1, touch = edgeType(cells.get(x.at).kind, up, true);
+      put(`\\ystate{${up ? touch + flip(touch) : flip(touch) + touch}}{${at(x.from)}}`);
+    }
+    for (const l of texPaths([...ancilla.keys()], (a, b) => joined.has(key(a, b)), W)) put(`\\ancilla{${l.map((p) => p.map(at).join("--")).join(", ")}}`);
+    const pairs = [...merged.map(([a, b]) => `${at(a)}--${at(b)}`), ...[...way.keys()].map((u) => `${at(u)}--(${port(u)})`)];
+    if (pairs.length) put(`\\merge{${pairs.join(", ")}}`);
+    // The T ports, those next to one another as one row.
+    const ports = r.ports.filter((f) => way.has(f.pos)).map((f) => port(f.pos)).sort((a, b) => ((a[0] === -1 || a[0] === W) - (b[0] === -1 || b[0] === W)) || a[0] * (a[0] === -1 || a[0] === W) - b[0] * (b[0] === -1 || b[0] === W) || a[1] - b[1] || a[0] - b[0]), rows = [];
+    for (const p of ports) { const l = rows[rows.length - 1], q = l && l[1]; if (q && Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) === 1 && (l[0] === q || (l[0][0] === p[0]) === (q[0] === p[0]) && (l[0][1] === p[1]) === (q[1] === p[1]))) l[1] = p; else rows.push([p, p]); }
+    if (rows.length) put(`\\port{${rows.map(([a, b]) => (a === b ? `(${a})` : `(${a})--(${b})`)).join(" ")}}`);
+    const dead = r.tiles.flatMap((k, u) => (k === "#" ? [at(u)] : [])); if (dead.length) put(`\\blocked{${dead.join(" ")}}`);
+    const set = [many && `title={${title(t)}}`, many && r.ports.length && "margin=1", grey && "grey"].filter(Boolean);
+    boards.push([`\\begin{latticeboard}${set.length ? `[${set.join(", ")}]` : ""}{${W}}{${r.H}}${many ? "" : ` % ${title(t)}`}`, ...lines, "\\end{latticeboard}"]);
+    F.paths += Math.round((W * r.H) / 3); // as slow as this many shapes of the others
+  }
+  if (!many) return F.add(...boards[0]);
+  const wide = Math.min(per, boards.length);
+  F.add(`\\begin{tabular}{@{}${"c".repeat(wide)}@{}}`);
+  boards.forEach((b, i) => { const last = i === boards.length - 1; F.add(...b.map((l) => "  " + l)); if (!last) F.add((i + 1) % wide ? "  &" : "  \\\\[5mm]"); });
+  F.add("\\end{tabular}");
+}
+// A command on lines of at most 90 letters, broken between its tiles.
+const texWrap = (l) => l.split(" ").reduce((a, w) => { const k = a.length - 1; if (a[k] && a[k].length + w.length > 88) a.push("    " + w); else a[k] = a[k] ? a[k] + " " + w : "  " + w; return a; }, [""]);
+// Each piece of joined tiles as paths along them, from corner to corner.
+function texPaths(tiles, joined, W) {
+  const all = new Set(tiles), seen = new Set(), pieces = [];
+  const next = (t, d) => { const u = t + d; return all.has(u) && (Math.abs(d) === W || Math.floor(u / W) === Math.floor(t / W)) && joined(t, u) ? u : null; };
+  for (const t0 of [...tiles].sort((a, b) => a - b)) {
+    if (seen.has(t0)) continue;
+    const piece = [], todo = [t0]; seen.add(t0);
+    while (todo.length) { const t = todo.pop(); piece.push(t); for (const d of [1, -1, W, -W]) { const u = next(t, d); if (u != null && !seen.has(u)) { seen.add(u); todo.push(u); } } }
+    if (piece.length === 1) { pieces.push([[t0]]); continue; }
+    // The straight runs, then those that meet end to end put together.
+    const runs = [];
+    for (const t of piece.sort((a, b) => a - b)) for (const d of [1, W]) if (next(t, -d) == null && next(t, d) != null) { let u = t; while (next(u, d) != null) u = next(u, d); runs.push([t, u]); }
+    const paths = [];
+    while (runs.length) {
+      const path = runs.shift();
+      for (let more = true; more; ) {
+        more = false;
+        for (let i = 0; i < runs.length && !more; i++) {
+          const [a, b] = runs[i], end = path[path.length - 1];
+          if (a === end) path.push(b); else if (b === end) path.push(a); else if (a === path[0]) path.unshift(b); else if (b === path[0]) path.unshift(a); else continue;
+          runs.splice(i, 1); more = true;
+        }
+      }
+      paths.push(path);
+    }
+    pieces.push(paths);
+  }
+  return pieces;
+}
+
+// Steps: the picture of the Steps tab from step `from` to step `to`.
+function texSteps(F, r, from, to, classical) {
+  const { D, L, svg, error } = stepsOf(r);
+  if (error) throw new Error(`This schedule cannot be drawn step by step: ${error}.`);
+  F.need("tikz");
+  const x0 = from === 1 ? 0 : L.x0[from], x1 = to === D.steps ? L.W : L.x0[to + 1], ink = F.colour("--text-primary"), P = (v) => texNum(v * 0.75) + "pt";
+  F.style("stepplain", `draw=${ink}, line width=${P(2)}`); F.style("stephad", `draw=${ink}, line width=${P(2)}`);
+  F.style("stepgap", `draw=white, line width=${P(9)}`);
+  if (classical) { F.style("stepbit", `draw=${F.colour("--corr")}, line width=${P(4.4)}`); F.style("stephollow", `draw=white, line width=${P(1.7)}`); F.style("stepdot", `fill=${F.colour("--corr")}`); }
+  F.style("stepnext", `draw=${F.colour("--text-secondary")}, line width=${P(1)}, dash pattern=on ${P(5)} off ${P(5)}, opacity=0.55`);
+  F.style("stepz", `draw=${ink}, fill=${F.colour("--zx-z")}, line width=${P(1.3)}`); F.style("stepx", `draw=${ink}, fill=${F.colour("--zx-x")}, line width=${P(1.3)}`);
+  F.style("stephbox", `draw=${ink}, fill=${F.colour("--h-box")}, line width=${P(1.3)}`); F.style("stepend", `fill=${ink}`);
+  F.style("steplabel", `text=${ink}, inner sep=0pt, font=\\footnotesize`); F.style("stepid", `text=${F.colour("--text-secondary")}, inner sep=0pt, font=\\scriptsize`);
+  if ((x1 - x0) * 0.75 > 16000) throw new Error("These steps are wider than LaTeX can draw. Choose fewer.");
+  F.add("\\begin{tikzpicture}[x=0.75pt, y=-0.75pt]");
+  // From the first step's left; what goes on past the ends is cut near them, as LaTeX has no far places.
+  const spot = (x, y) => texAt(Math.max(-99, Math.min(x1 - x0 + 99, x - x0)), y);
+  const put = (l) => { F.lines.push("    " + l); F.paths++; }, doc = (s) => new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg">${s}</svg>`, "image/svg+xml").documentElement;
+  const path = (d) => { // to TikZ, with how far it goes across
+    let x = 0, y = 0, a = Infinity, b = -Infinity, s = ""; const to = (u, v) => { x = u; y = v; a = Math.min(a, x); b = Math.max(b, x); return spot(x, y); };
+    for (const [, c, l] of d.matchAll(/([MHVLlQ])([^MHVLlQ]*)/g)) {
+      const n = l.trim().split(/[\s,]+/).map(Number);
+      if (c === "M") s += ` ${to(...n)}`; else if (c === "H") s += ` -- ${to(n[0], y)}`; else if (c === "V") s += ` -- ${to(x, n[0])}`;
+      else if (c === "L") s += ` -- ${to(...n)}`; else if (c === "l") s += ` -- ${to(x + n[0], y + n[1])}`;
+      else { const [cx, cy, u, v] = n, p = spot((x + 2 * cx) / 3, (y + 2 * cy) / 3), q = spot((u + 2 * cx) / 3, (v + 2 * cy) / 3); a = Math.min(a, cx); b = Math.max(b, cx); s += ` .. controls ${p} and ${q} .. ${to(u, v)}`; }
+    }
+    return [s.trim(), a, b];
+  };
+  const inside = (a, b) => b >= x0 - 1 && a <= x1 + 1;
+  const draw = (el) => {
+    const c = el.getAttribute("class") || "", num = (k) => +el.getAttribute(k);
+    if (el.tagName === "g") { if (!/\bbitwire\b/.test(c) || classical) for (const e of el.children) draw(e); }
+    else if (c === "now") return;
+    else if (el.tagName === "path") { const [d, a, b] = path(el.getAttribute("d")); if (d && inside(a, b)) put(`\\draw[step${c}] ${d};`); }
+    else if (el.tagName === "rect") { const x = num("x"), y = num("y"), w = num("width"), h = num("height"); if (inside(x, x + w)) put(`\\path[step${c}${num("rx") ? `, rounded corners=${P(num("rx") - 0.1)}` : ""}] ${spot(x, y)} rectangle ${spot(x + w, y + h)};`); }
+    else if (el.tagName === "circle") { const x = num("cx"), k = num("r"); if (inside(x - k, x + k)) put(`\\path[step${c}] ${spot(x, num("cy"))} circle[radius=${P(k)}];`); }
+    else if (el.tagName === "text") {
+      const x = num("x"), t = el.textContent, q = /^q(\d+)$/.exec(t); if (!t || !inside(x, x)) return;
+      put(`\\node[step${c === "id" ? "id" : "label"}] at ${spot(x, num("y") - 4.2)} {${q ? `$q_{${q[1]}}$` : /^Step /.test(t) ? texText(t) : texMath(t)}};`);
+    }
+  };
+  F.add("  \\begin{scope}", `    \\clip ${spot(x0, -30)} rectangle ${spot(x1, L.H)};`);
+  for (const el of doc(svg.body).children) draw(el);
+  F.add("  \\end{scope}");
+  for (const el of doc(svg.head).children) if (el.tagName === "text") { const t = +el.dataset.head; if (t >= from && t <= to) put(`\\node[steplabel] at ${spot(+el.getAttribute("x"), -14)} {${texText(el.textContent)}};`); }
+  F.add("\\end{tikzpicture}");
+}
+
+// Results: a column for each schedule that is open.
+function texTable(F, runs) {
+  F.need("booktabs");
+  const cols = runs.map((r) => [["Board", `${r.W} × ${r.H}`], ...resultRows(r)]);
+  F.add(`\\begin{tabular}{l${"r".repeat(runs.length)}}`, "  \\toprule", `  ${runs.map((r) => `& ${texText(r.name)}`).join(" ")} \\\\`, "  \\midrule");
+  cols[0].forEach(([k], i) => F.add(`  ${texText(k)} ${cols.map((c) => `& ${texText(c[i][1])}`).join(" ")} \\\\`));
+  F.add("  \\bottomrule", "\\end{tabular}");
+}
+
+// The LaTeX of `what` with options `o`: a figure to put in a paper, or if `o.whole`
+// a document that compiles by itself.
+function texOf(what, runs, o) {
+  const F = texFigure(o.grey), r = runs[o.run ?? 0], name = `\\texttt{${texText(r.name)}}`, table = what === "table";
+  const span = (a, b) => (a === b ? `step ${a}` : `steps ${a}--${b}`), at = (t) => (t > r.N ? "outputs" : t ? "step " + t : "inputs");
+  let caption;
+  if (what === "circuit") { texCircuit(F, r, o.per); caption = `The circuit ${name}.`; }
+  else if (what === "diagram") { texZx(F, r, o.grey); caption = `The ZX diagram of ${name}: spiders with their phases, and Hadamard wires ${o.grey ? "dashed" : "in blue"}.`; }
+  else if (what === "board") { texBoard(F, r, o.from, o.to, o.per, o.grey); caption = `The board of ${name}, ${o.from === o.to ? at(o.from) : `${at(o.from)} to ${at(o.to)}`}. Solid edges are smooth ($Z$) and dashed ones rough ($X$).`; }
+  else if (what === "steps") { texSteps(F, r, o.from, o.to, o.classical); caption = `The schedule of ${name} as a ZX diagram, ${span(o.from, o.to)}.`; }
+  else { texTable(F, runs); caption = `Schedules of ${runs.map((q) => `\\texttt{${texText(q.name)}}`).join(" and ")}.`; }
+  if (o.width && !table) F.need("adjustbox");
+  if (F.colours.size) F.need("xcolor");
+  const uses = [...F.packages.map((p) => `\\usepackage{${p}}`), ...(F.library ? [`\\usetikzlibrary{${F.library.join(", ")}}`] : [])];
+  const looks = [...[...F.colours].map(([n, hex]) => `\\providecolor{${n}}{HTML}{${hex}}`), ...(F.styles.length ? ["\\tikzset{", ...F.styles, "}"] : [])];
+  const body = o.width && !table ? [`\\begin{adjustbox}{max width=${o.width === 1 ? "" : o.width}\\linewidth${o.whole ? "" : ", max totalheight=0.85\\textheight, keepaspectratio"}}`, ...F.lines, "\\end{adjustbox}"] : F.lines;
+  const env = table ? "table" : "figure", text = o.whole
+    ? ["\\documentclass[border=4pt]{standalone}", ...uses, ...looks, "\\begin{document}", ...body, "\\end{document}"]
+    : ["% In the preamble:", ...uses.map((u) => "%   " + u), `\\begin{${env}}[tbp]`, "\\centering", ...looks, ...body, `\\caption{${caption}}`, `\\label{${table ? "tab" : "fig"}:${table ? "results" : what}}`, `\\end{${env}}`];
+  return { text: text.join("\n") + "\n", paths: F.paths, plain: !!F.plain };
+}
+
+// The panel. Past this many shapes a figure is slow to compile and to read.
+const TEX_MANY = 4000;
+{
+  const box = $("tex"), q = (k) => box.querySelector(`[data-t="${k}"]`), num = (k, lo, hi) => { const v = Math.max(lo, Math.min(hi, Math.round(+q(k).value) || lo)); q(k).value = v; return v; };
+  const KINDS = ["circuit", "diagram", "board", "steps", "table"];
+  let program = null, asked = false, made = null;
+  const api = () => host && host.latticeApi, say = (t, bad = false) => { q("info").textContent = t; q("info").classList.toggle("bad", bad); };
+  const options = (whole) => {
+    const what = q("what").value, run = +q("run").value || 0, r = S.runs[run], low = what === "steps" ? 1 : 0, high = what === "steps" ? r.N : r.N + 1;
+    const from = num("from", low, high), to = num("to", from, high);
+    return [what, S.runs, { run, whole, grey: q("grey").checked, width: +q("width").value, from, to, per: num("per", 1, 200), classical: q("classical").checked }];
+  };
+  const make = () => {
+    q("pdf").hidden = true; q("savepdf").hidden = true; made = null;
+    try {
+      const { text, paths, plain } = texOf(...options(q("whole").value === "1")); q("code").value = text;
+      say(paths > TEX_MANY ? `${paths.toLocaleString()} shapes: slow to compile, and it may be too much for LaTeX. ${["board", "steps"].includes(q("what").value) ? "Choose fewer steps." : ""}` : plain ? "A large circuit: plain TikZ, as quantikz would take minutes." : q("what").value === "board" ? "Needs latticeboard.sty beside your .tex file." : "", paths > TEX_MANY);
+    } catch (e) { q("code").value = ""; say(e.message, true); }
+    for (const k of ["copy", "save", "make"]) q(k).disabled = !q("code").value;
+  };
+  // The settings that this kind of figure has, as they start.
+  const kind = () => {
+    const what = q("what").value, r = S.runs[+q("run").value || 0];
+    for (const el of box.querySelectorAll("[data-for]")) el.hidden = !el.dataset.for.split(" ").includes(what);
+    q("runs").hidden = S.runs.length < 2 || what === "table";
+    if (what === "board") { q("from").value = q("to").value = Math.min(S.step, r.N + 1); q("per").value = 3; }
+    if (what === "steps") { const a = Math.max(1, Math.min(S.step || 1, r.N - 2)); q("from").value = r.N <= 4 ? 1 : a; q("to").value = r.N <= 4 ? r.N : a + 2; }
+    if (what === "circuit") q("per").value = 24;
+    make();
+  };
+  $("tex-open").onclick = async () => {
+    if (!S.runs.length) return;
+    q("run").innerHTML = S.runs.map((r, i) => `<option value="${i}">${escapeHtml(r.name)}</option>`).join("");
+    q("what").value = KINDS.includes(S.tab) ? S.tab : "table";
+    if (S.playing) togglePlay();
+    box.showModal(); kind();
+    if (!asked && api()) { asked = true; try { program = (await api()("latex")).program; } catch { asked = false; } }
+    q("make").hidden = !program;
+  };
+  q("close").onclick = () => box.close();
+  q("what").onchange = q("run").onchange = kind;
+  for (const k of ["from", "to", "per", "width", "whole", "grey", "classical"]) q(k).onchange = make;
+  q("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(q("code").value); } catch { q("code").select(); document.execCommand("copy"); }
+    say("Copied");
+  };
+  const file = (ext) => `${S.runs[+q("run").value || 0].name.replace(/[^\w.-]+/g, "_")}.${{ diagram: "zx", table: "results" }[q("what").value] ?? q("what").value}.${ext}`;
+  const save = (text, type, name) => {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  };
+  q("save").onclick = () => save(q("code").value, "application/x-tex", file("tex"));
+  q("package").onclick = () => save($("board-package").textContent, "application/x-tex", "latticeboard.sty");
+  // The document made by itself, whichever of the two is shown.
+  q("make").onclick = async () => {
+    q("make").disabled = true; say("Compiling…"); const mine = (made = {});
+    try {
+      const { pdf, seconds } = await api()("tex", { text: texOf(...options(true)).text });
+      if (made !== mine) return;
+      q("pdf").src = `/tex/${pdf}.pdf`; q("pdf").hidden = false; q("savepdf").href = `/tex/${pdf}.pdf?save`; q("savepdf").download = file("pdf"); q("savepdf").hidden = false; say(`Compiled in ${seconds.toFixed(1)} s`);
+    } catch (e) { if (made === mine) say(e.message, true); }
+    finally { q("make").disabled = !q("code").value; }
+  };
+}
+
 // Embedded data from `weave viz`.
 const embedded = JSON.parse($("lattice-data").textContent);
 if (embedded && embedded.runs && embedded.runs.length) setRuns(embedded.runs); else render();
-window.__lattice = { S, views, render: renderNow, gotoFinding, showTab };
+window.__lattice = { S, views, render: renderNow, gotoFinding, showTab, blenderScene, blenderText, texOf };
 </script>
 </body>
 </html>

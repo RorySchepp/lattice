@@ -1,0 +1,276 @@
+% latticeboard: boards of lattice surgery, one step of a schedule in each.
+% Part of Lattice Weave (MIT license), whose LaTeX button writes these.
+%
+%   \begin{latticeboard}[title={step 2}]{5}{3}   % 5 tiles wide, 3 high
+%     \patch{7}{ZX}{(0,0) (1,0)}                 % spider 7, a patch on each tile
+%     \patch{4}{XZ}{(4,2)}
+%     \ancilla{(1,1)--(3,1)--(3,2)}              % one ancilla, along its tiles
+%     \merge{(1,0)--(1,1), (3,2)--(4,2)}         % what is merged in this step
+%   \end{latticeboard}
+%
+% A tile is (x,y), from (0,0) at the top left, y down. In every list of tiles
+% (0,0)--(3,0) is all four in line, and commas and spaces are the same. The order
+% of the commands does not matter.
+%
+%   \patch{spider}{edges}{tiles}   Edges are two letters, the left and right ones
+%                                  then the top and bottom ones: Z is smooth (a
+%                                  solid line), X rough (dashed). \merge changes
+%                                  the edges that it opens by itself.
+%   \qubit[spider]{q}{edges}{tiles}  a patch that is input or output q
+%   \ystate{edges}{tiles}          a |Y> state
+%   \ancilla[label]{tiles}         one ancilla: tiles joined by --, with a branch
+%                                  as a second path from a tile of the first
+%   \merge{tile--tile, ...}        neighbours that are merged
+%   \port{tiles}                   T ports, just outside the board: x is -1 or the
+%                                  width, or y is -1 or the height. Merge an
+%                                  ancilla with one to take its state.
+%   \blocked{tiles}                tiles that cannot be used
+%
+% Options of a board: title={...}; grey; margin=1, to keep room for ports on all
+% sides, so that boards in a row line up; anything else goes to the tikzpicture.
+% TikZ of your own inside is drawn on top: \draw (0.5,0.5) -- (2.5,0.5);
+%
+% To change the looks: \definecolor{latticepatch}{HTML}{...} after \usepackage, and
+% \tikzset{lattice smooth/.append style={...}}, or lattice rough, lattice thin.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{latticeboard}[2026/12/24 v1.0 Boards of lattice surgery]
+\RequirePackage{xcolor,tikz}
+\usetikzlibrary{backgrounds}
+
+\definecolor{latticeboard}{HTML}{EEF0F1}
+\definecolor{latticegrid}{HTML}{CFD3D6}
+\definecolor{latticepatch}{HTML}{E6CF8F}
+\definecolor{latticeancilla}{HTML}{EADFCF}
+\definecolor{latticemerge}{HTML}{6FA9CF}
+\definecolor{latticeport}{HTML}{FDF0CC}
+\definecolor{latticeblocked}{HTML}{A9ADB3}
+\definecolor{latticeink}{HTML}{16161A}
+\definecolor{latticetitle}{HTML}{636975}
+\newcommand\lwb@greys{%
+  \definecolor{latticeboard}{gray}{0.94}\definecolor{latticegrid}{gray}{0.82}%
+  \definecolor{latticepatch}{gray}{0.81}\definecolor{latticeancilla}{gray}{0.88}%
+  \definecolor{latticemerge}{gray}{0.61}\definecolor{latticeport}{gray}{0.94}%
+  \definecolor{latticeblocked}{gray}{0.68}\definecolor{latticeink}{gray}{0.09}%
+  \definecolor{latticetitle}{gray}{0.41}}
+
+\tikzset{
+  lattice smooth/.style={draw=latticeink, line width=0.97pt, line cap=rect},
+  lattice rough/.style={draw=latticeink, line width=0.97pt, dash pattern=on 2.3pt off 1.55pt},
+  lattice thin/.style={draw=latticeink, line width=0.44pt, line cap=rect},
+  lattice/title/.store in=\lwb@title,
+  lattice/margin/.store in=\lwb@margin,
+  lattice/grey/.code=\lwb@greys,
+  lattice/.unknown/.code={\let\lwb@key\pgfkeyscurrentname
+    \ifx\pgfkeyscurrentvalue\pgfkeysnovalue@text
+      \lwb@add\lwb@options{\lwb@key,}%
+    \else\lwb@add\lwb@options{\lwb@key={\unexpanded\expandafter{\pgfkeyscurrentvalue}},}\fi},
+}
+
+% #1, a list, with the expansion of #2 at its end.
+\newcommand\lwb@add[2]{\edef#1{\unexpanded\expandafter{#1}#2}}
+% What is known of a tile, or of one of its sides r, l, b, t.
+\newcommand\lwb@set[2]{\expandafter\def\csname lwb:#1\endcsname{#2}}
+\newcommand\lwb@get[1]{\ifcsname lwb:#1\endcsname\csname lwb:#1\endcsname\fi}
+\newcommand\lwb@error[1]{\PackageError{latticeboard}{#1}{See the start of latticeboard.sty for how a board is written.}}
+
+% ---------------------------------------------------------------- lists of tiles
+% \lwb@read{list} does \lwb@tile at every tile (\lwb@x,\lwb@y), and \lwb@link
+% between two along a path: from the last, (\lwb@u,\lwb@v), on its side \lwb@d,
+% to this one, on its side \lwb@e.
+\newif\iflwb@path
+\newcommand\lwb@read[1]{\lwb@pathfalse\let\lwb@x\relax\lwb@next#1\lwb@stop}
+\newcommand\lwb@next{\@ifnextchar\lwb@stop{\@gobble}{\@ifnextchar({\lwb@spot}{\lwb@mark}}}
+\def\lwb@mark#1{%
+  \if\noexpand#1-\lwb@pathtrue\else\if\noexpand#1,\lwb@pathfalse\else
+    \lwb@error{A list of tiles has "\detokenize{#1}" where (x,y), -- or a comma goes}\fi\fi
+  \lwb@next}
+\def\lwb@spot(#1,#2){%
+  \edef\lwb@p{\the\numexpr#1\relax}\edef\lwb@q{\the\numexpr#2\relax}%
+  \ifx\lwb@x\relax\lwb@pathfalse\fi
+  \iflwb@path
+    \ifnum\lwb@p=\lwb@x\lwb@walk\else\ifnum\lwb@q=\lwb@y\lwb@walk\else
+      \lwb@error{(\lwb@x,\lwb@y)--(\lwb@p,\lwb@q) is not along a row or a column}\fi\fi
+  \else\let\lwb@x\lwb@p\let\lwb@y\lwb@q\lwb@tile\fi
+  \lwb@pathfalse\lwb@next}
+\newcommand\lwb@walk{%
+  \let\lwb@u\lwb@x\let\lwb@v\lwb@y\let\lwb@d\relax
+  \ifnum\lwb@p>\lwb@x\def\lwb@d{r}\def\lwb@e{l}\edef\lwb@x{\the\numexpr\lwb@x+1}\fi
+  \ifnum\lwb@p<\lwb@x\def\lwb@d{l}\def\lwb@e{r}\edef\lwb@x{\the\numexpr\lwb@x-1}\fi
+  \ifnum\lwb@q>\lwb@y\def\lwb@d{b}\def\lwb@e{t}\edef\lwb@y{\the\numexpr\lwb@y+1}\fi
+  \ifnum\lwb@q<\lwb@y\def\lwb@d{t}\def\lwb@e{b}\edef\lwb@y{\the\numexpr\lwb@y-1}\fi
+  \ifx\lwb@d\relax\else\lwb@tile\lwb@link\expandafter\lwb@walk\fi}
+\newcommand\lwb@here{\lwb@x,\lwb@y}
+
+% ---------------------------------------------------------------- the commands
+% Each keeps what it is given; the board is drawn at the end.
+\newcommand\lwb@inside[1]{%
+  \ifnum\lwb@x<0 \lwb@out{#1}\else\ifnum\lwb@y<0 \lwb@out{#1}\else
+  \ifnum\lwb@x<\lwb@W\relax\ifnum\lwb@y<\lwb@H\relax\else\lwb@out{#1}\fi\else\lwb@out{#1}\fi\fi\fi}
+\newcommand\lwb@out[1]{\lwb@error{#1 at (\lwb@here) is outside the \lwb@W\space by \lwb@H\space board}}
+\newcommand\lwb@take[1]{%
+  \ifcsname lwb:\lwb@here\endcsname\lwb@error{Two things are on tile (\lwb@here)}\fi\lwb@set{\lwb@here}{#1}}
+
+\newcommand\lwb@patch[3]{\lwb@patchof{\lwb@label{\footnotesize}{0.5}{$#1$}}{#2}{#3}}
+\newcommand\lwb@ystate[2]{\lwb@patchof{\lwb@label{\footnotesize}{0.5}{$|Y\rangle$}}{#1}{#2}}
+\newcommand\lwb@qubit[4][]{%
+  \if\relax\detokenize{#1}\relax\lwb@patchof{\lwb@label{\footnotesize}{0.5}{$|q_{#2}\rangle$}}{#3}{#4}%
+  \else\lwb@patchof{\lwb@label{\footnotesize}{0.45}{$|q_{#2}\rangle$}\lwb@label{\tiny}{0.73}{$#1$}}{#3}{#4}\fi}
+\newcommand\lwb@patchof[3]{%
+  \lwb@edges#2..\lwb@stop
+  \def\lwb@tile{\lwb@inside{A patch}\lwb@take{patch}%
+    \lwb@add\lwb@patches{\noexpand\lwb@do{\lwb@x}{\lwb@y}{\lwb@one}{\lwb@two}{\unexpanded{#1}}}}%
+  \let\lwb@link\relax\lwb@read{#3}}
+\def\lwb@edges#1#2#3\lwb@stop{\def\lwb@one{#1}\def\lwb@two{#2}\lwb@edge#1\lwb@edge#2}
+\newcommand\lwb@edge[1]{\if#1Z\else\if#1X\else\lwb@error{The edges of a patch are ZX, XZ, ZZ or XX}\fi\fi}
+
+\newcount\lwb@count
+\newcommand\lwb@ancilla[2][ancilla]{%
+  \advance\lwb@count1 \edef\lwb@name{ancilla\the\lwb@count}%
+  \def\lwb@best{0}\def\lwb@run{0}\let\lwb@at\relax
+  \def\lwb@tile{\lwb@inside{An ancilla}%
+    \edef\lwb@was{\lwb@get{\lwb@here}}%
+    \ifx\lwb@was\lwb@name\else\lwb@take{}\expandafter\let\csname lwb:\lwb@here\endcsname\lwb@name
+      \lwb@add\lwb@ancillas{\noexpand\lwb@do{\lwb@x}{\lwb@y}}\fi
+    \iflwb@path\else\lwb@longest{1}\fi}%
+  \def\lwb@link{\lwb@set{\lwb@u,\lwb@v,\lwb@d,joined}{}\lwb@set{\lwb@here,\lwb@e,joined}{}%
+    \ifnum\lwb@y=\lwb@v\relax\lwb@longest{\numexpr\lwb@run+1}\else\lwb@longest{1}\fi}%
+  \lwb@read{#2}%
+  \ifx\lwb@at\relax\else\lwb@add\lwb@labels{\noexpand\lwb@do\lwb@at{\unexpanded{#1}}}\fi}
+% The longest row so far, for the label: its middle, in half tiles.
+\newcommand\lwb@longest[1]{%
+  \edef\lwb@run{\the\numexpr#1}%
+  \ifnum\lwb@run=1 \let\lwb@first\lwb@x\fi
+  \ifnum\lwb@run>\lwb@best\relax\let\lwb@best\lwb@run
+    \edef\lwb@at{{\the\numexpr\lwb@first+\lwb@x+1}{\lwb@y}{\lwb@run}}\fi}
+
+\newcommand\lwb@merge[1]{%
+  \let\lwb@tile\relax
+  \def\lwb@link{\lwb@set{\lwb@u,\lwb@v,\lwb@d,open}{}\lwb@set{\lwb@here,\lwb@e,open}{}%
+    \lwb@add\lwb@merges{\noexpand\lwb@do{\lwb@u}{\lwb@v}{\lwb@d}{\lwb@x}{\lwb@y}{\lwb@e}}}%
+  \lwb@read{#1}}
+\newcommand\lwb@port[1]{%
+  \def\lwb@tile{\let\lwb@d\relax
+    \ifnum\lwb@x=-1 \def\lwb@d{l}\fi\ifnum\lwb@x=\lwb@W\relax\def\lwb@d{r}\fi
+    \ifnum\lwb@y=-1 \def\lwb@d{t}\def\lwb@top{1}\fi\ifnum\lwb@y=\lwb@H\relax\def\lwb@d{b}\fi
+    \ifx\lwb@d\relax\lwb@error{The T port at (\lwb@here) is not just outside the board}\else
+      \lwb@take{port}\lwb@add\lwb@ports{\noexpand\lwb@do{\lwb@x}{\lwb@y}{\lwb@d}}\fi}%
+  \let\lwb@link\relax\lwb@read{#1}}
+\newcommand\lwb@blocked[1]{%
+  \def\lwb@tile{\lwb@inside{A blocked tile}\lwb@take{blocked}\lwb@add\lwb@blocks{\noexpand\lwb@do{\lwb@x}{\lwb@y}}}%
+  \let\lwb@link\relax\lwb@read{#1}}
+
+% ---------------------------------------------------------------- the drawing
+% Each kind of thing is one path, or a figure of many boards fills TeX's memory.
+% A patch is 0.07 inside its tile. \lwb@at@{x}{a}{y}{b} is the point (x+a,y+b),
+% and \lwb@box and \lwb@line go between two such points of tile #1,#2.
+\newcommand\lwb@sum[2]{\strip@pt\dimexpr#1pt+#2pt\relax}
+\newcommand\lwb@at@[4]{\edef\lwb@z{{\lwb@sum{#1}{#2}}{\lwb@sum{#3}{#4}}}\expandafter\pgfqpointxy\lwb@z}
+\newcommand\lwb@line[6]{\pgfpathmoveto{\lwb@at@{#1}{#3}{#2}{#4}}\pgfpathlineto{\lwb@at@{#1}{#5}{#2}{#6}}}
+\newcommand\lwb@box[6]{\pgfpathmoveto{\lwb@at@{#1}{#3}{#2}{#4}}\pgfpathlineto{\lwb@at@{#1}{#5}{#2}{#4}}%
+  \pgfpathlineto{\lwb@at@{#1}{#5}{#2}{#6}}\pgfpathlineto{\lwb@at@{#1}{#3}{#2}{#6}}\pgfpathclose}
+\newcommand\lwb@text[5]{\pgftext[at={\lwb@at@{#1}{#2}{#3}{#4}}]{\color{latticeink}#5}}
+% \lwb@paint{style}{list}{what is added to the path for each in it}
+\newcommand\lwb@paint[3]{\ifx#2\@empty\else\path[#1] \pgfextra{\let\lwb@do#3#2};\fi}
+
+% The lines of a patch's edges that are \lwb@want, Z or X. #5 is the letter of
+% the edge on side #3, and #4 the other, whose opposite it is if merged.
+\newcommand\lwb@ifedge[5]{%
+  \ifcsname lwb:#1,#2,#3,open\endcsname\if#4Z\def\lwb@is{X}\else\def\lwb@is{Z}\fi\else\def\lwb@is{#5}\fi
+  \if\lwb@is\lwb@want\expandafter\@firstofone\else\expandafter\@gobble\fi}
+\newcommand\lwb@edgepatch[5]{%
+  \lwb@ifedge{#1}{#2}{l}{#4}{#3}{\lwb@line{#1}{#2}{0.07}{0.07}{0.07}{0.93}}%
+  \lwb@ifedge{#1}{#2}{r}{#4}{#3}{\lwb@line{#1}{#2}{0.93}{0.07}{0.93}{0.93}}%
+  \lwb@ifedge{#1}{#2}{t}{#3}{#4}{\lwb@line{#1}{#2}{0.07}{0.07}{0.93}{0.07}}%
+  \lwb@ifedge{#1}{#2}{b}{#3}{#4}{\lwb@line{#1}{#2}{0.07}{0.93}{0.93}{0.93}}}
+\newcommand\lwb@paintedges[2]{%
+  \def\lwb@want{Z}\lwb@paint{lattice smooth}{#1}{#2}\def\lwb@want{X}\lwb@paint{lattice rough}{#1}{#2}}
+\newcommand\lwb@fillpatch[5]{\lwb@box{#1}{#2}{0.07}{0.07}{0.93}{0.93}}
+\newcommand\lwb@namepatch[5]{\def\lwb@label##1##2##3{\lwb@text{#1}{0.5}{#2}{##2}{##1##3}}#5}
+
+% Where an ancilla ends on side #2 of tile #1, as #3 for left and top and #4 for
+% right and bottom: inside its tile, or past it into the next one, or at the
+% board's edge if merged with a port there.
+\newcommand\lwb@reach[4]{%
+  \ifcsname lwb:#1,#2,joined\endcsname\def#3{-0.07}\def#4{1.07}\else
+  \ifcsname lwb:#1,#2,ported\endcsname\def#3{0}\def#4{1}\else\def#3{0.07}\def#4{0.93}\fi\fi}
+\newcommand\lwb@reaches[1]{%
+  \lwb@reach{#1}{l}\lwb@l\lwb@z\lwb@reach{#1}{r}\lwb@z\lwb@r\lwb@reach{#1}{t}\lwb@t\lwb@z\lwb@reach{#1}{b}\lwb@z\lwb@b}
+\newcommand\lwb@fillancilla[2]{\lwb@reaches{#1,#2}%
+  \lwb@box{#1}{#2}{\lwb@l}{0.07}{\lwb@r}{0.93}\lwb@box{#1}{#2}{0.07}{\lwb@t}{0.93}{\lwb@b}}
+\newcommand\lwb@edgeancilla[2]{\lwb@reaches{#1,#2}%
+  \edef\lwb@above{#1,\the\numexpr#2-1}\edef\lwb@below{#1,\the\numexpr#2+1}%
+  \edef\lwb@left{\the\numexpr#1-1\relax,#2}\edef\lwb@right{\the\numexpr#1+1\relax,#2}%
+  \ifdim\lwb@l pt=0.07pt \lwb@line{#1}{#2}{0.07}{\lwb@end\lwb@t\lwb@above{l}}{0.07}{\lwb@end\lwb@b\lwb@below{l}}\fi
+  \ifdim\lwb@r pt=0.93pt \lwb@line{#1}{#2}{0.93}{\lwb@end\lwb@t\lwb@above{r}}{0.93}{\lwb@end\lwb@b\lwb@below{r}}\fi
+  \ifdim\lwb@t pt=0.07pt \lwb@line{#1}{#2}{\lwb@end\lwb@l\lwb@left{t}}{0.07}{\lwb@end\lwb@r\lwb@right{t}}{0.07}\fi
+  \ifdim\lwb@b pt=0.93pt \lwb@line{#1}{#2}{\lwb@end\lwb@l\lwb@left{b}}{0.93}{\lwb@end\lwb@r\lwb@right{b}}{0.93}\fi}
+% Its outline goes past a joined side, by #1, only to a corner: where the next
+% tile, #2, is joined on side #3. Else that tile has the rest of the line.
+\newcommand\lwb@end[3]{%
+  \ifcsname lwb:#2,#3,joined\endcsname#1\else\ifdim#1pt<0pt 0\else\ifdim#1pt>1pt 1\else#1\fi\fi\fi}
+\newcommand\lwb@nameancilla[4]{\lwb@text{0}{\strip@pt\dimexpr#1pt/2\relax}{#2}{0.5}{\ifnum#3>1 \scriptsize\else\tiny\fi#4}}
+
+% Merges with a port are drawn over it, after the board's outline.
+\def\lwb@isport{port}
+\newcommand\lwb@sortmerge[6]{%
+  \edef\lwb@was{\lwb@get{#1,#2}}\ifx\lwb@was\lwb@isport\lwb@ported{#4}{#5}{#6}{#1}{#2}\else
+  \edef\lwb@was{\lwb@get{#4,#5}}\ifx\lwb@was\lwb@isport\lwb@ported{#1}{#2}{#3}{#4}{#5}\else
+    \lwb@add\lwb@inner{\noexpand\lwb@do{#1}{#2}{#3}}\fi\fi}
+\newcommand\lwb@ported[5]{\lwb@set{#1,#2,#3,ported}{}\lwb@set{#4,#5,used}{}\lwb@add\lwb@outer{\noexpand\lwb@do{#1}{#2}{#3}}}
+\newcommand\lwb@fillmerge[3]{%
+  \if#3l\lwb@box{#1}{#2}{-0.112}{0.07}{0.112}{0.93}\fi\if#3r\lwb@box{#1}{#2}{0.888}{0.07}{1.112}{0.93}\fi
+  \if#3t\lwb@box{#1}{#2}{0.07}{-0.112}{0.93}{0.112}\fi\if#3b\lwb@box{#1}{#2}{0.07}{0.888}{0.93}{1.112}\fi}
+
+\newcommand\lwb@fillblock[2]{\lwb@box{#1}{#2}{0}{0}{1}{1}}
+\newcommand\lwb@boxport[3]{\lwb@box{#1}{#2}{0}{0}{1}{1}}
+\newcommand\lwb@fillport[3]{\lwb@box{#1}{#2}{0.07}{0.07}{0.93}{0.93}}
+% The edge at the board is Z.
+\newcommand\lwb@edgeport[3]{%
+  \if#3l\lwb@edgepatch{#1}{#2}ZX{}\else\if#3r\lwb@edgepatch{#1}{#2}ZX{}\else\lwb@edgepatch{#1}{#2}XZ{}\fi\fi}
+\newcommand\lwb@nameport[3]{%
+  \ifcsname lwb:#1,#2,used\endcsname
+    \lwb@text{#1}{0.5}{#2}{0.4}{\footnotesize$|m\rangle$}\lwb@text{#1}{0.5}{#2}{0.68}{\tiny+ S fix}%
+  \else\lwb@text{#1}{0.5}{#2}{0.5}{\footnotesize$|m\rangle$}\fi}
+
+\newcommand\lwb@draw{%
+  \let\lwb@do\lwb@sortmerge\lwb@merges
+  \begin{scope}
+    \clip (0,0) rectangle (\lwb@W,\lwb@H);
+    \fill[latticeboard] (0,0) rectangle (\lwb@W,\lwb@H);
+    \lwb@paint{fill=latticeblocked}\lwb@blocks\lwb@fillblock
+    \draw[latticegrid, line width=0.4pt, yscale=-1, y=1cm] (0,0) grid (\lwb@W,\lwb@H);
+    \lwb@paint{fill=latticeancilla}\lwb@ancillas\lwb@fillancilla
+    \lwb@paint{fill=latticepatch}\lwb@patches\lwb@fillpatch
+    \lwb@paint{fill=latticemerge}\lwb@inner\lwb@fillmerge
+    \lwb@paint{lattice thin}\lwb@ancillas\lwb@edgeancilla
+    \lwb@paintedges\lwb@patches\lwb@edgepatch
+    \let\lwb@do\lwb@namepatch\lwb@patches
+    \let\lwb@do\lwb@nameancilla\lwb@labels
+  \end{scope}
+  \draw[latticeink, line width=0.78pt] (0,0) rectangle (\lwb@W,\lwb@H);
+  \lwb@paint{fill=latticeport, draw=latticeink, line width=0.58pt}\lwb@ports\lwb@boxport
+  \lwb@paint{fill=latticepatch}\lwb@ports\lwb@fillport
+  \lwb@paint{fill=latticemerge}\lwb@outer\lwb@fillmerge
+  \lwb@paintedges\lwb@ports\lwb@edgeport
+  \let\lwb@do\lwb@nameport\lwb@ports
+  \ifx\lwb@title\@empty\else
+    \node[text=latticetitle, font=\normalsize] at (\lwb@W/2,-\lwb@top-0.4) {\lwb@title};\fi
+  \path (-\lwb@margin,-\lwb@margin) rectangle (\lwb@W+\lwb@margin,\lwb@H+\lwb@margin);}
+
+\newenvironment{latticeboard}[3][]{%
+  \edef\lwb@W{\the\numexpr#2\relax}\edef\lwb@H{\the\numexpr#3\relax}%
+  \let\lwb@patches\@empty\let\lwb@ancillas\@empty\let\lwb@labels\@empty\let\lwb@merges\@empty
+  \let\lwb@ports\@empty\let\lwb@blocks\@empty\let\lwb@inner\@empty\let\lwb@outer\@empty
+  \let\lwb@title\@empty\let\lwb@options\@empty\def\lwb@margin{0}\def\lwb@top{0}\lwb@count=0
+  \pgfqkeys{/tikz/lattice}{#1}%
+  \ifdim\lwb@margin pt>0pt \let\lwb@top\lwb@margin\fi
+  \let\patch\lwb@patch\let\qubit\lwb@qubit\let\ystate\lwb@ystate\let\ancilla\lwb@ancilla
+  \let\merge\lwb@merge\let\port\lwb@port\let\blocked\lwb@blocked
+  \edef\lwb@begin{\noexpand\begin{tikzpicture}[y=-1cm, baseline=(lattice corner.base), \unexpanded\expandafter{\lwb@options}]}%
+  \lwb@begin
+  \coordinate (lattice corner) at (0,0);
+}{%
+  \begin{pgfonlayer}{background}\lwb@draw\end{pgfonlayer}%
+  \end{tikzpicture}%
+}
+\endinput

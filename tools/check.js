@@ -92,7 +92,10 @@ async function checkLayers(page, problems) {
       const taken = new Set(r.inj[s].filter((x) => x.kind === "T").map((x) => x.from));
       for (const x of r.inj[s]) if (at(...mid(x.from, x.at)) !== col[x.kind === "T" && !stays(x.at) ? "--b-brief" : "--b-merge"]) bad.push(`board, step ${s}: a ${x.kind} state is not merged with its spider`);
       r.ports.forEach((f, i) => {
-        const p = v.ports[i], W = v.ox + r.W * v.ts, H = v.oy + r.H * v.ts, x = p.x + p.w / 2, y = p.y + p.h / 2;
+        const p = v.ports[i];
+        if (!p !== !taken.has(f.pos)) bad.push(`board, step ${s}: T port ${i} is ${p ? "drawn though not" : "not drawn though"} in use`);
+        if (!p) return;
+        const W = v.ox + r.W * v.ts, H = v.oy + r.H * v.ts, x = p.x + p.w / 2, y = p.y + p.h / 2;
         if (x > v.ox && x < W && y > v.oy && y < H) bad.push(`board: T port ${i} is on the board`);
         const [px, py] = [f.pos % r.W + 0.5, Math.floor(f.pos / r.W) + 0.5], [qx, qy] = [(p.x + p.w / 2 - v.ox) / v.ts, (p.y + p.h / 2 - v.oy) / v.ts];
         if (taken.has(f.pos) && at((px + qx) / 2, (py + qy) / 2) !== col["--b-merge"]) bad.push(`board, step ${s}: the state of T port ${i} is not merged with its ancilla`);
@@ -148,6 +151,9 @@ async function checkLayers(page, problems) {
     // Plain wires are straight along a row, and each two dots of one spider are
     // joined, past all others and with no other wire in the same lane.
     if ([...all("path.plain")].some((w) => !w.closest("[data-v], .join") && !/^M[\d.]+ [\d.]+(H[\d.]+|L[\d.]+ [\d.]+H[\d.]+)$/.test(w.getAttribute("d")))) bad.push("Steps tab: a plain wire is not straight");
+    // No wire runs over a label: of those on a node, each that is drawn after a label starts past it.
+    const order = [...all("path.plain, rect.z")], firstPill = order.findIndex((e) => e.tagName === "rect" && e.closest(".v:not([data-s])")), hang = D.vars.flatMap((x) => x.pills.filter((p) => p.kind === "node")).length;
+    if (hang && order.slice(firstPill).some((e) => e.tagName === "path" && /L[\d.]+ [\d.]+H/.test(e.getAttribute("d")) && e.closest(".v"))) bad.push("Steps tab: a wire runs over a result");
     if (all(".join").length !== L.ys.reduce((n, l) => n + l.length - 1, 0)) bad.push("Steps tab: a merge is not drawn");
     const lanes = new Map();
     for (const [n, a, b, lane] of [...L.joins.map((q) => [q.n, q.a, q.b, q.lane]), ...D.blue.flatMap((e, i) => (e ? [[e.a, Math.min(...L.hadY[i]), Math.max(...L.hadY[i]), L.lane[i]]] : []))]) {
@@ -165,6 +171,14 @@ async function checkLayers(page, problems) {
     }
     // Time runs to the right: each correction comes after its measurement.
     for (const x of D.vars) for (const c of L.cols.values()) if (c.to.size && c.m.includes(x.id) && x.pills.some((p) => p.x >= c.x)) bad.push(`Steps tab: a correction for ${x.id} is not after it`);
+    // A classical wire goes on to a use: one with none beyond its own state ends there.
+    for (const c of L.cols.values()) if (c.m.length === 1 && !c.to.size && c.fix.length) {
+      const id = c.m[0], n = L.byId.get(id).node; if (c.fix.some((i) => L.chain[i].n !== n) || [...L.cols.values()].some((o) => o.m.length > 1 && o.m.includes(id))) continue;
+      const wire = v.steps.querySelector(`.bitwire[data-v="${id}"] .bit`);
+      const uses = [...all(".v")].filter((g) => g.dataset.v.split(" ").includes(id)).flatMap((g) => [...g.querySelectorAll("rect")].map((q) => +q.getAttribute("x") + +q.getAttribute("width")));
+      const box = wire && (() => { let hi = -Infinity; for (let k = 0, len = wire.getTotalLength(); k <= 60; k++) hi = Math.max(hi, wire.getPointAtLength((len * k) / 60).x); return hi; })();
+      if (!wire || box > Math.max(...uses)) bad.push(`Steps tab: the classical wire of ${id} runs on past its last use`);
+    }
     const places = D.vars.flatMap((x) => x.pills.map((p) => p.x + "," + p.y));
     if (new Set(places).size !== places.length) bad.push("Steps tab: results overlap");
     // A wire that splits only later in the picture may carry one correction for two.
@@ -204,6 +218,43 @@ async function checkLayers(page, problems) {
     return bad;
   });
   problems.push(...stepsTab);
+  // LaTeX: each kind is written, and a board has the tiles, ancillas, merges and T ports of its step.
+  const tex = await page.evaluate(() => {
+    const { S, texOf } = window.__lattice, r = S.runs[0], bad = [], o = { run: 0, whole: true, grey: false, width: 1, from: 1, to: 1, per: 24, classical: true };
+    for (const what of ["circuit", "diagram", "steps", "table"]) {
+      if (what === "circuit" && !r.circuit) continue;
+      const { text } = texOf(what, S.runs, o), braces = text.replace(/\\[{}]/g, "").match(/[{}]/g);
+      if (!/\\begin\{(quantikz|tikzpicture|tabular)\}/.test(text) || /undefined|NaN/.test(text) || braces.filter((c) => c === "{").length * 2 !== braces.length) bad.push(`LaTeX: the ${what} is not written well`);
+    }
+    // The tiles of a list, and the pairs of neighbours that its paths join.
+    const read = (list) => {
+      const tiles = new Set(), pairs = new Set(); let at = null, end = 0;
+      for (const m of list.matchAll(/\((-?\d+),(-?\d+)\)/g)) {
+        const to = [+m[1], +m[2]], path = at && list.slice(end, m.index).trim() === "--"; end = m.index + m[0].length;
+        while (path && String(at) !== String(to)) { const next = at.map((v, i) => v + Math.sign(to[i] - v)); pairs.add([at, next].map(String).sort().join(" ")); tiles.add(String(next)); at = next; }
+        tiles.add(String(to)); at = to;
+      }
+      return [tiles, pairs];
+    };
+    const same = (a, b) => a.size === b.size && [...a].every((x) => b.has(x)), name = (t) => `${t % r.W},${Math.floor(t / r.W)}`;
+    for (let s = 1; s <= r.N && bad.length < 5; s++) {
+      const { text } = texOf("board", S.runs, { ...o, from: s, to: s }), seen = { patch: new Set(), ancilla: new Set(), joined: new Set(), merge: new Set(), port: new Set() };
+      for (const [, k, args] of text.matchAll(/\\(patch|qubit|ystate|ancilla|merge|port)((?:\[[^\]]*\])?(?:\{[^}]*\})+)/g)) {
+        const [tiles, pairs] = read(/\{([^{}]*)\}$/.exec(args)[1]), into = k === "qubit" || k === "ystate" ? "patch" : k;
+        for (const t of k === "merge" ? pairs : tiles) seen[into].add(t);
+        if (k === "ancilla") for (const p of pairs) seen.joined.add(p);
+      }
+      const B = boardOf(r, s), pair = (a, b) => [name(a), name(b)].sort().join(" "), out = (t) => { const d = outerSide(r, t); return `${(t % r.W) + [1, -1, 0, 0][d]},${Math.floor(t / r.W) + [0, 0, 1, -1][d]}`; };
+      const want = {
+        patch: new Set([...[...B.cells.keys()].filter((t) => !B.ancilla.has(t)), ...B.inj.filter((x) => x.kind !== "T").map((x) => x.from)].map(name)), ancilla: new Set([...B.ancilla.keys()].map(name)),
+        joined: new Set([...B.joined].map((k) => pair(...k.split(",").map(Number)))), port: new Set([...B.way.keys()].map(out)),
+        merge: new Set([...B.merged.map(([a, b]) => pair(a, b)), ...[...B.way.keys()].map((t) => [name(t), out(t)].sort().join(" "))]),
+      };
+      for (const k in want) if (!same(want[k], seen[k])) bad.push(`LaTeX: the board of step ${s} has other ${k} tiles`);
+    }
+    return bad;
+  });
+  problems.push(...tex);
   // Replay every step in every tab. Only the open one is drawn.
   const t0 = Date.now();
   await page.evaluate(() => { const { S, render } = window.__lattice; for (const tab of ["v3", "diagram", "steps", "circuit", "board"]) { S.tab = tab; for (let s = 0; s <= S.maxStep; s++) { S.step = s; render(); } } });
@@ -265,8 +316,7 @@ async function checkLayers(page, problems) {
 const drawn = (page) => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
 
 // The 3D card: blocks drawn, built up to the current step, a click on a
-// block selects its spider, which stays pickable through its neighbours;
-// the ZX diagram drawn in the volume is complete.
+// block selects its spider, which stays pickable through its neighbours.
 async function check3d(page, problems) {
   const cv = page.locator('canvas[data-k="v3"]').first();
   await openTab(page, "v3");
@@ -354,22 +404,31 @@ async function check3d(page, problems) {
     if (hads !== own) bad.push(`3D: ${hads} half Hadamards stay with spider ${v}, not ${own}`);
     return bad;
   }, target.v));
-  // The ZX diagram in the volume: every spider a node, every wire and state
-  // drawn by the last step; a click on a node selects its spider.
-  await at(N);
-  await page.locator('input[data-k="zx"]').first().check();
-  await cv.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  await drawn(page);
-  const zx = await page.evaluate(() => {
-    const { S, views } = window.__lattice, r = S.runs[0], view = views[0], { nodes, count } = view.v3dia, b = view.v3.getBoundingClientRect();
-    const n = nodes[nodes.length - 1];
-    return { nodes: nodes.length, ...count, want: [r.n, r.sch.wires.length, r.sch.injections.length], v: n.v.spider, x: b.left + n.p[0], y: b.top + n.p[1] };
-  });
-  if (`${[zx.nodes, zx.wires, zx.states]}` !== `${zx.want}`) problems.push(`3D: the ZX diagram has ${[zx.nodes, zx.wires, zx.states]} spiders, wires, states, not ${zx.want}`);
-  await page.mouse.click(zx.x, zx.y);
-  const node = await page.evaluate(() => window.__lattice.S.spider);
-  if (node !== zx.v) problems.push(`3D: clicking the node of spider ${zx.v} selected ${node}`);
-  await page.locator('input[data-k="zx"]').first().uncheck();
+  // The Blender script has these pieces, the others faded, and none if they are
+  // hidden; what it was given is read back from the script's text.
+  await page.locator('button[data-k="blend"]').first().click();
+  if (!(await page.locator('button[data-k="blendsave"]').first().isVisible()) || await page.locator('button[data-k="blendrun"]').first().isVisible()) problems.push("3D: a saved page offers no Blender script, or to render it");
+  problems.push(...await page.evaluate((v) => {
+    const { S, views, blenderScene, blenderText } = window.__lattice, r = S.runs[0], view = views[0], bad = [], s = blenderScene(r, view), g = view.v3geo;
+    const text = blenderText(s), line = text.match(/^SCENE = json\.loads\((.*)\)$/m);
+    if (!line || JSON.stringify(JSON.parse(JSON.parse(line[1]))) !== JSON.stringify(s)) bad.push("3D: the Blender script does not hold its scene");
+    if (s.boxes.length !== g.length || s.boxes.filter((b) => b[10]).length !== g.filter((b) => b.rl === "other").length) bad.push("3D: the Blender scene has other pieces");
+    if (s.labels.length !== g.filter((b) => b.label).length || s.tiles.length !== r.W * r.H) bad.push("3D: the Blender scene lacks a state's name or a tile");
+    if (s.boxes.some((b) => b.length !== 11 || b.some((x) => !Number.isFinite(x)) || [0, 1, 2].some((i) => b[i] >= b[i + 3])) || !(s.view.width > 0 && s.view.height > 0)) bad.push("3D: a piece of the Blender scene has no size");
+    view.ghost.click();
+    if (blenderScene(r, view).boxes.length !== g.filter((b) => b.rl === "sel").length) bad.push("3D: hidden spiders are in the Blender scene");
+    view.ghost.click();
+    // An animation goes on to the last step wherever the current one is, and leaves the view as it was.
+    const was = S.step, kind = view.blendkind; S.step = 1; draw3d(r, view);
+    kind.value = "film"; kind.dispatchEvent(new Event("change"));
+    const f = blenderScene(r, view), a = f.animation;
+    if (a && (a.boards.length !== r.N + 2 || new Set(a.boards).size < 3 || !(a.at[0] < 0 && a.at[2] > r.W && a.at[3] > r.H))) bad.push("3D: the animation's board is not the Board tab's at each step");
+    if (!a || a.steps !== r.N || a.first !== 1 || f.boxes.length !== g.length || Math.abs(Math.max(...f.boxes.map((b) => b[5])) - a.steps * a.height) > 0.5) bad.push("3D: the animation is not of all steps");
+    if (!view.follow.checked || view.v3shown.t1 !== 1) bad.push("3D: the animation changes the steps shown");
+    kind.value = "picture"; kind.dispatchEvent(new Event("change")); S.step = was; draw3d(r, view);
+    if (blenderScene(r, view).animation) bad.push("3D: a picture is an animation");
+    return bad;
+  }, target.v));
   const box = await cv.boundingBox();
   await page.mouse.move(box.x + 200, box.y + 200); await page.mouse.down(); await page.mouse.move(box.x + 260, box.y + 230); await page.mouse.up();
   await page.mouse.wheel(0, -300);

@@ -64,6 +64,8 @@ python/lattice_weave/
   core.py                 the core with Python values (pack, boards, orders)
   cli.py                  the `weave` command
   serve.py                the local GUI server (`weave serve`)
+  blender.py              runs Blender for the 3D tab's pictures
+  latex.py                runs LaTeX for the PDFs of figures
   bench.py                `weave bench`
   frontend.py             circuit -> diagram JSON (PyZX), with gflow orders
   schedule.py             volume -> instructions
@@ -77,7 +79,8 @@ python/lattice_weave/
   networks/board/         the trained board network
   board_net/              the board network: chooses the board
   board_model/            the boards to choose among, where inputs go, circuit features
-  viz/                    GUI page and the viewer (board by step, 3D volume)
+  viz/                    GUI page, the viewer (board by step, 3D volume), its Blender script,
+                          and latticeboard.sty, the LaTeX package for boards
 bench/diagrams/           scale circuits (8-32 qubits) for `weave bench`
 tools/                    viewer and GUI checks (check-all.sh)
 site/                     the web page: the GUI with the compiler in the browser
@@ -134,18 +137,49 @@ solid (Z) and dashed (X) edges, and a blue rectangle where two are merged. A
 cell that is also there the step before or after is a patch, labelled with its
 spider. Those there for one step only are ancillas: a plain
 box where they are joined, of whichever spiders, which measures the product of
-the edges it is merged with. T ports are tiles outside the board, each with its
-state, a patch `|m⟩`; an ancilla merges with the
-state to take it. Point at a
+the edges it is merged with. Every edge lane tile is a T port with a state ready each step;
+one is drawn, outside the board, in the steps that use it: its state is a patch
+`|m⟩`, and an ancilla merges with it to take it. Point at a
 tile for its spider, or at a merge for its wire and whether it is a Hadamard.
 
 Click a step's name for its other settings. The 3D tab draws the schedule as
 pipes, time going up: blue sides are Z edges, red ones X edges, a yellow band is
 a Hadamard, and a T or S state is a tan block. Click a spider to fade all but it
 and its Hadamards. The two handles of **Steps** choose the first and last step
-shown (drag the bar between them to move both). **ZX diagram** makes
-the blocks see-through and draws the diagram inside them: spiders as nodes,
-their cells as lines, and each wire and T or S state where it is made.
+shown (drag the bar between them to move both).
+
+**Blender** makes a picture of the 3D view with light and shadow, from the same
+side and with the same steps and faded spiders, on a clear background; the step
+axis is left out. With [Blender](https://www.blender.org)
+installed, **Render** makes it in the background and shows it, to save as a
+picture or as a `.blend` file to change. An **Animation** is a film (`.mp4`) of
+the volume built up step by step under the Board tab's picture of each step,
+which moves up with it. **Save
+script** gives a Python script that makes the same anywhere, also from the web
+page or a saved viewer page:
+
+```bash
+blender --background --python FILE.py
+```
+
+**LaTeX** writes the circuit, the ZX diagram, the board at any steps, the steps
+or the table of results as a figure for a paper or as a whole document, to copy
+or save. With LaTeX installed, **Make PDF** compiles it here. The circuit is
+quantikz (plain TikZ if it is large), and the ZX diagram and the steps are TikZ.
+
+Boards are written with the package
+[latticeboard.sty](python/lattice_weave/viz/latticeboard.sty), so that they can
+be read and changed by hand, or written without a schedule. The panel saves it;
+keep it beside your `.tex` file. Its first lines say what each command does:
+
+```latex
+\begin{latticeboard}[title={step 2}]{5}{3}   % 5 tiles wide, 3 high
+  \patch{7}{ZX}{(0,0) (1,0)}                 % spider 7, a patch on each tile
+  \patch{4}{XZ}{(4,2)}
+  \ancilla{(1,1)--(3,1)--(3,2)}              % one ancilla, along its tiles
+  \merge{(1,0)--(1,1), (3,2)--(4,2)}         % what is merged in this step
+\end{latticeboard}
+```
 
 The ZX tab shows the ZX diagram itself, drawn as PyZX draws one: green spiders
 with their phases, each on the line of the qubit it comes from and in the
@@ -177,7 +211,8 @@ and open it again later.
 weave serve --open
 ```
 
-Options: `--port 8765`, `--examples DIR` (default: the test fixtures).
+Options: `--port 8765`, `--examples DIR` (default: the test fixtures),
+`--blender PATH` (default: `$BLENDER`, or where it is usually installed).
 
 #### On the web
 

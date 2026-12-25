@@ -87,7 +87,7 @@ def cmd_viz(a: argparse.Namespace) -> int:
 
 def cmd_serve(a: argparse.Namespace) -> int:
     from .serve import serve
-    serve(a.port, a.examples, a.open, a.model, a.models)
+    serve(a.port, a.examples, a.open, a.model, a.models, a.blender)
     return 0
 
 
@@ -130,6 +130,8 @@ def main(argv: list[str] | None = None) -> int:
                    "(default: the ones that come with it)")
     p.add_argument("--model", metavar="FILE", help="the board network selected at the start: a path, or a "
                    "file name in the models folder's board folder (default: free-t.npz)")
+    p.add_argument("--blender", metavar="PATH", help="the Blender program that renders the 3D tab's pictures "
+                   "(default: $BLENDER, or where it is usually installed)")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("bench", help="compile the benchmark diagrams, check them and report")
